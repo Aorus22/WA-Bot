@@ -9,7 +9,7 @@ services:
       - /root/bimalord-bot/database:/app/database
       - /root/bimalord-bot/accounts:/app/accounts
     ports:
-      - "3247:3090"
+      - "13090:3090"
     env_file:
       - .env
     environment:
