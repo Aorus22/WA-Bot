@@ -57,6 +57,9 @@ jobs:
     needs: pin-audit
     runs-on: ubuntu-22.04
     timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
     container:
       image: ghcr.io/aorus22/wa-bot-gpui-builder:latest
       credentials:
