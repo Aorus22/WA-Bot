@@ -1,36 +1,36 @@
 name: Desktop GPUI Release
 
 # AppImage of the GPUI desktop app (shell + bundled Go backend).
+# Manual only — nothing is published by pushing a commit or a tag.
 #
-#   beta    run manually from the `develop` branch. Publishes the rolling
-#           prerelease `beta` (version X.Y.Z-beta.N). Download it by hand to try
-#           new features. The in-app updater never offers it.
-#   stable  push a `vX.Y.Z` tag on `main` (must match desktop-gpui/Cargo.toml).
+#   beta    gh workflow run "Desktop GPUI Release" --ref develop -f channel=beta
+#           Rolling prerelease `beta` (version X.Y.Z-beta.N). The in-app updater
+#           never offers it; download the AppImage by hand.
+#
+#   stable  gh workflow run "Desktop GPUI Release" --ref main -f channel=stable -f tag=vX.Y.Z
+#           Must run from `main`, and `tag` must equal desktop-gpui/Cargo.toml.
 #           Publishes a normal release; the in-app updater reads /releases/latest.
 #
 # Assets: wa-bot_<version>_x86_64.AppImage and SHA256SUMS.txt.
 
 on:
-  push:
-    tags:
-      - 'v*'
   workflow_dispatch:
     inputs:
       channel:
-        description: 'beta (rolling prerelease) or stable (needs tag input)'
+        description: 'beta (rolling prerelease) or stable (published release)'
         required: true
-        default: 'beta'
         type: choice
         options: [beta, stable]
       tag:
-        description: 'stable only: tag to publish, e.g. v0.2.0'
+        description: 'stable only: version tag to publish, must equal Cargo.toml, e.g. v1.0.13'
         required: false
+        type: string
 
 permissions:
   contents: write
 
 concurrency:
-  group: desktop-gpui-release-${{ github.ref }}
+  group: desktop-gpui-release
   cancel-in-progress: false
 
 jobs:
@@ -44,17 +44,24 @@ jobs:
       - name: Resolve channel
         id: ch
         run: |
-          if [[ "${GITHUB_EVENT_NAME}" == "push" ]]; then
-            echo "channel=stable" >> "$GITHUB_OUTPUT"
-            echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          set -euo pipefail
+          CHANNEL="${{ inputs.channel }}"
+          REF="${{ github.ref_name }}"
+          if [[ "$CHANNEL" == "stable" ]]; then
+            [[ "$REF" == "main" ]] || { echo "::error::stable must be dispatched from main (got '$REF')."; exit 1; }
+            [[ -n "${{ inputs.tag }}" ]] || { echo "::error::stable needs tag=vX.Y.Z."; exit 1; }
+          elif [[ "$CHANNEL" == "beta" ]]; then
+            [[ "$REF" == "develop" ]] || echo "::warning::beta dispatched from '$REF', not develop."
           else
-            echo "channel=${{ inputs.channel }}" >> "$GITHUB_OUTPUT"
-            echo "tag=${{ inputs.tag }}" >> "$GITHUB_OUTPUT"
+            echo "::error::channel must be beta or stable."
+            exit 1
           fi
+          echo "channel=${CHANNEL}" >> "$GITHUB_OUTPUT"
+          echo "tag=${{ inputs.tag }}" >> "$GITHUB_OUTPUT"
           # Beta trades a little runtime speed for a much shorter build: no LTO. Set
           # before the Rust cache step so it is part of the cache key. Stable keeps
           # the release profile from Cargo.toml.
-          if [[ "${GITHUB_EVENT_NAME}" != "push" && "${{ inputs.channel }}" == "beta" ]]; then
+          if [[ "$CHANNEL" == "beta" ]]; then
             echo "CARGO_PROFILE_RELEASE_LTO=off" >> "$GITHUB_ENV"
             echo "CARGO_PROFILE_RELEASE_DEBUG=0" >> "$GITHUB_ENV"
           fi
@@ -62,7 +69,6 @@ jobs:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          # stable builds the tag; beta builds the branch it was started from.
           ref: ${{ github.ref }}
 
       # desktop-gpui/Cargo.toml patches gpui from ../../gpui-wayland-patches.
@@ -161,7 +167,7 @@ jobs:
               gh release edit "$TAG" --notes-file notes.md --prerelease=false --latest
             else
               gh release create "$TAG" "$APPIMAGE" SHA256SUMS.txt --title "WA Bot ${TAG}" \
-                --notes-file notes.md --verify-tag --latest
+                --notes-file notes.md --target "$GITHUB_SHA" --latest
             fi
           fi
           gh release view "$TAG" --json url --jq .url

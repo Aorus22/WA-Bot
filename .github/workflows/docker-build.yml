@@ -1,60 +1,40 @@
 name: Build and Deploy Docker Image
 
+# Manual only. Nothing is built or pushed just because you pushed a commit.
+#   gh workflow run "Build and Deploy Docker Image" -f confirm=YES
+# That builds the image from the ref you dispatch and pushes it to Docker Hub.
+# Without confirm=YES the run fails on purpose instead of silently doing nothing.
+
 on:
-  push:
-    branches:
-      - main
   workflow_dispatch:
     inputs:
       confirm:
-        description: "Type YES to proceed with build & deployment"
+        description: 'Type YES to build and push the image'
         required: true
-        default: "NO"
+        type: string
 
 concurrency:
-  group: build-main
-  cancel-in-progress: true
+  group: docker-build
+  cancel-in-progress: false
 
 jobs:
   build:
     runs-on: ubuntu-latest
-
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v3
-
-      - name: Determine if deployment should run
-        id: confirm
+      - name: Require confirm=YES
         run: |
-          SHOULD_DEPLOY=false
-
-          echo "🔍 Checking deployment condition..."
-
-          if [ "${{ github.event_name }}" == "workflow_dispatch" ]; then
-            echo "🔧 Triggered by manual dispatch."
-            if [ "${{ github.event.inputs.confirm }}" == "YES" ]; then
-              SHOULD_DEPLOY=true
-            fi
-          elif [ "${{ github.event_name }}" == "push" ]; then
-            echo "🔧 Triggered by push to main."
-            if [ -f .deploy-confirm ]; then
-              CONTENT=$(cat .deploy-confirm | tr -d '[:space:]')
-              if [ "$CONTENT" == "YES" ]; then
-                SHOULD_DEPLOY=true
-              fi
-            else
-              echo "⚠️ .deploy-confirm not found."
-            fi
+          if [ "${{ inputs.confirm }}" != "YES" ]; then
+            echo "::error::confirm must be YES (got '${{ inputs.confirm }}'). Nothing was built."
+            exit 1
           fi
 
-          echo "should-deploy=$SHOULD_DEPLOY" >> "$GITHUB_OUTPUT"
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
       - name: Set up Docker Buildx
-        if: steps.confirm.outputs.should-deploy == 'true'
         uses: docker/setup-buildx-action@v3
 
       - name: Cache Docker layers
-        if: steps.confirm.outputs.should-deploy == 'true'
         uses: actions/cache@v4
         with:
           path: /tmp/.buildx-cache
@@ -63,7 +43,6 @@ jobs:
             ${{ runner.os }}-buildx-
 
       - name: Build Docker Image
-        if: steps.confirm.outputs.should-deploy == 'true'
         uses: docker/build-push-action@v5
         with:
           context: .
@@ -73,21 +52,14 @@ jobs:
           cache-to: type=local,dest=/tmp/.buildx-cache-new,mode=max
 
       - name: Move cache
-        if: steps.confirm.outputs.should-deploy == 'true'
         run: |
           rm -rf /tmp/.buildx-cache
           mv /tmp/.buildx-cache-new /tmp/.buildx-cache
 
       - name: Login to Docker Hub
-        if: steps.confirm.outputs.should-deploy == 'true'
         run: echo "${{ secrets.DOCKER_PASSWORD }}" | docker login -u "${{ secrets.DOCKER_USERNAME }}" --password-stdin
 
       - name: Push Image to Docker Hub
-        if: steps.confirm.outputs.should-deploy == 'true'
         run: |
           docker tag "${{ secrets.DOCKER_IMAGE }}" "${{ secrets.DOCKER_USERNAME }}/${{ secrets.DOCKER_IMAGE }}"
           docker push "${{ secrets.DOCKER_USERNAME }}/${{ secrets.DOCKER_IMAGE }}"
-
-      - name: Optional Reset .deploy-confirm
-        if: steps.confirm.outputs.should-deploy == 'true' && github.event_name == 'push'
-        run: echo "NO" > .deploy-confirm

@@ -1,24 +1,25 @@
 name: Desktop GPUI
 
-# Foundation CI for the Rust GPUI workspace. Scoped by paths filter so it never
-# interferes with docker-build.yml (which has no paths filter and owns main).
+# Manual only. This is the build/test/clippy gate for the Rust workspace, run by
+# hand before you publish anything:
+#   gh workflow run "Desktop GPUI" --ref develop
+# It never runs on its own and it publishes nothing.
+
 on:
-  push:
-    paths:
-      - 'desktop-gpui/**'
-      - 'rust-toolchain.toml'
-      - '.github/workflows/desktop-gpui.yml'
-  pull_request:
-    paths:
-      - 'desktop-gpui/**'
-      - 'rust-toolchain.toml'
-      - '.github/workflows/desktop-gpui.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-gpui-ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build-test:
     name: Build + test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:

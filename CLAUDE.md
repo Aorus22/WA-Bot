@@ -15,8 +15,12 @@ For GPUI component ownership, see [`docs/GPUI-COMPONENTS.md`](docs/GPUI-COMPONEN
 ## Workflow
 
 - Experiments go on `develop` (beta). Releases go to `main` (stable, with the updater).
-  Beta: `gh workflow run desktop-gpui-release.yml --ref develop -f channel=beta`, then
+  Every build is manual: no workflow runs on push, pull_request or tag.
+  Beta: `gh workflow run "Desktop GPUI Release" --ref develop -f channel=beta`, then
   `desktop-gpui/scripts/install-beta.sh`.
+  Stable: `gh workflow run "Desktop GPUI Release" --ref main -f channel=stable -f tag=vX.Y.Z`.
+  CI gate: `gh workflow run "Desktop GPUI" --ref develop`.
+  Docker image: `gh workflow run "Build and Deploy Docker Image" -f confirm=YES`.
 - Commits carry no Co-Authored-By trailer.
 - After building, stop and restart the running app and its backend yourself.
 

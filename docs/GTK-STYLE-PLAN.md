@@ -28,7 +28,7 @@ copied from `src/global/variables/libadwaita-*.scss`, `src/mixins/controls.scss`
   web: `--shape-*` / `--adw-*` vars in `web/src/index.css`, override in `:root[data-style="adwaita"]`.
 - Checks: `cargo check -p wabot && cargo test -p wabot`, `cd web && npx tsc -b`.
 - Update `docs/PARITY.md` (the "Shape tokens" section) when you add a token.
-- One phase = one PR/commit series on `develop`. Beta: `gh workflow run desktop-gpui-release.yml
+- One phase = one PR/commit series on `develop`. Beta: `gh workflow run "Desktop GPUI Release"
   --ref develop -f channel=beta`, then `desktop-gpui/scripts/install-beta.sh`. Restart the app yourself.
 - `gh` may be on the wrong account when pushing; the repo owner is `Aorus22`
   (`gh auth switch --user Aorus22`, then push immediately).
