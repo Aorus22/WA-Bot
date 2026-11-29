@@ -14,12 +14,6 @@ path = "src/lib.rs"
 name = "wabot"
 path = "src/main.rs"
 
-[features]
-default = ["gpui-wayland-blur-patch"]
-# Enables the Wayland blur-region API supplied by gpui-wayland-patches.
-# Disable this feature when building against unpatched upstream GPUI.
-gpui-wayland-blur-patch = []
-
 [dependencies]
 # IMPORTANT: gpui-pre and gpui-component must always be bumped TOGETHER.
 # Partial bumps compile each side separately but fail at the call site (E0277);

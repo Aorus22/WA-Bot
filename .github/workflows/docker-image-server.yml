@@ -1,9 +1,8 @@
-name: Build and Deploy Docker Image
+name: Docker Image Server
 
 # Manual only. Nothing is built or pushed just because you pushed a commit.
-#   gh workflow run "Build and Deploy Docker Image" -f confirm=YES
-# That builds the image from the ref you dispatch and pushes it to Docker Hub.
-# Without confirm=YES the run fails on purpose instead of silently doing nothing.
+#   gh workflow run "Docker Image Server" -f confirm=YES
+# Builds Dockerfile.Server from the dispatched ref and pushes to Docker Hub.
 
 on:
   workflow_dispatch:
@@ -14,7 +13,7 @@ on:
         type: string
 
 concurrency:
-  group: docker-build
+  group: docker-image-server
   cancel-in-progress: false
 
 jobs:
@@ -46,6 +45,7 @@ jobs:
         uses: docker/build-push-action@v5
         with:
           context: .
+          file: Dockerfile.Server
           load: true
           tags: ${{ secrets.DOCKER_IMAGE }}
           cache-from: type=local,src=/tmp/.buildx-cache
