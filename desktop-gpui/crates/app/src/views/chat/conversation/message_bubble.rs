@@ -459,20 +459,35 @@ impl ChatView {
                     if let Some(ref m_url) = r_msg.msg.media_url {
                         let full_url = resolve_media_url(m_url, &base_url);
                         let click_url = full_url.clone();
+                        let sticker_audio_url = r_msg
+                            .msg
+                            .extra
+                            .as_ref()
+                            .and_then(|e| e.sticker_audio_url.as_deref())
+                            .map(|u| resolve_media_url(u, &base_url));
+                        let is_playing_audio = sticker_audio_url.is_some()
+                            && crate::views::chat::media::sticker_audio::is_playing(&r_msg.msg.id);
                         this.image_assets.track_loaded(&full_url, window, cx);
                         this.active_chat_media_urls.insert(full_url.clone());
                         Some(
                             div()
+                                .relative()
                                 .w(px(160.0))
                                 .h(px(160.0))
                                 .cursor_pointer()
-                                // Web parity: tapping a sticker opens it in the
-                                // full-screen viewer, animated.
+                                // Web parity: tapping a sound sticker toggles its audio;
+                                // regular stickers open in the full-screen viewer.
                                 .on_mouse_down(MouseButton::Left, cx.listener({
                                     let open_msg = r_msg.msg.clone();
                                     let open_chat = r_msg.msg.chat_id.clone();
+                                    let audio_url = sticker_audio_url.clone();
                                     move |this, _, _, cx| {
-                                        this.open_preview(click_url.clone(), Some((open_chat.clone(), open_msg.clone())), cx);
+                                        if let Some(ref audio) = audio_url {
+                                            crate::views::chat::media::sticker_audio::toggle(&open_msg.id, audio);
+                                            cx.notify();
+                                        } else {
+                                            this.open_preview(click_url.clone(), Some((open_chat.clone(), open_msg.clone())), cx);
+                                        }
                                     }
                                 }))
                                 .child(
@@ -482,6 +497,31 @@ impl ChatView {
                                         .h(px(160.0))
                                         .object_fit(ObjectFit::Contain)
                                 )
+                                .when(sticker_audio_url.is_some(), |el| {
+                                    el.child(
+                                        div()
+                                            .absolute()
+                                            .bottom_1()
+                                            .left_1()
+                                            .w(px(24.0))
+                                            .h(px(24.0))
+                                            .rounded_full()
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .bg(if is_playing_audio {
+                                                primary_color
+                                            } else {
+                                                gpui::black().opacity(0.55)
+                                            })
+                                            .child(
+                                                svg()
+                                                    .data(crate::assets::icons::VOLUME_2_SVG)
+                                                    .size(px(14.0))
+                                                    .text_color(gpui::white()),
+                                            ),
+                                    )
+                                })
                                 .into_any_element()
                         )
                     } else {

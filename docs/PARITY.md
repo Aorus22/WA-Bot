@@ -39,6 +39,7 @@ change in the other, in the same commit or the same PR.
 | Calls page | `views/calls.rs` | `src/pages/calls/CallHistoryPage.tsx` |
 | Message ticks | `state/chat.rs` (`MessageStatus`), `message_bubble.rs` | chat store, message bubble |
 | Unread and read receipts | `chat_actions.rs`, `data/loading.rs` | `ChatSidebar.tsx` |
+| Audio stickers (sound badge, tap-to-play, single-active audio, favorite/recent badge & resend) | `conversation/message_bubble.rs`, `media/sticker_audio.rs`, `composer/attach_panel.rs`, `composer/send.rs` | `ChatMessageItem.tsx`, `ChatStickerPickerPopover.tsx`, `ChatArea.tsx` |
 | API client | `crates/backend-client/src/client.rs`, `dto/` | `src/lib/api.ts` |
 
 ## Intentional differences

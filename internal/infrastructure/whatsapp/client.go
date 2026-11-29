@@ -408,6 +408,77 @@ func (w *WhatsAppClient) SendSticker(ctx context.Context, to string, data []byte
 	return "", err
 }
 
+// SendAudioSticker uploads both the WebP sticker and its attached audio clip,
+// then sends them as a WhatsApp AudioStickerMessage (StickerMessage with
+// embedded AudioMessage).
+func (w *WhatsAppClient) SendAudioSticker(ctx context.Context, to string, stickerData []byte, isAnimated bool, mediaURL string, audioData []byte, audioMime string, audioSeconds uint32, audioURL string, isAutomatic bool) (string, error) {
+	uploadedSticker, err := w.client.Upload(ctx, stickerData, whatsmeow.MediaImage)
+	if err != nil {
+		return "", fmt.Errorf("upload sticker: %w", err)
+	}
+	uploadedAudio, err := w.client.Upload(ctx, audioData, whatsmeow.MediaAudio)
+	if err != nil {
+		return "", fmt.Errorf("upload sticker audio: %w", err)
+	}
+	if audioMime == "" {
+		audioMime = "audio/ogg; codecs=opus"
+	}
+
+	targetJID, _ := waTypes.ParseJID(to)
+	if targetJID.IsEmpty() {
+		targetJID = waTypes.NewJID(to, waTypes.DefaultUserServer)
+	}
+
+	stickerMsg := &waProto.StickerMessage{
+		Mimetype:      proto.String("image/webp"),
+		URL:           proto.String(uploadedSticker.URL),
+		DirectPath:    proto.String(uploadedSticker.DirectPath),
+		MediaKey:      uploadedSticker.MediaKey,
+		FileEncSHA256: uploadedSticker.FileEncSHA256,
+		FileSHA256:    uploadedSticker.FileSHA256,
+		FileLength:    proto.Uint64(uploadedSticker.FileLength),
+		IsAnimated:    proto.Bool(isAnimated),
+		Audio: &waProto.StickerMessage_AudioMessage{
+			AudioMessage: &waProto.AudioMessage{
+				Mimetype:      proto.String(audioMime),
+				URL:           proto.String(uploadedAudio.URL),
+				DirectPath:    proto.String(uploadedAudio.DirectPath),
+				MediaKey:      uploadedAudio.MediaKey,
+				FileEncSHA256: uploadedAudio.FileEncSHA256,
+				FileSHA256:    uploadedAudio.FileSHA256,
+				FileLength:    proto.Uint64(uint64(len(audioData))),
+				Seconds:       proto.Uint32(audioSeconds),
+			},
+		},
+	}
+
+	resp, err := w.sendMessage(ctx, targetJID, &waProto.Message{
+		AudioStickerMessage: &waProto.FutureProofMessage{
+			Message: &waProto.Message{
+				StickerMessage: stickerMsg,
+			},
+		},
+	})
+	if err == nil {
+		w.log(resp.ID, targetJID.String(), "[Sticker]", "sticker", mediaURL, isAutomatic, "")
+		return resp.ID, nil
+	}
+	return "", err
+}
+
+// DownloadAudioMessage downloads and decrypts an embedded AudioMessage (for
+// example, the audio track attached to a sound sticker).
+func (w *WhatsAppClient) DownloadAudioMessage(ctx context.Context, audio *waProto.AudioMessage) ([]byte, error) {
+	if audio == nil {
+		return nil, fmt.Errorf("no audio message provided")
+	}
+	data, err := w.client.Download(ctx, audio)
+	if err != nil {
+		return nil, fmt.Errorf("download audio failed: %w", err)
+	}
+	return data, nil
+}
+
 func (w *WhatsAppClient) SendDocumentToJID(ctx context.Context, to waTypes.JID, data []byte, title string, mediaURL string, isAutomatic bool) (string, error) {
 	uploaded, err := w.client.Upload(ctx, data, whatsmeow.MediaDocument)
 	if err != nil {
@@ -567,20 +638,25 @@ func (w *WhatsAppClient) DownloadMedia(ctx context.Context, msg *entity.Message)
 	var downloadableMedia whatsmeow.DownloadableMessage
 	var isAnimated bool
 
-	if msg.VMessage.GetVideoMessage() != nil {
-		downloadableMedia = msg.VMessage.GetVideoMessage()
+	vmsg := msg.VMessage
+	if inner := vmsg.GetAudioStickerMessage().GetMessage(); inner != nil {
+		vmsg = inner
+	}
+
+	if vmsg.GetVideoMessage() != nil {
+		downloadableMedia = vmsg.GetVideoMessage()
 		isAnimated = true
-	} else if msg.VMessage.GetImageMessage() != nil {
-		downloadableMedia = msg.VMessage.GetImageMessage()
+	} else if vmsg.GetImageMessage() != nil {
+		downloadableMedia = vmsg.GetImageMessage()
 		isAnimated = false
-	} else if msg.VMessage.GetStickerMessage() != nil {
-		downloadableMedia = msg.VMessage.GetStickerMessage()
-		isAnimated = msg.VMessage.GetStickerMessage().GetIsAnimated()
-	} else if msg.VMessage.GetDocumentMessage() != nil {
-		downloadableMedia = msg.VMessage.GetDocumentMessage()
+	} else if vmsg.GetStickerMessage() != nil {
+		downloadableMedia = vmsg.GetStickerMessage()
+		isAnimated = vmsg.GetStickerMessage().GetIsAnimated()
+	} else if vmsg.GetDocumentMessage() != nil {
+		downloadableMedia = vmsg.GetDocumentMessage()
 		isAnimated = false
-	} else if msg.VMessage.GetAudioMessage() != nil {
-		downloadableMedia = msg.VMessage.GetAudioMessage()
+	} else if vmsg.GetAudioMessage() != nil {
+		downloadableMedia = vmsg.GetAudioMessage()
 		isAnimated = false
 	}
 

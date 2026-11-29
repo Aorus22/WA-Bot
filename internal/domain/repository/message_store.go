@@ -141,6 +141,10 @@ type MessageExtra struct {
 	// Thumbnail is the media URL of a video's preview picture (the JPEG
 	// WhatsApp sends inside the message).
 	Thumbnail string `json:"thumbnail,omitempty"`
+	// StickerAudioURL and StickerAudioDuration are set on sound stickers
+	// (AudioStickerMessage / StickerMessage with embedded AudioMessage).
+	StickerAudioURL      string `json:"stickerAudioUrl,omitempty"`
+	StickerAudioDuration uint32 `json:"stickerAudioDuration,omitempty"`
 }
 
 // DisappearingMeta records the disappearing timer a message was sent under.
@@ -497,6 +501,7 @@ func (s *MessageStore) initLocked() error {
 	// Starred stickers synced from the phone are tagged source='wa'; the
 	// ones saved from this app keep the default 'custom'.
 	_, _ = s.db.Exec(`ALTER TABLE favorite_stickers ADD COLUMN source TEXT DEFAULT 'custom'`)
+	_, _ = s.db.Exec(`ALTER TABLE favorite_stickers ADD COLUMN audio_url TEXT DEFAULT ''`)
 
 	// Migration: Ensure favorite_stickers has the 'id' column (handling old implementation)
 	var tableExists bool
@@ -1285,15 +1290,40 @@ func (s *MessageStore) UpdateChatName(chatID, name string) error {
 }
 
 func (s *MessageStore) SaveFavoriteSticker(id, mediaURL string, isAnimated bool) error {
-	return s.saveSticker(id, mediaURL, isAnimated, "custom")
+	audioURL := s.lookupStickerAudioURL(id, mediaURL)
+	return s.saveSticker(id, mediaURL, isAnimated, "custom", audioURL)
+}
+
+func (s *MessageStore) lookupStickerAudioURL(msgID, mediaURL string) string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var extraRaw string
+	if msgID != "" {
+		_ = s.db.QueryRow(`SELECT COALESCE(extra_meta, '') FROM messages WHERE id = ? LIMIT 1`, msgID).Scan(&extraRaw)
+	}
+	if extraRaw == "" && mediaURL != "" {
+		_ = s.db.QueryRow(`SELECT COALESCE(extra_meta, '') FROM messages WHERE media_url = ? AND msg_type = 'sticker' ORDER BY timestamp DESC LIMIT 1`, mediaURL).Scan(&extraRaw)
+	}
+	if extraRaw == "" {
+		return ""
+	}
+	var extra MessageExtra
+	if json.Unmarshal([]byte(extraRaw), &extra) == nil {
+		return extra.StickerAudioURL
+	}
+	return ""
+}
+
+func (s *MessageStore) SaveFavoriteStickerWithAudio(id, mediaURL string, isAnimated bool, audioURL string) error {
+	return s.saveSticker(id, mediaURL, isAnimated, "custom", audioURL)
 }
 
 // SaveStarredSticker stores a sticker the user starred in WhatsApp itself.
 func (s *MessageStore) SaveStarredSticker(id, mediaURL string, isAnimated bool) error {
-	return s.saveSticker(id, mediaURL, isAnimated, "wa")
+	return s.saveSticker(id, mediaURL, isAnimated, "wa", "")
 }
 
-func (s *MessageStore) saveSticker(id, mediaURL string, isAnimated bool, source string) error {
+func (s *MessageStore) saveSticker(id, mediaURL string, isAnimated bool, source string, audioURL string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -1302,9 +1332,9 @@ func (s *MessageStore) saveSticker(id, mediaURL string, isAnimated bool, source 
 		animated = 1
 	}
 	_, err := s.db.Exec(`
-                INSERT OR REPLACE INTO favorite_stickers (id, media_url, is_animated, source)
-                VALUES (?, ?, ?, ?)
-        `, id, mediaURL, animated, source)
+                INSERT OR REPLACE INTO favorite_stickers (id, media_url, is_animated, source, audio_url)
+                VALUES (?, ?, ?, ?, ?)
+        `, id, mediaURL, animated, source, audioURL)
 	return err
 }
 
@@ -1312,7 +1342,7 @@ func (s *MessageStore) GetFavoriteStickers() ([]map[string]interface{}, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
-	rows, err := s.db.Query("SELECT id, media_url, is_animated, COALESCE(source, 'custom') FROM favorite_stickers ORDER BY created_at DESC")
+	rows, err := s.db.Query("SELECT id, media_url, is_animated, COALESCE(source, 'custom'), COALESCE(audio_url, '') FROM favorite_stickers ORDER BY created_at DESC")
 	if err != nil {
 		return nil, err
 	}
@@ -1320,17 +1350,21 @@ func (s *MessageStore) GetFavoriteStickers() ([]map[string]interface{}, error) {
 
 	var stickers []map[string]interface{}
 	for rows.Next() {
-		var id, url, source string
+		var id, url, source, audioURL string
 		var isAnim int
-		if err := rows.Scan(&id, &url, &isAnim, &source); err != nil {
+		if err := rows.Scan(&id, &url, &isAnim, &source, &audioURL); err != nil {
 			return nil, err
 		}
-		stickers = append(stickers, map[string]interface{}{
+		entry := map[string]interface{}{
 			"id":         id,
 			"mediaUrl":   url,
 			"isAnimated": isAnim == 1,
 			"source":     source,
-		})
+		}
+		if audioURL != "" {
+			entry["audioUrl"] = audioURL
+		}
+		stickers = append(stickers, entry)
 	}
 	return stickers, nil
 }
@@ -1342,7 +1376,7 @@ func (s *MessageStore) GetRecentStickers(limit int) ([]map[string]interface{}, e
 	defer s.mu.RUnlock()
 
 	rows, err := s.db.Query(`
-		SELECT media_url FROM messages
+		SELECT media_url, COALESCE(extra_meta, '') FROM messages
 		WHERE msg_type = 'sticker' AND sender_id = 'me' AND COALESCE(media_url, '') != '' AND deleted_at IS NULL
 		GROUP BY media_url
 		ORDER BY MAX(timestamp) DESC
@@ -1354,16 +1388,23 @@ func (s *MessageStore) GetRecentStickers(limit int) ([]map[string]interface{}, e
 
 	var stickers []map[string]interface{}
 	for rows.Next() {
-		var url string
-		if err := rows.Scan(&url); err != nil {
+		var url, extraRaw string
+		if err := rows.Scan(&url, &extraRaw); err != nil {
 			return nil, err
 		}
-		stickers = append(stickers, map[string]interface{}{
+		entry := map[string]interface{}{
 			"id":         url,
 			"mediaUrl":   url,
 			"isAnimated": false,
 			"source":     "recent",
-		})
+		}
+		if extraRaw != "" {
+			var extra MessageExtra
+			if json.Unmarshal([]byte(extraRaw), &extra) == nil && extra.StickerAudioURL != "" {
+				entry["audioUrl"] = extra.StickerAudioURL
+			}
+		}
+		stickers = append(stickers, entry)
 	}
 	return stickers, nil
 }

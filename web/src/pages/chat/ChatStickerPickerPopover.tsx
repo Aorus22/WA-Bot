@@ -1,7 +1,7 @@
 import { useState, useEffect, memo } from "react"
 import { Button } from "@/components/ui/button"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
-import { Sticker, Trash2 } from "lucide-react"
+import { Sticker, Trash2, Volume2 } from "lucide-react"
 import { api } from "@/lib/api"
 import { toast } from "sonner"
 
@@ -85,6 +85,14 @@ const StickerPicker = memo(({ onStickerSelect }: { onStickerSelect: (sticker: an
 								className="aspect-square w-full flex items-center justify-center hover:bg-muted rounded-xl transition-all active:scale-95 group relative p-1"
 							>
 								<img src={getMediaUrl(sticker.mediaUrl)} alt="Sticker" className="max-w-full max-h-full object-contain" />
+								{sticker.audioUrl && (
+									<span
+										title="Sound sticker"
+										className="absolute bottom-1 left-1 p-1 rounded-full bg-black/55 text-white backdrop-blur-sm"
+									>
+										<Volume2 className="h-3 w-3" />
+									</span>
+								)}
 							</button>
 							<button
 								onClick={(e) => deleteSticker(e, sticker.id)}

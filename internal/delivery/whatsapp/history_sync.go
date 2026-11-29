@@ -682,6 +682,9 @@ func projectHistoricalEvent(evt *events.Message, chatID string) *repository.Mess
 }
 
 func historicalContent(msg *waE2E.Message) (string, string, bool) {
+	if inner := msg.GetAudioStickerMessage().GetMessage(); inner != nil {
+		msg = inner
+	}
 	if text := msg.GetExtendedTextMessage(); text != nil {
 		return text.GetText(), "text", false
 	}

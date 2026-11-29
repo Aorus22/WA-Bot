@@ -25,6 +25,7 @@ type SendStickerRequest struct {
 	Target     string `json:"target" validate:"required"`
 	MediaURL   string `json:"mediaUrl" validate:"required"`
 	IsAnimated bool   `json:"isAnimated"`
+	AudioURL   string `json:"audioUrl,omitempty"`
 }
 
 type BulkSendSameRequest struct {
@@ -107,6 +108,7 @@ type FavoriteStickerRequest struct {
 	MessageID  string `json:"messageId" validate:"required"`
 	MediaURL   string `json:"mediaUrl" validate:"required"`
 	IsAnimated bool   `json:"isAnimated"`
+	AudioURL   string `json:"audioUrl,omitempty"`
 }
 
 type CreateTriggerRequest entity.Trigger

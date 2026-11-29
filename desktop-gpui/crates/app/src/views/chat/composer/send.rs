@@ -3,6 +3,17 @@ use crate::views::chat::*;
 impl ChatView {
     /// Send a sticker by its media URL (web's `handleStickerSelect`).
     pub fn send_sticker(&mut self, media_url: String, is_animated: bool, cx: &mut Context<Self>) {
+        self.send_sticker_with_audio(media_url, is_animated, None, cx);
+    }
+
+    /// Send a sticker with an optional attached audio URL (sound sticker).
+    pub fn send_sticker_with_audio(
+        &mut self,
+        media_url: String,
+        is_animated: bool,
+        audio_url: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         let Some(chat_id) = self.selected_chat_id.clone() else {
             return;
         };
@@ -22,8 +33,13 @@ impl ChatView {
                 let client = HttpClient::new(&base_url);
                 let target = chat_id.clone();
                 let url = media_url.clone();
+                let audio = audio_url.clone();
                 let res = TOKIO_RT
-                    .spawn(async move { client.send_sticker(&target, &url, is_animated).await })
+                    .spawn(async move {
+                        client
+                            .send_sticker_with_audio(&target, &url, is_animated, audio.as_deref())
+                            .await
+                    })
                     .await;
                 let _ = cx_handle.update(|cx: &mut App| {
                     if let Some(view) = this.upgrade() {

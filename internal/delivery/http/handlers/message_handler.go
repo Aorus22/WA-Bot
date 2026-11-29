@@ -341,7 +341,30 @@ func (mh *MessageHandler) SendSticker(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	id, err := mh.handler.client.SendSticker(context.Background(), req.Target, data, req.IsAnimated, req.MediaURL, false)
+	var id string
+	if req.AudioURL != "" {
+		audioLocalPath := strings.TrimPrefix(req.AudioURL, "/")
+		audioLocalPath = strings.TrimPrefix(audioLocalPath, "api/")
+		audioReader, aErr := mh.handler.storage.Get(context.Background(), audioLocalPath)
+		if aErr != nil {
+			mh.handler.sendError(w, http.StatusInternalServerError, "Failed to read sticker audio file: "+aErr.Error())
+			return
+		}
+		audioData, aErr := io.ReadAll(audioReader)
+		audioReader.Close()
+		if aErr != nil {
+			mh.handler.sendError(w, http.StatusInternalServerError, "Failed to read sticker audio file: "+aErr.Error())
+			return
+		}
+		id, err = mh.handler.client.SendAudioSticker(context.Background(), req.Target, data, req.IsAnimated, req.MediaURL, audioData, "audio/ogg; codecs=opus", 0, req.AudioURL, false)
+		if err == nil && mh.handler.msgRepo != nil {
+			_ = mh.handler.msgRepo.UpdateMessageExtra(id, &repository.MessageExtra{
+				StickerAudioURL: req.AudioURL,
+			})
+		}
+	} else {
+		id, err = mh.handler.client.SendSticker(context.Background(), req.Target, data, req.IsAnimated, req.MediaURL, false)
+	}
 	if err != nil {
 		mh.handler.sendError(w, http.StatusInternalServerError, err.Error())
 		return

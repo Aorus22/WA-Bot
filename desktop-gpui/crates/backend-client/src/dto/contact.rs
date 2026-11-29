@@ -21,4 +21,7 @@ pub struct StickerFavorite {
     /// this app, `recent` for recently sent ones.
     #[serde(default)]
     pub source: Option<String>,
+    /// Attached audio clip URL for sound stickers.
+    #[serde(default)]
+    pub audio_url: Option<String>,
 }

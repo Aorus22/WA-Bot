@@ -85,6 +85,9 @@ export type MessageExtra = {
 	disappearing?: DisappearingMeta
 	/** The message answers a status (story). */
 	statusReply?: StatusReplyMeta
+	/** Audio clip attached to a WhatsApp sound sticker. */
+	stickerAudioUrl?: string
+	stickerAudioDuration?: number
 }
 
 export type DisappearingMeta = {
@@ -793,11 +796,11 @@ class ApiClient {	private baseUrl: string
 		return this.request<Contact[]>("/contacts")
 	}
 
-	async getFavorites(): Promise<Array<{ id: string; mediaUrl: string; isAnimated: boolean }>> {
+	async getFavorites(): Promise<Array<{ id: string; mediaUrl: string; isAnimated: boolean; audioUrl?: string }>> {
 		return this.request<any[]>("/stickers/favorites")
 	}
 
-	async favoriteSticker(messageId: string, mediaUrl: string, isAnimated: boolean): Promise<{ status: string }> {
+	async favoriteSticker(messageId: string, mediaUrl: string, isAnimated: boolean, audioUrl?: string): Promise<{ status: string }> {
 		return this.request<{ status: string }>("/stickers/favorite", {
 			method: "POST",
 			body: JSON.stringify({
@@ -805,6 +808,7 @@ class ApiClient {	private baseUrl: string
 				messageId,
 				mediaUrl,
 				isAnimated,
+				...(audioUrl ? { audioUrl } : {}),
 			}),
 		})
 	}
@@ -815,7 +819,7 @@ class ApiClient {	private baseUrl: string
 		})
 	}
 
-	async sendSticker(target: string, mediaUrl: string, isAnimated: boolean): Promise<{ status: string; id: string }> {
+	async sendSticker(target: string, mediaUrl: string, isAnimated: boolean, audioUrl?: string): Promise<{ status: string; id: string }> {
 		return this.request<{ status: string; id: string }>("/send-sticker", {
 			method: "POST",
 			body: JSON.stringify({
@@ -823,6 +827,7 @@ class ApiClient {	private baseUrl: string
 				target,
 				mediaUrl,
 				isAnimated,
+				...(audioUrl ? { audioUrl } : {}),
 			}),
 		})
 	}

@@ -1,14 +1,18 @@
-import { useRef, useState, memo } from "react"
+import { useRef, useState, useEffect, memo } from "react"
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
 import { Button } from "@/components/ui/button"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { cn } from "@/lib/utils"
 import type { Message } from "@/lib/api"
-import { FileText, MoreVertical, Reply, Edit3, Trash2, Download, ExternalLink, Bot, Mic, Forward, SmilePlus, Star, Pin, PinOff, Hourglass, Ban } from "lucide-react"
+import { FileText, MoreVertical, Reply, Edit3, Trash2, Download, ExternalLink, Bot, Mic, Forward, SmilePlus, Star, Pin, PinOff, Hourglass, Ban, Volume2 } from "lucide-react"
 import { LazyMedia } from "@/components/LazyMedia"
 import { isMarkdownContent } from "./renderMd"
 import { WAAudioPlayer } from "./WAAudioPlayer"
 import { PollBubble, LocationBubble, ContactBubble, ReactionChips, ForwardedLabel, LinkPreviewCard, ViewOnceStrip, StatusReplyQuote } from "./MessageBubbles"
+
+// Ensure only one sound sticker plays at a time across the chat list.
+let activeStickerAudioEl: HTMLAudioElement | null = null
+let activeStickerStopCb: (() => void) | null = null
 
 const QUICK_REACTIONS = ["👍", "❤️", "😂", "😮", "😢", "🙏", "👎"]
 
@@ -125,6 +129,62 @@ export const ChatMessageItem = memo(({
 	const isImage = message.type === "image"
 	const isVideo = message.type === "video"
 	const isSticker = message.type === "sticker"
+	const stickerAudioUrl = isSticker && message.extra?.stickerAudioUrl ? getMediaUrl(message.extra.stickerAudioUrl) : ""
+	const [isPlayingStickerAudio, setIsPlayingStickerAudio] = useState(false)
+
+	useEffect(() => {
+		return () => {
+			if (isPlayingStickerAudio && activeStickerAudioEl) {
+				activeStickerAudioEl.pause()
+				activeStickerAudioEl = null
+				activeStickerStopCb = null
+			}
+		}
+	}, [isPlayingStickerAudio])
+
+	const toggleStickerAudio = () => {
+		if (!stickerAudioUrl) return
+		if (isPlayingStickerAudio && activeStickerAudioEl) {
+			activeStickerAudioEl.pause()
+			activeStickerAudioEl.currentTime = 0
+			activeStickerAudioEl = null
+			activeStickerStopCb = null
+			setIsPlayingStickerAudio(false)
+			return
+		}
+		if (activeStickerAudioEl) {
+			activeStickerAudioEl.pause()
+			activeStickerAudioEl.currentTime = 0
+			activeStickerStopCb?.()
+			activeStickerAudioEl = null
+			activeStickerStopCb = null
+		}
+		const audio = new Audio(stickerAudioUrl)
+		activeStickerAudioEl = audio
+		activeStickerStopCb = () => setIsPlayingStickerAudio(false)
+		setIsPlayingStickerAudio(true)
+		audio.onended = () => {
+			if (activeStickerAudioEl === audio) {
+				activeStickerAudioEl = null
+				activeStickerStopCb = null
+			}
+			setIsPlayingStickerAudio(false)
+		}
+		audio.onerror = () => {
+			if (activeStickerAudioEl === audio) {
+				activeStickerAudioEl = null
+				activeStickerStopCb = null
+			}
+			setIsPlayingStickerAudio(false)
+		}
+		audio.play().catch(() => {
+			if (activeStickerAudioEl === audio) {
+				activeStickerAudioEl = null
+				activeStickerStopCb = null
+			}
+			setIsPlayingStickerAudio(false)
+		})
+	}
 	// Only plain text can be edited; a link preview's thumbnail does not make it media.
 	const canEdit = isMe && !isRevoked && (!message.type || message.type === "text")
 	const isDocument = message.type === "document"
@@ -212,7 +272,18 @@ export const ChatMessageItem = memo(({
 						})()}
 
 					{isSticker ? (
-					        <div className="relative group/sticker cursor-pointer z-10" onClick={(e) => { e.stopPropagation(); onImageClick(getMediaUrl(message.mediaUrl), e.currentTarget, message.id, true) }}>							<div className="w-[160px] h-[160px] flex items-center justify-center">
+					        <div
+							className="relative group/sticker cursor-pointer z-10"
+							onClick={(e) => {
+								e.stopPropagation()
+								if (stickerAudioUrl) {
+									toggleStickerAudio()
+								} else {
+									onImageClick(getMediaUrl(message.mediaUrl), e.currentTarget, message.id, true)
+								}
+							}}
+						>
+							<div className="w-[160px] h-[160px] flex items-center justify-center">
 								{isMedia ? (
 									<LazyMedia 
 										src={getMediaUrl(message.mediaUrl)} 
@@ -227,6 +298,17 @@ export const ChatMessageItem = memo(({
 									</div>
 								)}
 							</div>
+							{stickerAudioUrl && (
+								<div
+									title={isPlayingStickerAudio ? "Stop sound" : "Play sound"}
+									className={cn(
+										"absolute bottom-1.5 left-1.5 flex items-center justify-center w-6 h-6 rounded-full backdrop-blur-sm text-white transition-colors",
+										isPlayingStickerAudio ? "bg-primary text-primary-foreground" : "bg-black/55"
+									)}
+								>
+									<Volume2 className="h-3.5 w-3.5" />
+								</div>
+							)}
 							<div className={cn("absolute bottom-1 right-1 px-1.5 py-0.5 rounded-full bg-black/30 backdrop-blur-sm text-[10px] text-white opacity-0 group-hover/sticker:opacity-100 transition-opacity", isMe ? "right-1" : "left-1")}>
 								{formatTime(message.timestamp)}
 							</div>

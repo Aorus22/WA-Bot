@@ -21,6 +21,9 @@ type HistoricalMedia struct {
 // ResolveHistoricalMedia finds the media of msg. ok is false for a message that
 // carries none (or a kind that cannot be downloaded).
 func ResolveHistoricalMedia(msg *waE2E.Message) (HistoricalMedia, bool) {
+	if inner := msg.GetAudioStickerMessage().GetMessage(); inner != nil {
+		msg = inner
+	}
 	if media := msg.GetImageMessage(); media != nil {
 		return HistoricalMedia{media, fallbackMime(media.GetMimetype(), "image/jpeg"), "image.jpg"}, true
 	}
@@ -35,6 +38,20 @@ func ResolveHistoricalMedia(msg *waE2E.Message) (HistoricalMedia, bool) {
 	}
 	if media := msg.GetStickerMessage(); media != nil {
 		return HistoricalMedia{media, fallbackMime(media.GetMimetype(), "image/webp"), "sticker.webp"}, true
+	}
+	return HistoricalMedia{}, false
+}
+
+// ResolveHistoricalStickerAudio finds the embedded audio track of a sound
+// sticker message, if present.
+func ResolveHistoricalStickerAudio(msg *waE2E.Message) (HistoricalMedia, bool) {
+	if inner := msg.GetAudioStickerMessage().GetMessage(); inner != nil {
+		msg = inner
+	}
+	if sticker := msg.GetStickerMessage(); sticker != nil {
+		if audio := sticker.GetAudioMessage(); audio != nil {
+			return HistoricalMedia{audio, fallbackMime(audio.GetMimetype(), "audio/ogg"), "sticker_audio.ogg"}, true
+		}
 	}
 	return HistoricalMedia{}, false
 }

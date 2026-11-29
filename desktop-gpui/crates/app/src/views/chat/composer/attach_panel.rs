@@ -418,8 +418,10 @@ impl ChatView {
                             let send_url = sticker.media_url.clone();
                             let is_animated = sticker.is_animated;
                             let key = SharedString::from(format!("sticker-tile-{}", sticker.id));
+                            let has_audio = sticker.audio_url.is_some();
+                            let send_audio_url = sticker.audio_url.clone();
                             with_hover_fade(
-                                div().id(key.clone()).w(px(96.0)).h(px(96.0)).p_1().rounded_xl().overflow_hidden().cursor_pointer().bg(theme.muted.opacity(0.3)),
+                                div().relative().id(key.clone()).w(px(96.0)).h(px(96.0)).p_1().rounded_xl().overflow_hidden().cursor_pointer().bg(theme.muted.opacity(0.3)),
                                 key,
                                 theme.foreground.opacity(0.14),
                                 px(12.0),
@@ -433,8 +435,29 @@ impl ChatView {
                                         .h_full()
                                         .object_fit(ObjectFit::Contain),
                                 )
+                                .when(has_audio, |el| {
+                                    el.child(
+                                        div()
+                                            .absolute()
+                                            .bottom_1()
+                                            .left_1()
+                                            .w(px(20.0))
+                                            .h(px(20.0))
+                                            .rounded_full()
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .bg(gpui::black().opacity(0.55))
+                                            .child(
+                                                svg()
+                                                    .data(crate::assets::icons::VOLUME_2_SVG)
+                                                    .size(px(12.0))
+                                                    .text_color(gpui::white()),
+                                            ),
+                                    )
+                                })
                                 .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
-                                    this.send_sticker(send_url.clone(), is_animated, cx);
+                                    this.send_sticker_with_audio(send_url.clone(), is_animated, send_audio_url.clone(), cx);
                                 }))
                                 .into_any_element()
                         })

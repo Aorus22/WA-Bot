@@ -1094,7 +1094,7 @@ func (h *WhatsAppEventHandler) handleMessage(evt *events.Message) {
 	} else if evt.Message.DocumentMessage != nil && evt.Message.DocumentMessage.Caption != nil {
 		messageText = *evt.Message.DocumentMessage.Caption
 		isMedia = true
-	} else if evt.Message.ImageMessage != nil || evt.Message.VideoMessage != nil || evt.Message.DocumentMessage != nil || evt.Message.StickerMessage != nil || evt.Message.AudioMessage != nil {
+	} else if evt.Message.ImageMessage != nil || evt.Message.VideoMessage != nil || evt.Message.DocumentMessage != nil || evt.Message.StickerMessage != nil || evt.Message.AudioMessage != nil || evt.Message.GetAudioStickerMessage().GetMessage() != nil {
 		isMedia = true
 		messageText = evt.Message.GetConversation()
 	} else {
@@ -1218,8 +1218,8 @@ func (h *WhatsAppEventHandler) showMessage(evt *events.Message, senderJID waType
 		var content string
 		var extra repository.MessageExtra
 
-		// View-once media is wrapped in a FutureProofMessage; unwrap it so the
-		// regular media branches below handle the inner image/video.
+		// View-once media and audio stickers are wrapped in FutureProofMessage;
+		// unwrap them so the regular media branches below handle the inner payload.
 		payload := evt.Message
 		if inner := payload.GetViewOnceMessageV2().GetMessage(); inner != nil {
 			payload = inner
@@ -1230,6 +1230,8 @@ func (h *WhatsAppEventHandler) showMessage(evt *events.Message, senderJID waType
 		} else if inner := payload.GetViewOnceMessage().GetMessage(); inner != nil {
 			payload = inner
 			extra.ViewOnce = &repository.ViewOnceMeta{MediaType: "image", Viewed: false}
+		} else if inner := payload.GetAudioStickerMessage().GetMessage(); inner != nil {
+			payload = inner
 		}
 
 		forwarded := false
@@ -1298,6 +1300,7 @@ func (h *WhatsAppEventHandler) showMessage(evt *events.Message, senderJID waType
 			}
 		} else if payload.GetStickerMessage() != nil {
 			msgType = "sticker"
+			sticker := payload.GetStickerMessage()
 			msg := &entity.Message{
 				VMessage:  payload,
 				Timestamp: evt.Info.Timestamp,
@@ -1305,12 +1308,30 @@ func (h *WhatsAppEventHandler) showMessage(evt *events.Message, senderJID waType
 				SenderJID: senderJID.String(),
 			}
 
+			stamp := time.Now().UnixMilli()
+			safeSender := strings.ReplaceAll(senderJID.String(), "@", "_")
 			data, _, err := h.waClient.DownloadMedia(ctx, msg)
 			if err == nil && len(data) > 0 {
-				filename := fmt.Sprintf("sticker_%d_%s.webp", time.Now().UnixMilli(), strings.ReplaceAll(senderJID.String(), "@", "_"))
+				filename := fmt.Sprintf("sticker_%d_%s.webp", stamp, safeSender)
 
 				if _, err := h.storage.Save(ctx, filename, bytes.NewReader(data)); err == nil {
 					mediaURL = fmt.Sprintf("/media/%s", filename)
+				}
+			}
+			if audioMsg := sticker.GetAudioMessage(); audioMsg != nil {
+				audioData, aErr := h.waClient.DownloadAudioMessage(ctx, audioMsg)
+				if aErr == nil && len(audioData) > 0 {
+					ext := ".ogg"
+					if strings.Contains(audioMsg.GetMimetype(), "mpeg") || strings.Contains(audioMsg.GetMimetype(), "mp3") {
+						ext = ".mp3"
+					} else if strings.Contains(audioMsg.GetMimetype(), "mp4") || strings.Contains(audioMsg.GetMimetype(), "aac") {
+						ext = ".m4a"
+					}
+					audioFile := fmt.Sprintf("sticker_audio_%d_%s%s", stamp, strings.ReplaceAll(safeSender, ".", "_"), ext)
+					if _, sErr := h.storage.Save(ctx, audioFile, bytes.NewReader(audioData)); sErr == nil {
+						extra.StickerAudioURL = fmt.Sprintf("/media/%s", audioFile)
+						extra.StickerAudioDuration = audioMsg.GetSeconds()
+					}
 				}
 			}
 			content = "[Sticker]"
@@ -1710,20 +1731,25 @@ func (h *WhatsAppEventHandler) processCommand(ctx context.Context, evt *events.M
 	msgType := "text"
 	mediaURL := ""
 
-	if evt.Message.GetStickerMessage() != nil {
+	payload := evt.Message
+	if inner := payload.GetAudioStickerMessage().GetMessage(); inner != nil {
+		payload = inner
+	}
+
+	if payload.GetStickerMessage() != nil {
 		msgType = "sticker"
 		mediaURL = "/media/stickers/" + evt.Info.ID + ".webp"
-	} else if evt.Message.GetImageMessage() != nil {
+	} else if payload.GetImageMessage() != nil {
 		msgType = "image"
 		mediaURL = "/media/images/" + evt.Info.ID + ".jpg"
-	} else if evt.Message.GetVideoMessage() != nil {
+	} else if payload.GetVideoMessage() != nil {
 		msgType = "video"
 		mediaURL = "/media/videos/" + evt.Info.ID + ".mp4"
-	} else if evt.Message.GetDocumentMessage() != nil {
+	} else if payload.GetDocumentMessage() != nil {
 		msgType = "document"
-		mediaURL = "/media/documents/" + evt.Info.ID + "_" + evt.Message.GetDocumentMessage().GetFileName()
-	} else if evt.Message.GetAudioMessage() != nil {
-		if evt.Message.GetAudioMessage().GetPTT() {
+		mediaURL = "/media/documents/" + evt.Info.ID + "_" + payload.GetDocumentMessage().GetFileName()
+	} else if payload.GetAudioMessage() != nil {
+		if payload.GetAudioMessage().GetPTT() {
 			msgType = "ptt"
 		} else {
 			msgType = "audio"
@@ -1811,6 +1837,9 @@ func getContextInfo(msg *waProto.Message) *waProto.ContextInfo {
 	}
 	if msg.StickerMessage != nil {
 		return msg.StickerMessage.ContextInfo
+	}
+	if inner := msg.GetAudioStickerMessage().GetMessage(); inner != nil && inner.StickerMessage != nil {
+		return inner.StickerMessage.ContextInfo
 	}
 	if msg.ContactMessage != nil {
 		return msg.ContactMessage.ContextInfo

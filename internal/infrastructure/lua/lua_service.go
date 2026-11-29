@@ -277,7 +277,7 @@ func (s *LuaService) runScript(script string, msg *entity.Message, matches []str
 	L.RawSet(msgTable, lua.LString("timestamp"), lua.LNumber(msg.Timestamp.Unix()))
 	L.RawSet(msgTable, lua.LString("is_group"), lua.LBool(msg.IsGroup))
 
-	isMedia := msg.Type == "image" || msg.Type == "video" || msg.Type == "sticker" || msg.Type == "document"
+	isMedia := msg.Type == "image" || msg.Type == "video" || msg.Type == "sticker" || msg.Type == "document" || msg.Type == "audio" || msg.Type == "ptt" || msg.Type == "voice"
 	L.RawSet(msgTable, lua.LString("is_media"), lua.LBool(isMedia))
 
 	L.SetGlobal("msg", msgTable)
@@ -327,6 +327,7 @@ func (s *LuaService) luaSendText(L *lua.LState) int {
 func (s *LuaService) luaSendSticker(L *lua.LState) int {
 	target := L.CheckString(1)
 	urlOrPath := L.CheckString(2)
+	audioURLOrPath := L.OptString(3, "")
 	var data []byte
 	var err error
 	if strings.HasPrefix(urlOrPath, "http://") || strings.HasPrefix(urlOrPath, "https://") {
@@ -343,6 +344,37 @@ func (s *LuaService) luaSendSticker(L *lua.LState) int {
 	if err != nil {
 		L.Push(lua.LString(err.Error()))
 		return 1
+	}
+	if audioURLOrPath != "" {
+		var audioData []byte
+		if strings.HasPrefix(audioURLOrPath, "http://") || strings.HasPrefix(audioURLOrPath, "https://") {
+			resp, hErr := http.Get(audioURLOrPath)
+			if hErr != nil {
+				L.Push(lua.LString(hErr.Error()))
+				return 1
+			}
+			defer resp.Body.Close()
+			audioData, err = io.ReadAll(resp.Body)
+		} else {
+			audioData, err = s.readStored(context.Background(), audioURLOrPath)
+		}
+		if err != nil {
+			L.Push(lua.LString(err.Error()))
+			return 1
+		}
+		var audioSeconds uint32
+		if workPath, wErr := s.storage.WorkFile(context.Background(), audioURLOrPath); wErr == nil {
+			conv := media.NewFFmpegConverter(s.storage)
+			if dur, dErr := conv.GetDuration(workPath); dErr == nil && dur > 0 {
+				audioSeconds = uint32(dur)
+			}
+		}
+		_, err = s.waClient.SendAudioSticker(context.Background(), target, data, false, urlOrPath, audioData, "audio/ogg; codecs=opus", audioSeconds, audioURLOrPath, true)
+		if err != nil {
+			L.Push(lua.LString(err.Error()))
+			return 1
+		}
+		return 0
 	}
 	_, err = s.waClient.SendSticker(context.Background(), target, data, false, urlOrPath, true)
 	if err != nil {

@@ -913,14 +913,15 @@ const buildMentionPayload = (text: string, members: GroupParticipantInfo[]) => {
             timestamp: Date.now(),
             status: "pending",
             type: "sticker",
-            mediaUrl: sticker.mediaUrl
+            mediaUrl: sticker.mediaUrl,
+            ...(sticker.audioUrl ? { extra: { stickerAudioUrl: sticker.audioUrl } } : {}),
         }
 
         useChatStore.getState().upsertMessage(chat.id, newMsg)
         setTimeout(() => scrollToBottom(), 50)
 
         try {
-            const res = await api.sendSticker(chat.id, sticker.mediaUrl, sticker.isAnimated)
+            const res = await api.sendSticker(chat.id, sticker.mediaUrl, sticker.isAnimated, sticker.audioUrl)
             const store = useChatStore.getState()
             const entry = store.messagesByChat[chat.id]
             if (entry?.messages.some(m => m.id === res.id)) {

@@ -138,6 +138,11 @@ pub struct MessageExtra {
     /// Media URL of a video's preview picture.
     #[serde(default)]
     pub thumbnail: Option<String>,
+    /// Audio clip attached to a WhatsApp sound sticker.
+    #[serde(default)]
+    pub sticker_audio_url: Option<String>,
+    #[serde(default)]
+    pub sticker_audio_duration: Option<u32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

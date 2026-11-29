@@ -2,6 +2,7 @@ pub mod client;
 pub mod dto;
 pub mod error;
 pub mod multipart;
+mod sticker_audio;
 pub mod ws;
 
 pub use client::HttpClient;
