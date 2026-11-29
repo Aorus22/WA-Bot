@@ -1,4 +1,128 @@
+use crate::components::ui::scroll_area::ScrollbarHandle;
 use crate::views::chat::*;
+
+/// Fixed virtual height per row used to compute a stable scrollbar thumb size
+/// that does not grow and shrink as GPUI lazily measures mixed text and media rows.
+const VIRTUAL_ROW_PX: f32 = 64.0;
+
+/// Index-proportional scrollbar handle over .
+///
+/// Keeps a fixed virtual content height () so the
+/// thumb never grows or shrinks as mixed text/media rows are lazily measured,
+/// and locks the thumb directly to the pointer offset while dragging so it
+/// never detaches from the cursor.
+#[derive(Clone)]
+pub(crate) struct StableListScrollbar {
+    list: ListState,
+    dragging: std::rc::Rc<std::cell::Cell<bool>>,
+    drag_offset: std::rc::Rc<std::cell::Cell<Option<Point<Pixels>>>>,
+}
+
+impl StableListScrollbar {
+    pub(crate) fn new(list: ListState) -> Self {
+        Self {
+            list,
+            dragging: std::rc::Rc::new(std::cell::Cell::new(false)),
+            drag_offset: std::rc::Rc::new(std::cell::Cell::new(None)),
+        }
+    }
+}
+
+impl ScrollbarHandle for StableListScrollbar {
+    fn viewport_bounds(&self) -> Bounds<Pixels> {
+        self.list.viewport_bounds()
+    }
+
+    fn content_size(&self) -> Size<Pixels> {
+        let vp = self.list.viewport_bounds().size;
+        let count = self.list.item_count();
+        let real_max = f32::from(self.list.max_offset_for_scrollbar().y);
+        if real_max <= 0.0 || count <= 1 {
+            return vp;
+        }
+        let virtual_h = (count as f32 * VIRTUAL_ROW_PX).max(f32::from(vp.height) + 1.0);
+        size(vp.width, px(virtual_h))
+    }
+
+    fn offset(&self) -> Point<Pixels> {
+        if self.dragging.get() {
+            if let Some(drag_off) = self.drag_offset.get() {
+                return drag_off;
+            }
+        }
+        let vp = self.list.viewport_bounds();
+        let vp_h = f32::from(vp.size.height);
+        let virtual_max = (f32::from(self.content_size().height) - vp_h).max(0.0);
+        let count = self.list.item_count();
+        if virtual_max <= 0.0 || count <= 1 {
+            return Point::default();
+        }
+        let last_visible = self
+            .list
+            .bounds_for_item(count - 1)
+            .is_some_and(|b| b.bottom() <= vp.bottom() + px(2.0));
+        if self.list.is_following_tail() || last_visible {
+            return point(px(0.0), px(-virtual_max));
+        }
+
+        let top = self.list.logical_scroll_top();
+        let sub = self
+            .list
+            .bounds_for_item(top.item_ix)
+            .map(|b| {
+                let h = f32::from(b.size.height);
+                if h > 0.0 {
+                    (f32::from(top.offset_in_item) / h).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                }
+            })
+            .unwrap_or(0.0);
+        let cur_ix = top.item_ix as f32 + sub;
+        let denom = (count.saturating_sub(1).max(1)) as f32;
+        let progress = (cur_ix / denom).clamp(0.0, 0.99);
+        point(px(0.0), px(-progress * virtual_max))
+    }
+
+    fn set_offset(&self, offset: Point<Pixels>) {
+        let vp_h = f32::from(self.list.viewport_bounds().size.height);
+        let virtual_max = (f32::from(self.content_size().height) - vp_h).max(0.0);
+        let count = self.list.item_count();
+        if virtual_max <= 0.0 || count <= 1 {
+            return;
+        }
+        let clamped_y = f32::from(offset.y).clamp(-virtual_max, 0.0);
+        if self.dragging.get() {
+            self.drag_offset.set(Some(point(px(0.0), px(clamped_y))));
+        }
+        let progress = (-clamped_y / virtual_max).clamp(0.0, 1.0);
+        let max_ix = count.saturating_sub(1);
+        let target_f = progress * (max_ix as f32);
+        let item_ix = (target_f.floor() as usize).min(max_ix);
+        let frac = (target_f - target_f.floor()).clamp(0.0, 1.0);
+        let row_h = self
+            .list
+            .bounds_for_item(item_ix)
+            .map(|b| f32::from(b.size.height))
+            .filter(|h| *h > 0.0)
+            .unwrap_or(VIRTUAL_ROW_PX);
+        self.list.scroll_to(ListOffset {
+            item_ix,
+            offset_in_item: px(frac * row_h),
+        });
+    }
+
+    fn start_drag(&self) {
+        self.dragging.set(true);
+        self.list.scrollbar_drag_started();
+    }
+
+    fn end_drag(&self) {
+        self.dragging.set(false);
+        self.drag_offset.set(None);
+        self.list.scrollbar_drag_ended();
+    }
+}
 
 impl ChatView {
     /// Centered date pill, shared by the in-flow day separators and the

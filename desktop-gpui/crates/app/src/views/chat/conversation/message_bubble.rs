@@ -235,9 +235,23 @@ impl ChatView {
             };
             let image_dims: Option<(f32, f32)> = {
                 dims_source.map(|source| {
-                    let state = source.map(|full_url| preview_load_state(&full_url, window, cx));
-                    match state.unwrap_or(PreviewLoad::Loading) {
-                        PreviewLoad::Ready(nw, nh) if nw > 0.0 && nh > 0.0 => {
+                    let natural = source.and_then(|full_url| {
+                        if let Some(dims) = this.image_dims_cache.get(&full_url).copied() {
+                            return Some(dims);
+                        }
+                        match preview_load_state(&full_url, window, cx) {
+                            PreviewLoad::Ready(nw, nh) if nw > 0.0 && nh > 0.0 => {
+                                if this.image_dims_cache.len() >= 4096 {
+                                    this.image_dims_cache.clear();
+                                }
+                                this.image_dims_cache.insert(full_url, (nw, nh));
+                                Some((nw, nh))
+                            }
+                            _ => None,
+                        }
+                    });
+                    match natural {
+                        Some((nw, nh)) => {
                             let scale = (MESSAGE_IMAGE_MAX_WIDTH / nw)
                                 .min(MESSAGE_IMAGE_MAX_HEIGHT / nh);
                             (
@@ -245,7 +259,7 @@ impl ChatView {
                                 (nh * scale).clamp(MESSAGE_IMAGE_MIN_HEIGHT, MESSAGE_IMAGE_MAX_HEIGHT),
                             )
                         }
-                        _ => (MESSAGE_IMAGE_MIN_WIDTH, MESSAGE_IMAGE_MIN_HEIGHT),
+                        None => (MESSAGE_IMAGE_MIN_WIDTH, MESSAGE_IMAGE_MIN_HEIGHT),
                     }
                 })
             };
@@ -351,6 +365,8 @@ impl ChatView {
                                     ),
                             )
                             .children(quoted_thumb.map(|url| {
+                                this.image_assets.track_loaded(&url, window, cx);
+                                this.active_chat_media_urls.insert(url.clone());
                                 img(url)
                                     .id(format!("quote-thumb-{}", r_msg.msg.id))
                                     .w(px(40.0))
@@ -395,6 +411,12 @@ impl ChatView {
                             window,
                             cx,
                         );
+                        if picture.is_none() {
+                            // Animated GIF/WebP or small images stay in GPUI's
+                            // asset cache directly; track them under the byte budget.
+                            this.image_assets.track_loaded(&full_url, window, cx);
+                            this.active_chat_media_urls.insert(full_url.clone());
+                        }
                         let frame = div()
                                 .w(px(image_w))
                                 .h(px(image_h))
@@ -437,6 +459,8 @@ impl ChatView {
                     if let Some(ref m_url) = r_msg.msg.media_url {
                         let full_url = resolve_media_url(m_url, &base_url);
                         let click_url = full_url.clone();
+                        this.image_assets.track_loaded(&full_url, window, cx);
+                        this.active_chat_media_urls.insert(full_url.clone());
                         Some(
                             div()
                                 .w(px(160.0))
@@ -465,6 +489,10 @@ impl ChatView {
                     }
                 } else if is_video {
                     let video_url = r_msg.msg.media_url.as_ref().map(|url| resolve_media_url(url, &base_url));
+                    if let Some(ref thumb_url) = video_thumbnail {
+                        this.image_assets.track_loaded(thumb_url, window, cx);
+                        this.active_chat_media_urls.insert(thumb_url.clone());
+                    }
                     let (video_w, video_h) = image_dims.unwrap_or((MESSAGE_IMAGE_MIN_WIDTH, MESSAGE_IMAGE_MIN_HEIGHT));
                     Some(
                         video_preview(format!("msg-video-{}", r_msg.msg.id), video_thumbnail.clone(), video_w, video_h)

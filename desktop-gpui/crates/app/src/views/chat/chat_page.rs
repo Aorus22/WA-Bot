@@ -47,12 +47,25 @@ pub struct ChatView {
     /// Downscaled copies of the pictures the bubbles draw, so gpui never has to
     /// shrink a full-size one itself; see `media::thumbnail`.
     pub(crate) bubble_pictures: ThumbnailCache,
+    /// Byte-budgeted LRU for raw `ImageAssetLoader` assets (GIFs, animated
+    /// stickers, small images, thumbnails) so they are evicted instead of
+    /// accumulating in RAM and the GPU sprite atlas.
+    pub(crate) image_assets: ImageAssetBudget,
+    /// Media URLs rendered in the active chat; released when switching chats.
+    pub(crate) active_chat_media_urls: HashSet<String>,
+    /// Tracks panel transitions so sticker/info assets are released on close.
+    pub(crate) was_sticker_panel_open: bool,
+    pub(crate) was_info_sheet_open: bool,
 
     // Scroll handles for visual scrollbars (uniform_list and virtual list)
     pub chat_list_scroll_handle: UniformListScrollHandle,
     pub messages_list_state: ListState,
+    pub(crate) messages_scrollbar: super::conversation::scroll::StableListScrollbar,
     /// Text scales (interface, chat) the list's cached row heights were measured at.
     pub measured_text_scale: (u8, u8),
+    /// Cached natural pixel dimensions `(w, h)` of images/GIFs/video thumbs by URL.
+    /// Keeps bubble heights stable even after GPUI assets are evicted from RAM.
+    pub(crate) image_dims_cache: std::collections::HashMap<String, (f32, f32)>,
     /// Messages that just arrived live (id -> arrival). They play a short
     /// entrance; history, scroll-back and chat switches never do.
     pub(crate) fresh_msgs: std::collections::HashMap<String, std::time::Instant>,
@@ -227,6 +240,12 @@ impl ChatView {
         if cx.has_global::<ChatStore>() {
             ChatStore::global_mut(cx).active_chat_id = None;
         }
+        let messages_list_state = {
+            let state = ListState::new(0, ListAlignment::Top, px(200.0));
+            state.set_follow_mode(FollowMode::Tail);
+            state
+        };
+        let messages_scrollbar = super::conversation::scroll::StableListScrollbar::new(messages_list_state.clone());
         let mut view = Self {
             search_field: None,
             sheet_search_field: None,
@@ -265,16 +284,18 @@ impl ChatView {
             cached_chat_id: None,
             cached_render_messages: Vec::new(),
             bubble_pictures: ThumbnailCache::new(),
+            image_assets: ImageAssetBudget::default(),
+            active_chat_media_urls: HashSet::new(),
+            was_sticker_panel_open: false,
+            was_info_sheet_open: false,
 
             chat_list_scroll_handle: UniformListScrollHandle::new(),
             // At the bottom the list follows new messages by itself; scrolling
             // up pauses that until the user returns to the bottom.
-            messages_list_state: {
-                let state = ListState::new(0, ListAlignment::Top, px(200.0));
-                state.set_follow_mode(FollowMode::Tail);
-                state
-            },
+            messages_list_state,
+            messages_scrollbar,
             measured_text_scale: (100, 100),
+            image_dims_cache: std::collections::HashMap::new(),
             fresh_msgs: std::collections::HashMap::new(),
             typing_shown: None,
             typing_left_at: None,
@@ -533,6 +554,25 @@ impl Render for ChatView {
                 }
             }
         }
+
+        // Release decoded assets when the sticker picker or info media drawer
+        // finishes closing so their images/animated stickers do not stay pinned.
+        let sticker_open = self.attach_panel == AttachPanel::Sticker;
+        if self.was_sticker_panel_open && !sticker_open {
+            let urls = self.collect_sticker_panel_urls(cx);
+            self.image_assets.release_urls(urls, Some(window), cx);
+        }
+        self.was_sticker_panel_open = sticker_open;
+
+        let info_open = self.is_info_sheet_open || self.info_sheet_closing;
+        if self.was_info_sheet_open && !info_open {
+            let urls = self.collect_info_media_urls(cx);
+            self.image_assets.release_urls(urls, Some(window), cx);
+            self.info_media.clear();
+            self.info_docs.clear();
+            self.info_links.clear();
+        }
+        self.was_info_sheet_open = info_open;
 
         // Ensure cached messages match currently selected chat, and rebuild
         // when the store reports any change (new/edited/deleted messages,
