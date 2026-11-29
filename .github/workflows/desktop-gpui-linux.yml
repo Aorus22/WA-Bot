@@ -70,6 +70,8 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       BUILD_ROOT: /opt/wabot-build
+      CGO_ENABLED: "1"
+      CC: clang
     steps:
       - name: Validate inputs
         id: ch

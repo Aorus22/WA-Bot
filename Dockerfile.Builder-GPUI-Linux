@@ -14,6 +14,8 @@ ENV DEBIAN_FRONTEND=noninteractive \
     GOMODCACHE=/opt/go-mod-cache \
     GOCACHE=/opt/go-build-cache \
     APPIMAGE_TOOLS_DIR=/opt/appimage-tools \
+    CGO_ENABLED=1 \
+    CC=clang \
     PATH="/usr/local/cargo/bin:/usr/local/go/bin:${PATH}"
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
