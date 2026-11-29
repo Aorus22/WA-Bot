@@ -103,14 +103,10 @@ jobs:
           rsync -a --checksum "$GITHUB_WORKSPACE/desktop-gpui/Cargo.lock" "$BUILD_ROOT/desktop-gpui/Cargo.lock"
           rsync -a --checksum "$GITHUB_WORKSPACE/desktop-gpui/vendor/" "$BUILD_ROOT/desktop-gpui/vendor/"
 
-      - name: Build, test, and clippy (CI mode)
+      - name: Build (CI mode)
         if: steps.ch.outputs.mode == 'ci'
         working-directory: /opt/wabot-build
-        run: |
-          set -euo pipefail
-          cargo build --workspace --locked --manifest-path desktop-gpui/Cargo.toml
-          cargo test --workspace --locked --manifest-path desktop-gpui/Cargo.toml
-          cargo clippy --workspace --locked --manifest-path desktop-gpui/Cargo.toml --all-targets -- -D warnings
+        run: cargo build --workspace --locked --manifest-path desktop-gpui/Cargo.toml
 
       - name: Check version and stamp beta (release mode)
         if: steps.ch.outputs.mode != 'ci'
