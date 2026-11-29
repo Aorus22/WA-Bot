@@ -15,7 +15,6 @@ COPY . /tmp/src
 RUN rsync -a --delete \
       --exclude='.git' \
       --exclude='desktop-gpui/target' \
-      --exclude='desktop-gpui/dist' \
       --exclude='desktop-gpui/Cargo.toml' \
       --exclude='desktop-gpui/Cargo.lock' \
       --exclude='desktop-gpui/vendor' \

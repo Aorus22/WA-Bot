@@ -14,7 +14,8 @@ mockup/
 web/
 desktop/
 desktop-gpui/target/
-desktop-gpui/dist/
+desktop-gpui/dist/*.AppImage
+desktop-gpui/dist/SHA256SUMS.txt
 desktop-gpui/tmp/
 .opencode/
 .planning/
