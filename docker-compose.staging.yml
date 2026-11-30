@@ -6,8 +6,8 @@ services:
     container_name: wa-bot-staging
     restart: always
     volumes:
-      - /root/bimalord-bot/database:/app/database
-      - /root/bimalord-bot/accounts:/app/accounts
+      - /home/aorus/project/wa-bot-data/database:/app/database
+      - /home/aorus/project/wa-bot-data/accounts:/app/accounts
     ports:
       - "13090:3090"
     env_file:

@@ -7,7 +7,7 @@ services:
     network_mode: host
     volumes:
       - .:/app
-      - /home/aorus/bimalord-bot/database:/app/database
+      - /home/aorus/project/wa-bot-data/database:/app/database
     env_file:
       - .env
     environment:
