@@ -2,7 +2,7 @@ services:
   api:
     build:
       context: .
-      dockerfile: Dockerfile
+      dockerfile: Dockerfile.Server
     container_name: wa-bot-api
     restart: always
     volumes:

@@ -1,0 +1,212 @@
+name: Desktop GPUI Linux
+
+# Manual only — nothing runs on push or pull_request.
+# Uses the pre-cooked cargo-chef builder image (ghcr.io/aorus22/wa-bot-gpui-builder:latest).
+#
+#   ci      gh workflow run "Desktop GPUI Linux" --ref develop -f mode=ci
+#   beta    gh workflow run "Desktop GPUI Linux" --ref develop -f mode=beta
+#   stable  gh workflow run "Desktop GPUI Linux" --ref main -f mode=stable -f tag=vX.Y.Z
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'ci (build+test+clippy), beta (rolling prerelease), or stable (published release)'
+        required: true
+        default: ci
+        type: choice
+        options: [ci, beta, stable]
+      tag:
+        description: 'stable only: version tag to publish, must equal Cargo.toml, e.g. v1.0.13'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+  packages: read
+
+concurrency:
+  group: desktop-gpui-linux-${{ inputs.mode == 'ci' && github.ref || 'release' }}
+  cancel-in-progress: ${{ inputs.mode == 'ci' }}
+
+jobs:
+  pin-audit:
+    name: Exact-pin audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Reject loose pins
+        run: |
+          LOOSE=$(awk '
+            /^\[[^]]*dependencies[^]]*\]/ { in_deps=1; next }
+            /^\[/ { in_deps=0 }
+            in_deps && (/^[[:space:]]*[A-Za-z0-9_-]+[[:space:]]*=[[:space:]]*"[^=]/ || /version[[:space:]]*=[[:space:]]*"[^=]/) { print }
+          ' desktop-gpui/Cargo.toml desktop-gpui/crates/*/Cargo.toml)
+          if [ -n "$LOOSE" ]; then
+            echo "ERROR: loose version pin found (must use =x.y.z exact syntax):"
+            echo "$LOOSE"
+            exit 1
+          fi
+          echo "PINS_OK"
+
+  desktop-gpui-linux:
+    name: Desktop GPUI Linux (${{ inputs.mode }})
+    needs: pin-audit
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+    defaults:
+      run:
+        shell: bash
+    container:
+      image: ghcr.io/aorus22/wa-bot-gpui-builder:latest
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BUILD_ROOT: /opt/wabot-build
+      CGO_ENABLED: "1"
+      CC: clang
+    steps:
+      - name: Validate inputs
+        id: ch
+        run: |
+          set -euo pipefail
+          MODE="${{ inputs.mode }}"
+          REF="${{ github.ref_name }}"
+          if [[ "$MODE" == "stable" ]]; then
+            [[ "$REF" == "main" ]] || { echo "::error::stable must be dispatched from main (got '$REF')."; exit 1; }
+            [[ -n "${{ inputs.tag }}" ]] || { echo "::error::stable needs tag=vX.Y.Z."; exit 1; }
+          elif [[ "$MODE" == "beta" ]]; then
+            [[ "$REF" == "develop" ]] || echo "::warning::beta dispatched from '$REF', not develop."
+          fi
+          echo "mode=${MODE}" >> "$GITHUB_OUTPUT"
+          echo "tag=${{ inputs.tag }}" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+
+      - name: Sync workspace into pre-cooked builder
+        run: |
+          set -euo pipefail
+          rsync -a --delete \
+            --exclude='.git' \
+            --exclude='desktop-gpui/target' \
+            --exclude='desktop-gpui/Cargo.toml' \
+            --exclude='desktop-gpui/Cargo.lock' \
+            --exclude='desktop-gpui/vendor' \
+            "$GITHUB_WORKSPACE/" "$BUILD_ROOT/"
+          rsync -a --checksum "$GITHUB_WORKSPACE/desktop-gpui/Cargo.toml" "$BUILD_ROOT/desktop-gpui/Cargo.toml"
+          rsync -a --checksum "$GITHUB_WORKSPACE/desktop-gpui/Cargo.lock" "$BUILD_ROOT/desktop-gpui/Cargo.lock"
+          rsync -a --checksum "$GITHUB_WORKSPACE/desktop-gpui/vendor/" "$BUILD_ROOT/desktop-gpui/vendor/"
+
+      - name: Build (CI mode)
+        if: steps.ch.outputs.mode == 'ci'
+        working-directory: /opt/wabot-build
+        run: cargo build --workspace --locked --manifest-path desktop-gpui/Cargo.toml
+
+      - name: Check version and stamp beta (release mode)
+        if: steps.ch.outputs.mode != 'ci'
+        id: ver
+        working-directory: /opt/wabot-build
+        run: |
+          set -euo pipefail
+          BASE="$(awk -F'"' '/^version/ {print $2; exit}' desktop-gpui/Cargo.toml)"
+          if [[ "${{ steps.ch.outputs.mode }}" == "stable" ]]; then
+            TAG="${{ steps.ch.outputs.tag }}"
+            [[ "$TAG" == "v$BASE" ]] || { echo "tag $TAG does not match Cargo.toml version $BASE" >&2; exit 1; }
+            VERSION="$BASE"
+          else
+            VERSION="${BASE}-beta.${GITHUB_RUN_NUMBER}"
+            sed -i "0,/^version = \"${BASE}\"/s//version = \"${VERSION}\"/" desktop-gpui/Cargo.toml
+          fi
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+
+      - name: Build AppImage (release mode)
+        if: steps.ch.outputs.mode != 'ci'
+        working-directory: /opt/wabot-build
+        run: ./desktop-gpui/scripts/build-appimage.sh
+
+      - name: Checksums (release mode)
+        if: steps.ch.outputs.mode != 'ci'
+        working-directory: /opt/wabot-build/desktop-gpui/dist
+        run: |
+          set -euo pipefail
+          sha256sum wa-bot_*_x86_64.AppImage > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Upload release assets (release mode)
+        if: steps.ch.outputs.mode != 'ci'
+        uses: actions/upload-artifact@v4
+        with:
+          name: wa-bot-appimage
+          path: |
+            /opt/wabot-build/desktop-gpui/dist/wa-bot_*_x86_64.AppImage
+            /opt/wabot-build/desktop-gpui/dist/SHA256SUMS.txt
+
+  publish:
+    name: Publish release (${{ inputs.mode }})
+    needs: desktop-gpui-linux
+    if: inputs.mode != 'ci'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Download release assets
+        uses: actions/download-artifact@v4
+        with:
+          name: wa-bot-appimage
+          path: dist
+
+      - name: Publish release
+        working-directory: dist
+        run: |
+          set -euo pipefail
+          VERSION="${{ needs.desktop-gpui-linux.outputs.version }}"
+          APPIMAGE="wa-bot_${VERSION}_x86_64.AppImage"
+          [[ -f "$APPIMAGE" ]] || { echo "missing $APPIMAGE" >&2; ls; exit 1; }
+          SHORT="${GITHUB_SHA:0:7}"
+
+          if [[ "${{ inputs.mode }}" == "beta" ]]; then
+            TAG=beta
+            TITLE="WA Bot beta (develop)"
+            {
+              echo "Beta build ${VERSION} from \`${SHORT}\` (branch ${GITHUB_REF_NAME})."
+              echo
+              echo "For manual testing only. The in-app updater does not offer it."
+            } > notes.md
+            if gh release view "$TAG" >/dev/null 2>&1; then
+              gh release view "$TAG" --json assets --jq '.assets[].name' | while read -r a; do
+                gh release delete-asset "$TAG" "$a" --yes
+              done
+              gh release upload "$TAG" "$APPIMAGE" SHA256SUMS.txt --clobber
+              gh release edit "$TAG" --title "$TITLE" --notes-file notes.md --prerelease
+            else
+              gh release create "$TAG" "$APPIMAGE" SHA256SUMS.txt --title "$TITLE" --notes-file notes.md \
+                --target "$GITHUB_SHA" --prerelease
+            fi
+          else
+            TAG="${{ inputs.tag }}"
+            {
+              echo "WA Bot ${VERSION} built from \`${SHORT}\`."
+              echo
+              echo "Update from inside the app: Settings, Version & Update."
+            } > notes.md
+            if gh release view "$TAG" >/dev/null 2>&1; then
+              gh release upload "$TAG" "$APPIMAGE" SHA256SUMS.txt --clobber
+              gh release edit "$TAG" --notes-file notes.md --prerelease=false --latest
+            else
+              gh release create "$TAG" "$APPIMAGE" SHA256SUMS.txt --title "WA Bot ${TAG}" \
+                --notes-file notes.md --target "$GITHUB_SHA" --latest
+            fi
+          fi
+          gh release view "$TAG" --json url --jq .url

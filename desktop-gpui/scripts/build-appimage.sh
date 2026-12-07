@@ -91,7 +91,7 @@ mkdir -p "$(dirname "$BACKEND_BIN")"
 
 log "Building GPUI shell (cargo build --release)"
 cargo build --release --manifest-path "$DESKTOP_DIR/Cargo.toml" -p wabot
-BIN="$DESKTOP_DIR/target/release/$BIN_NAME"
+BIN="${CARGO_TARGET_DIR:-$DESKTOP_DIR/target}/release/$BIN_NAME"
 [[ -x "$BIN" ]] || fail "release binary missing: $BIN"
 
 log "Staging AppDir"

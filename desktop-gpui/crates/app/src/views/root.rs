@@ -60,24 +60,6 @@ impl Render for RootGateView {
             // backend drops it by itself on edges that are maximized, fullscreen
             // or tiled, and changing it here would lag one configure behind.
             window.set_client_inset(px(window_material::WINDOW_SHADOW_MARGIN));
-            let viewport = window.viewport_size();
-            let (corner_radius, inset) = if framed {
-                (
-                    window_material::corner_radius(cx),
-                    window_material::WINDOW_SHADOW_MARGIN,
-                )
-            } else {
-                (0.0, 0.0)
-            };
-            window_material::set_blur_regions(
-                window,
-                &window_material::inset_rounded_blur_regions(
-                    f32::from(viewport.width),
-                    f32::from(viewport.height),
-                    inset,
-                    corner_radius,
-                ),
-            );
         }
         let status = if cx.has_global::<AuthState>() {
             AuthState::global(cx).status
