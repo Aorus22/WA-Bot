@@ -15,6 +15,7 @@ import (
 	"go.mau.fi/whatsmeow/appstate"
 	waCommon "go.mau.fi/whatsmeow/proto/waCommon"
 	waProto "go.mau.fi/whatsmeow/proto/waE2E"
+	waStore "go.mau.fi/whatsmeow/store"
 	"go.mau.fi/whatsmeow/store/sqlstore"
 	waTypes "go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
@@ -73,7 +74,20 @@ type WhatsAppClient struct {
 	appStateRecoveryWaiters map[appstate.WAPatchName][]chan struct{}
 }
 
+func refreshWAVersion() {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	latestVer, err := whatsmeow.GetLatestVersion(ctx, nil)
+	if err != nil {
+		fmt.Printf("[WA_VERSION] Failed to fetch latest WhatsApp Web version, using bundled: %v\n", err)
+		return
+	}
+	waStore.SetWAVersion(*latestVer)
+	fmt.Printf("[WA_VERSION] Using WhatsApp Web version %s\n", latestVer.String())
+}
+
 func NewWhatsAppClient(dbURL string, logLevel string, dbLog waLog.Logger) (*WhatsAppClient, error) {
+	refreshWAVersion()
 	container, err := sqlstore.New(context.Background(), "sqlite3", dbURL, dbLog)
 	if err != nil {
 		return nil, err
@@ -948,6 +962,7 @@ func (w *WhatsAppClient) Phone() string {
 // the process. The WhatsAppClient pointer, registered event handlers and the
 // call client wiring stay valid. Call it after Logout / events.LoggedOut.
 func (w *WhatsAppClient) ResetSession() {
+	refreshWAVersion()
 	old := w.client
 	if old != nil {
 		old.Disconnect()

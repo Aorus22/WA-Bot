@@ -27,7 +27,7 @@ require (
 	github.com/robfig/cron/v3 v3.0.1
 	github.com/rs/cors v1.11.1
 	github.com/yuin/gopher-lua v1.1.1
-	go.mau.fi/whatsmeow v0.0.0-20261127144454-3fe87b230cba
+	go.mau.fi/whatsmeow v0.0.0-20261202155347-f9f3b1a41006
 	google.golang.org/api v0.256.0
 	google.golang.org/protobuf v1.36.12
 )

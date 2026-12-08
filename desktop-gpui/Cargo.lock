@@ -7895,7 +7895,7 @@ dependencies = [
 
 [[package]]
 name = "wabot"
-version = "1.0.13"
+version = "1.0.14"
 dependencies = [
  "anyhow",
  "arboard",
@@ -7930,7 +7930,7 @@ dependencies = [
 
 [[package]]
 name = "wabot-backend-client"
-version = "1.0.13"
+version = "1.0.14"
 dependencies = [
  "flume",
  "futures-util",
@@ -7946,7 +7946,7 @@ dependencies = [
 
 [[package]]
 name = "wabot-settings"
-version = "1.0.13"
+version = "1.0.14"
 dependencies = [
  "dirs 6.0.0",
  "serde",
@@ -7957,7 +7957,7 @@ dependencies = [
 
 [[package]]
 name = "wabot-supervisor"
-version = "1.0.13"
+version = "1.0.14"
 dependencies = [
  "libc",
  "parking_lot",

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/joho/godotenv"
@@ -102,6 +103,9 @@ func (a *App) HandleSession() {
 				break
 			} else {
 				fmt.Println("Login event:", evt.Event)
+				if strings.HasPrefix(evt.Event, "err-") {
+					a.httpServer.BroadcastMessage("auth_error", map[string]string{"error": evt.Event})
+				}
 			}
 		}
 	} else {
