@@ -272,11 +272,13 @@ func (s *LuaService) runScript(script string, msg *entity.Message, matches []str
 
 	// Inject message-specific globals
 	L.SetGlobal("sender", lua.LString(msg.SenderJID))
+	L.SetGlobal("sender_name", lua.LString(msg.SenderName))
 	L.SetGlobal("content", lua.LString(msg.Text))
 
 	msgTable := L.NewTable()
 	L.RawSet(msgTable, lua.LString("id"), lua.LString(msg.ID))
 	L.RawSet(msgTable, lua.LString("sender"), lua.LString(msg.SenderJID))
+	L.RawSet(msgTable, lua.LString("sender_name"), lua.LString(msg.SenderName))
 	L.RawSet(msgTable, lua.LString("lid"), lua.LString(msg.SenderLID))
 	L.RawSet(msgTable, lua.LString("chat_id"), lua.LString(msg.ChatID))
 	L.RawSet(msgTable, lua.LString("content"), lua.LString(msg.Text))
@@ -632,10 +634,12 @@ func (s *LuaService) TestTrigger(ctx context.Context, pattern, script, message s
 		return 0
 	}))
 	L.SetGlobal("sender", lua.LString("628123456789@s.whatsapp.net"))
+	L.SetGlobal("sender_name", lua.LString("Test User"))
 	L.SetGlobal("content", lua.LString(message))
 	msgTable := L.NewTable()
 	L.RawSet(msgTable, lua.LString("id"), lua.LString("ABC123456789"))
 	L.RawSet(msgTable, lua.LString("sender"), lua.LString("628123456789@s.whatsapp.net"))
+	L.RawSet(msgTable, lua.LString("sender_name"), lua.LString("Test User"))
 	L.RawSet(msgTable, lua.LString("lid"), lua.LString("628123456789@lid"))
 	L.RawSet(msgTable, lua.LString("chat_id"), lua.LString("628123456789@s.whatsapp.net"))
 	L.RawSet(msgTable, lua.LString("content"), lua.LString(message))

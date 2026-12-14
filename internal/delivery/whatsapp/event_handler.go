@@ -1758,16 +1758,17 @@ func (h *WhatsAppEventHandler) processCommand(ctx context.Context, evt *events.M
 	}
 
 	msg := &entity.Message{
-		ID:        evt.Info.ID,
-		ChatID:    chatID,
-		Text:      messageText,
-		Type:      msgType,
-		MediaURL:  mediaURL,
-		VMessage:  evt.Message,
-		Timestamp: evt.Info.Timestamp,
-		IsGroup:   evt.Info.IsGroup,
-		SenderJID: senderJID.String(),
-		SenderLID: evt.Info.Sender.ToNonAD().String(),
+		ID:         evt.Info.ID,
+		ChatID:     chatID,
+		Text:       messageText,
+		Type:       msgType,
+		MediaURL:   mediaURL,
+		VMessage:   evt.Message,
+		Timestamp:  evt.Info.Timestamp,
+		IsGroup:    evt.Info.IsGroup,
+		SenderJID:  senderJID.String(),
+		SenderLID:  evt.Info.Sender.ToNonAD().String(),
+		SenderName: evt.Info.PushName,
 	}
 
 	// Try to get actual LID if available

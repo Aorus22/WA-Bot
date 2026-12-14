@@ -7,17 +7,18 @@ import (
 )
 
 type Message struct {
-	ID        string
-	SenderJID string
-	SenderLID string
-	ChatID    string
-	Text      string
-	Type      string
-	MediaURL  string
-	Media     *Media
-	VMessage  *waProto.Message
-	Timestamp time.Time
-	IsGroup   bool
+	ID         string
+	SenderJID  string
+	SenderLID  string
+	SenderName string
+	ChatID     string
+	Text       string
+	Type       string
+	MediaURL   string
+	Media      *Media
+	VMessage   *waProto.Message
+	Timestamp  time.Time
+	IsGroup    bool
 }
 
 type MediaType string
