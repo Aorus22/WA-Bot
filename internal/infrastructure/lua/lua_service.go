@@ -35,6 +35,11 @@ type LuaService struct {
 	text        *ai.TextRouter
 	mediaDown   *media.MediaDownloader
 	redis       *storage.RedisService
+	luaDB       *storage.LuaDB
+}
+
+func (s *LuaService) SetLuaDB(db *storage.LuaDB) {
+	s.luaDB = db
 }
 
 func NewLuaService(
@@ -241,6 +246,9 @@ func (s *LuaService) newLuaState(ctx context.Context) *lua.LState {
 	L.SetGlobal("redis_hset", L.NewFunction(s.luaRedisHSet))
 	L.SetGlobal("redis_hget", L.NewFunction(s.luaRedisHGet))
 	L.SetGlobal("redis_hgetall", L.NewFunction(s.luaRedisHGetAll))
+
+	// SQLite Lua DB functions
+	s.registerLuaDB(L, s.luaDB)
 
 	// Command line functions
 	L.SetGlobal("ffmpeg", L.NewFunction(s.luaFFmpeg))
@@ -733,6 +741,14 @@ func (s *LuaService) TestTrigger(ctx context.Context, pattern, script, message s
 	L.SetGlobal("redis_hset", L.NewFunction(func(L *lua.LState) int { return 0 }))
 	L.SetGlobal("redis_hget", L.NewFunction(func(L *lua.LState) int { L.Push(lua.LString("mock_val")); return 1 }))
 	L.SetGlobal("redis_hgetall", L.NewFunction(func(L *lua.LState) int { L.Push(L.NewTable()); return 1 }))
+
+	// Isolated in-memory SQLite DB for trigger testing
+	if testDB, err := storage.NewLuaDB(":memory:"); err == nil {
+		defer testDB.Close()
+		s.registerLuaDB(L, testDB)
+	} else {
+		s.registerLuaDB(L, nil)
+	}
 
 	s.RegisterCheerio(L)
 	s.RegisterBrowser(L)
@@ -1244,6 +1260,235 @@ func (s *LuaService) luaRedisHGetAll(L *lua.LState) int {
 	}
 	L.Push(table)
 	return 1
+}
+
+func (s *LuaService) registerLuaDB(L *lua.LState, db *storage.LuaDB) {
+	ensureDB := func() bool {
+		if db == nil {
+			return false
+		}
+		return true
+	}
+
+	L.SetGlobal("db_set", L.NewFunction(func(L *lua.LState) int {
+		if !ensureDB() {
+			L.Push(lua.LString("lua db not initialized"))
+			return 1
+		}
+		key := L.CheckString(1)
+		val := L.CheckString(2)
+		ttl := 0
+		if L.GetTop() >= 3 && L.Get(3) != lua.LNil {
+			ttl = L.CheckInt(3)
+		}
+		if err := db.Set(key, val, ttl); err != nil {
+			L.Push(lua.LString(err.Error()))
+			return 1
+		}
+		return 0
+	}))
+
+	L.SetGlobal("db_get", L.NewFunction(func(L *lua.LState) int {
+		if !ensureDB() {
+			L.Push(lua.LNil)
+			L.Push(lua.LString("lua db not initialized"))
+			return 2
+		}
+		key := L.CheckString(1)
+		val, found, err := db.Get(key)
+		if err != nil {
+			L.Push(lua.LNil)
+			L.Push(lua.LString(err.Error()))
+			return 2
+		}
+		if !found {
+			L.Push(lua.LNil)
+			return 1
+		}
+		L.Push(lua.LString(val))
+		return 1
+	}))
+
+	L.SetGlobal("db_del", L.NewFunction(func(L *lua.LState) int {
+		if !ensureDB() {
+			L.Push(lua.LString("lua db not initialized"))
+			return 1
+		}
+		key := L.CheckString(1)
+		if err := db.Del(key); err != nil {
+			L.Push(lua.LString(err.Error()))
+			return 1
+		}
+		return 0
+	}))
+
+	L.SetGlobal("db_exists", L.NewFunction(func(L *lua.LState) int {
+		if !ensureDB() {
+			L.Push(lua.LBool(false))
+			return 1
+		}
+		key := L.CheckString(1)
+		exists, err := db.Exists(key)
+		if err != nil {
+			L.Push(lua.LBool(false))
+			return 1
+		}
+		L.Push(lua.LBool(exists))
+		return 1
+	}))
+
+	L.SetGlobal("db_hset", L.NewFunction(func(L *lua.LState) int {
+		if !ensureDB() {
+			L.Push(lua.LString("lua db not initialized"))
+			return 1
+		}
+		key := L.CheckString(1)
+		field := L.CheckString(2)
+		val := L.CheckString(3)
+		if err := db.HSet(key, field, val); err != nil {
+			L.Push(lua.LString(err.Error()))
+			return 1
+		}
+		return 0
+	}))
+
+	L.SetGlobal("db_hget", L.NewFunction(func(L *lua.LState) int {
+		if !ensureDB() {
+			L.Push(lua.LNil)
+			L.Push(lua.LString("lua db not initialized"))
+			return 2
+		}
+		key := L.CheckString(1)
+		field := L.CheckString(2)
+		val, found, err := db.HGet(key, field)
+		if err != nil {
+			L.Push(lua.LNil)
+			L.Push(lua.LString(err.Error()))
+			return 2
+		}
+		if !found {
+			L.Push(lua.LNil)
+			return 1
+		}
+		L.Push(lua.LString(val))
+		return 1
+	}))
+
+	L.SetGlobal("db_hdel", L.NewFunction(func(L *lua.LState) int {
+		if !ensureDB() {
+			L.Push(lua.LString("lua db not initialized"))
+			return 1
+		}
+		key := L.CheckString(1)
+		field := L.CheckString(2)
+		if err := db.HDel(key, field); err != nil {
+			L.Push(lua.LString(err.Error()))
+			return 1
+		}
+		return 0
+	}))
+
+	L.SetGlobal("db_hgetall", L.NewFunction(func(L *lua.LState) int {
+		if !ensureDB() {
+			L.Push(lua.LNil)
+			L.Push(lua.LString("lua db not initialized"))
+			return 2
+		}
+		key := L.CheckString(1)
+		vals, err := db.HGetAll(key)
+		if err != nil {
+			L.Push(lua.LNil)
+			L.Push(lua.LString(err.Error()))
+			return 2
+		}
+		table := L.NewTable()
+		for k, v := range vals {
+			L.RawSet(table, lua.LString(k), lua.LString(v))
+		}
+		L.Push(table)
+		return 1
+	}))
+
+	extractArgs := func(L *lua.LState, startIdx int) []interface{} {
+		top := L.GetTop()
+		if top < startIdx {
+			return nil
+		}
+		args := make([]interface{}, 0, top-startIdx+1)
+		for i := startIdx; i <= top; i++ {
+			v := L.Get(i)
+			switch lv := v.(type) {
+			case lua.LBool:
+				args = append(args, bool(lv))
+			case lua.LNumber:
+				args = append(args, float64(lv))
+			case lua.LString:
+				args = append(args, string(lv))
+			case *lua.LNilType:
+				args = append(args, nil)
+			default:
+				args = append(args, v.String())
+			}
+		}
+		return args
+	}
+
+	L.SetGlobal("db_exec", L.NewFunction(func(L *lua.LState) int {
+		if !ensureDB() {
+			L.Push(lua.LNil)
+			L.Push(lua.LString("lua db not initialized"))
+			return 2
+		}
+		query := L.CheckString(1)
+		args := extractArgs(L, 2)
+		affected, err := db.Exec(query, args...)
+		if err != nil {
+			L.Push(lua.LNil)
+			L.Push(lua.LString(err.Error()))
+			return 2
+		}
+		L.Push(lua.LNumber(affected))
+		return 1
+	}))
+
+	L.SetGlobal("db_query", L.NewFunction(func(L *lua.LState) int {
+		if !ensureDB() {
+			L.Push(lua.LNil)
+			L.Push(lua.LString("lua db not initialized"))
+			return 2
+		}
+		query := L.CheckString(1)
+		args := extractArgs(L, 2)
+		rows, err := db.Query(query, args...)
+		if err != nil {
+			L.Push(lua.LNil)
+			L.Push(lua.LString(err.Error()))
+			return 2
+		}
+		tbl := L.NewTable()
+		for i, row := range rows {
+			rowTbl := L.NewTable()
+			for k, val := range row {
+				switch v := val.(type) {
+				case nil:
+					L.RawSet(rowTbl, lua.LString(k), lua.LNil)
+				case bool:
+					L.RawSet(rowTbl, lua.LString(k), lua.LBool(v))
+				case float64:
+					L.RawSet(rowTbl, lua.LString(k), lua.LNumber(v))
+				case int64:
+					L.RawSet(rowTbl, lua.LString(k), lua.LNumber(v))
+				case string:
+					L.RawSet(rowTbl, lua.LString(k), lua.LString(v))
+				default:
+					L.RawSet(rowTbl, lua.LString(k), lua.LString(fmt.Sprintf("%v", v)))
+				}
+			}
+			L.RawSetInt(tbl, i+1, rowTbl)
+		}
+		L.Push(tbl)
+		return 1
+	}))
 }
 
 func (s *LuaService) luaShell(L *lua.LState) int {

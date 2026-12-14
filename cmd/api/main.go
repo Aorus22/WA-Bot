@@ -257,6 +257,11 @@ func InitializeApp() (*App, error) {
 	}
 
 	luaService := lua.NewLuaService(waClient, appStore, stateRepo, storageRepo, geminiService, mediaDownloader, redisService)
+	luaDB, err := storage.NewLuaDB("file:database/wa-bot-lua.db?_foreign_keys=on")
+	if err != nil {
+		return nil, fmt.Errorf("failed to create lua database: %w", err)
+	}
+	luaService.SetLuaDB(luaDB)
 	luaService.SetTextRouter(textRouter)
 	eventHandler.SetLuaService(luaService)
 	httpServer.SetLuaService(luaService)
