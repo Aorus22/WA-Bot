@@ -39,13 +39,21 @@ pub fn sort_asc(mut msgs: Vec<Message>) -> Vec<Message> {
 }
 
 /// Union by id (later entries win), oldest first. A fetched page can overlap
-/// messages the socket already delivered.
+/// messages the socket already delivered. Preserves relative order for ties so
+/// same-second messages keep their chronological/rowid order from the backend.
 pub fn merge_by_id(existing: Vec<Message>, incoming: Vec<Message>) -> Vec<Message> {
-    let mut by_id: HashMap<String, Message> = HashMap::with_capacity(existing.len() + incoming.len());
+    let mut merged: Vec<Message> = Vec::with_capacity(existing.len() + incoming.len());
+    let mut index_by_id: HashMap<String, usize> =
+        HashMap::with_capacity(existing.len() + incoming.len());
     for m in existing.into_iter().chain(incoming) {
-        by_id.insert(m.id.clone(), m);
+        if let Some(&idx) = index_by_id.get(&m.id) {
+            merged[idx] = m;
+        } else {
+            index_by_id.insert(m.id.clone(), merged.len());
+            merged.push(m);
+        }
     }
-    sort_asc(by_id.into_values().collect())
+    sort_asc(merged)
 }
 
 /// How long a typing indicator lasts without being renewed.

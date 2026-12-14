@@ -191,21 +191,9 @@ impl SurfaceTokens {
                 card
             });
         let pinned_banner = Hsla::from(gpui::rgb(0x7d7d83)).mix_oklab(window, 0.30);
-        let sidebar_backdrop = if is_dark {
-            tokens.background.mix_oklab(black, 0.98)
-        } else {
-            tokens.background.mix_oklab(white, 0.985)
-        };
-        let secondary_sidebar_backdrop = if is_dark {
-            tokens.background.mix_oklab(white, 0.985)
-        } else {
-            tokens.background.mix_oklab(white, 0.98)
-        };
-        let headerbar_backdrop = if is_dark {
-            tokens.background.mix_oklab(black, 0.98)
-        } else {
-            tokens.background.mix_oklab(white, 0.985)
-        };
+        let sidebar_backdrop = sidebar;
+        let secondary_sidebar_backdrop = secondary_sidebar;
+        let headerbar_backdrop = headerbar;
         Self {
             style: AppearanceStyle::Adwaita,
             window_fill: window,
@@ -582,12 +570,9 @@ mod tests {
         assert_eq!(dark.card_backdrop, dark.card);
         assert_eq!(dark.dialog_backdrop, dark.dialog);
         assert_eq!(dark.popover_backdrop, dark.popover);
-        assert_eq!(
-            dark.secondary_sidebar_backdrop,
-            dark_palette
-                .background
-                .mix_oklab(Hsla::from(gpui::rgb(0xffffff)), 0.985)
-        );
+        assert_eq!(dark.sidebar_backdrop, dark.sidebar);
+        assert_eq!(dark.secondary_sidebar_backdrop, dark.secondary_sidebar);
+        assert_eq!(dark.headerbar_backdrop, dark.headerbar);
         assert!(light.view.l > light_palette.background.l);
         assert!(light.sidebar.l < light_palette.background.l);
         assert_eq!(light.card, Hsla::from(gpui::rgb(0xffffff)));

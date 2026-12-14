@@ -321,14 +321,10 @@ impl ChatView {
                                             )
                                             .children(if !chat.avatar.is_empty() {
                                                 let a_url = resolve_avatar_url(&chat.avatar, &chat.id, &base_url);
-                                                Some(
-                                                    img(a_url)
-                                                        .absolute()
-                                                        .inset_0()
-                                                        .size_full()
-                                                        .rounded_full()
-                                                        .object_fit(ObjectFit::Cover),
-                                                )
+                                                Some(SharpAvatarOverlay {
+                                                    url: a_url,
+                                                    size_px: 48.0,
+                                                })
                                             } else {
                                                 None
                                             }),

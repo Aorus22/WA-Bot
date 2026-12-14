@@ -331,7 +331,9 @@ impl ChatView {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default();
-        let now_ms = now.as_millis() as i64;
+        // WhatsApp timestamps are second-aligned; align optimistic messages to
+        // whole seconds so a same-second reply never sorts ahead of the send.
+        let now_ms = (now.as_secs() as i64) * 1000;
         let temp_id = format!("temp-{}-{}", msg_type, now.as_nanos());
         let msg = Message {
             id: temp_id.clone(),
@@ -675,11 +677,11 @@ impl ChatView {
         };
         let reply_to_id = self.reply_to.take().map(|m| m.id);
         self.update_compose_placeholder(window, cx);
-        let now_ms = std::time::SystemTime::now()
+        let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_millis() as i64;
-        let temp_id = format!("temp-{}", now_ms);
+            .unwrap_or_default();
+        let now_ms = (now.as_secs() as i64) * 1000;
+        let temp_id = format!("temp-{}", now.as_nanos());
 
         let opt_msg = Message {
             id: temp_id.clone(),

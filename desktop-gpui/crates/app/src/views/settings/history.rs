@@ -6,7 +6,7 @@
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::*;
-use super::controls::{header, option_row, progress_bar, Palette};
+use super::controls::{header, option_row, progress_bar, stat_chip, Palette};
 use crate::components::ui::{
     ButtonVariant, Disableable as _, Icon, IconName, Switch, action_button, card_group, settings_group,
     destructive_button,
@@ -120,11 +120,11 @@ impl SettingsView {
             .child(header(
                 p,
                 "Chat history",
-                "Load older messages from your phone. Existing messages are never removed.",
+                "Sync older messages from your phone",
                 None,
                 action,
             ))
-            .child(option_row(p, "How much to load", depth.hint().to_string(), depth_picker))
+            .child(option_row(p, "Sync depth", depth.hint().to_string(), depth_picker))
             .child(option_row(
                 p,
                 "Retry synced chats",
@@ -141,7 +141,7 @@ impl SettingsView {
         headline.extend(history_sync::chats_text(&st));
         let timing: Vec<String> = history_sync::elapsed_text(&st).into_iter().chain(history_sync::eta_text(&st)).collect();
 
-        let mut status = div().flex().flex_col().gap_1p5().pt_3().border_t_1().border_color(p.border);
+        let mut status = div().flex().flex_col().gap_2().pt_3().border_t_1().border_color(p.border);
         if active {
             status = status.child(div().text_size(rems(p.typography.caption_size)).font_weight(FontWeight::MEDIUM).text_color(p.text).child(headline.join(" · ")));
             if st.chats_total > 0 || active {
@@ -157,19 +157,34 @@ impl SettingsView {
             }
             for current in st.current.iter().take(3) {
                 status = status.child(
-                    div().text_size(rems(p.typography.caption_size)).text_color(p.muted).child(format!("Now: {}", history_sync::current_text(current))),
+                    div().text_size(rems(p.typography.caption_size)).text_color(p.muted).child(history_sync::current_text(current)),
                 );
             }
             if st.current.is_empty() && st.chats_total > 0 {
-                status = status.child(div().text_size(rems(p.typography.caption_size)).text_color(p.muted).child("Now: picking the next chat…"));
+                status = status.child(div().text_size(rems(p.typography.caption_size)).text_color(p.muted).child("Picking next chat…"));
             }
         }
         if let Some(note) = history_sync::paused_text(&st) {
             status = status.child(div().text_size(rems(p.typography.caption_size)).text_color(rgb(0xd97706)).child(note));
         }
-        status = status.child(div().text_size(rems(p.typography.caption_size)).text_color(p.muted).child(history_sync::result_text(&st)));
+        let stat_pills = history_sync::result_stats(&st).into_iter().map(|s| {
+            let accent = s.warn.then(|| Hsla::from(rgb(0xd97706)));
+            stat_chip(p, s.label, s.value, accent)
+        });
+        status = status.child(div().flex().flex_row().flex_wrap().gap_1p5().children(stat_pills));
         if let Some(note) = history_sync::staged_text(&st) {
-            status = status.child(div().text_size(rems(p.typography.caption_size)).text_color(p.muted).child(note));
+            status = status.child(
+                div()
+                    .px_2p5()
+                    .py_1p5()
+                    .rounded(px(p.shape.radius_control))
+                    .bg(p.tag)
+                    .border_1()
+                    .border_color(p.border)
+                    .text_size(rems(p.typography.caption_size))
+                    .text_color(p.muted)
+                    .child(note),
+            );
         }
         if let Some(error) = history_sync::error_text(&st) {
             status = status.child(div().text_size(rems(p.typography.caption_size)).text_color(rgb(0xef4444)).child(error));
@@ -258,6 +273,7 @@ impl SettingsView {
             });
         });
 
+        let usage_pills = history_media::usage_pills(self.storage_usage.as_ref());
         let mut section = card_group(cx)
             .px_4()
             .py_4()
@@ -267,10 +283,18 @@ impl SettingsView {
             .child(header(
                 p,
                 "Chat media",
-                "History messages only keep their text. Download their photos, stickers and files so they open instantly.",
-                history_media::usage_text(self.storage_usage.as_ref()).map(|usage| format!("Storage used: {usage}")),
+                "Download media for synced history messages",
+                None,
                 action,
             ))
+            .children((!usage_pills.is_empty()).then(|| {
+                div()
+                    .flex()
+                    .flex_row()
+                    .flex_wrap()
+                    .gap_1p5()
+                    .children(usage_pills.into_iter().map(|(label, val)| stat_chip(p, label, val, None)))
+            }))
             .child(
                 div()
                     .flex()
@@ -286,14 +310,14 @@ impl SettingsView {
             )
             .child(option_row(
                 p,
-                "Ask my phone for media that expired",
-                "Your phone must be online with WhatsApp open. Only files still on the phone can be recovered.".to_string(),
+                "Recover expired media from phone",
+                "Requires phone online with WhatsApp open".to_string(),
                 ask_switch,
             ))
             .child(option_row(
                 p,
-                "Retry media that was no longer available",
-                "WhatsApp deletes old media from its servers; files found gone are skipped unless this is on.".to_string(),
+                "Retry unavailable media",
+                "Recheck files previously missing from server".to_string(),
                 retry_switch,
             ));
 
@@ -302,7 +326,7 @@ impl SettingsView {
             return section;
         }
 
-        let mut status = div().flex().flex_col().gap_1p5().pt_3().border_t_1().border_color(p.border);
+        let mut status = div().flex().flex_col().gap_2().pt_3().border_t_1().border_color(p.border);
         if active {
             status = status.child(div().text_size(rems(p.typography.caption_size)).font_weight(FontWeight::MEDIUM).text_color(p.text).child(history_media::headline(&st)));
             if st.total > 0 || active {
@@ -317,14 +341,18 @@ impl SettingsView {
             }
             if st.current > 0 {
                 status = status.child(
-                    div().text_size(rems(p.typography.caption_size)).text_color(p.muted).child(format!("Now: downloading {} files at once", st.current)),
+                    div().text_size(rems(p.typography.caption_size)).text_color(p.muted).child(format!("Downloading {} files concurrently", st.current)),
                 );
             }
         }
         if let Some(note) = history_media::paused_text(&st) {
             status = status.child(div().text_size(rems(p.typography.caption_size)).text_color(rgb(0xd97706)).child(note));
         }
-        status = status.child(div().text_size(rems(p.typography.caption_size)).text_color(p.muted).child(history_media::result_text(&st)));
+        let media_pills = history_media::result_stats(&st).into_iter().map(|s| {
+            let accent = s.danger.then(|| Hsla::from(rgb(0xef4444)));
+            stat_chip(p, s.label, s.value, accent)
+        });
+        status = status.child(div().flex().flex_row().flex_wrap().gap_1p5().children(media_pills));
         if let Some(error) = history_media::error_text(&st) {
             status = status.child(div().text_size(rems(p.typography.caption_size)).text_color(rgb(0xef4444)).child(error));
         }

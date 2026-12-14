@@ -74,18 +74,31 @@ pub fn progress_shares(st: &HistoryMediaStatus) -> (f32, f32, f32) {
     (share(st.done), share(st.unavailable + st.missing), share(st.failed))
 }
 
-/// "Chats 62.4 MB · Media 540 MB" from the sizes of the two databases; `None`
-/// when neither is known.
-pub fn usage_text(usage: Option<&StorageUsage>) -> Option<String> {
-    let usage = usage?;
-    let mut parts = Vec::new();
+/// Structured storage usage pairs ("Chats", "62.0 MB") for metric pills.
+pub fn usage_pills(usage: Option<&StorageUsage>) -> Vec<(&'static str, String)> {
+    let Some(usage) = usage else { return Vec::new() };
+    let mut pills = Vec::new();
     if let Some(bytes) = usage.chat_bytes {
-        parts.push(format!("Chats {}", format_bytes(bytes)));
+        pills.push(("Chats", format_bytes(bytes)));
     }
     if let Some(bytes) = usage.media_bytes {
-        parts.push(format!("Media {}", format_bytes(bytes)));
+        pills.push(("Media", format_bytes(bytes)));
     }
-    (!parts.is_empty()).then(|| parts.join(" · "))
+    pills
+}
+
+/// "Chats 62.4 MB · Media 540 MB" from the sizes of the two databases; `None`
+/// when neither is known.
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn usage_text(usage: Option<&StorageUsage>) -> Option<String> {
+    let pills = usage_pills(usage);
+    (!pills.is_empty()).then(|| {
+        pills
+            .into_iter()
+            .map(|(k, v)| format!("{k} {v}"))
+            .collect::<Vec<_>>()
+            .join(" · ")
+    })
 }
 
 /// "Downloading · 130 of 9800 files (1%)".
@@ -116,38 +129,73 @@ pub fn timing_text(st: &HistoryMediaStatus) -> Option<String> {
     Some(parts.join(" · "))
 }
 
-pub fn result_text(st: &HistoryMediaStatus) -> String {
-    let mut parts = vec![format!("Downloaded {} files ({})", st.done, format_bytes(st.bytes))];
-    if st.recovered > 0 {
-        parts.push(format!("{} recovered from your phone", st.recovered));
-    }
-    if st.unavailable > 0 {
-        parts.push(format!("{} no longer on WhatsApp's servers", st.unavailable));
-    }
-    if st.missing > 0 {
-        parts.push(format!("{} not on your phone either", st.missing));
-    }
-    if st.failed > 0 {
-        parts.push(format!("{} failed", st.failed));
-    }
-    parts.join(" · ")
+/// Structured stat badge for a media download run.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MediaStat {
+    pub label: &'static str,
+    pub value: String,
+    pub danger: bool,
 }
 
-/// Why a download stopped before the end, and what resuming does; `None` unless
-/// it can be resumed.
+/// Structured breakdown of media download results for compact metric chips.
+pub fn result_stats(st: &HistoryMediaStatus) -> Vec<MediaStat> {
+    let mut stats = vec![MediaStat {
+        label: "Downloaded",
+        value: format!("{} ({})", st.done, format_bytes(st.bytes)),
+        danger: false,
+    }];
+    if st.recovered > 0 {
+        stats.push(MediaStat {
+            label: "Recovered",
+            value: st.recovered.to_string(),
+            danger: false,
+        });
+    }
+    if st.unavailable > 0 {
+        stats.push(MediaStat {
+            label: "Expired",
+            value: st.unavailable.to_string(),
+            danger: false,
+        });
+    }
+    if st.missing > 0 {
+        stats.push(MediaStat {
+            label: "Missing",
+            value: st.missing.to_string(),
+            danger: false,
+        });
+    }
+    if st.failed > 0 {
+        stats.push(MediaStat {
+            label: "Failed",
+            value: st.failed.to_string(),
+            danger: true,
+        });
+    }
+    stats
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn result_text(st: &HistoryMediaStatus) -> String {
+    result_stats(st)
+        .into_iter()
+        .map(|s| format!("{}: {}", s.label, s.value))
+        .collect::<Vec<_>>()
+        .join(" · ")
+}
+
+/// Why a download stopped before the end, and how many files remain; `None`
+/// unless it can be resumed.
 pub fn paused_text(st: &HistoryMediaStatus) -> Option<String> {
     if !st.resumable {
         return None;
     }
     let why = match st.state.as_str() {
-        "interrupted" => "The app or backend was restarted while downloading.",
-        "cancelled" => "The download was stopped.",
-        _ => "The download stopped early.",
+        "interrupted" => "Paused (restarted)",
+        "cancelled" => "Stopped",
+        _ => "Paused",
     };
-    Some(format!(
-        "{why} What was downloaded is kept, and {} files are left. Resume continues where it left off.",
-        st.remaining
-    ))
+    Some(format!("{why} · {} files left · Resume to continue", st.remaining))
 }
 
 /// The last problem worth showing, with how many there were.
@@ -169,13 +217,13 @@ pub fn files_of_kind(st: Option<&HistoryMediaStatus>, kind: &str, ask_phone: boo
     available + expired
 }
 
-/// "4826 files to download" for the chosen kinds.
+/// "4826 files selected" for the chosen kinds.
 pub fn chosen_text(st: Option<&HistoryMediaStatus>, kinds: &[String], ask_phone: bool) -> String {
     if kinds.is_empty() {
-        return "Choose at least one kind of media.".to_string();
+        return "Select at least one media type".to_string();
     }
     let count: u64 = kinds.iter().map(|k| files_of_kind(st, k, ask_phone)).sum();
-    format!("{count} files to download. Videos and documents can be large, so they are off by default.")
+    format!("{count} files selected")
 }
 
 #[cfg(test)]
@@ -253,20 +301,20 @@ mod tests {
         assert_eq!(paused_text(&st), None);
         st.resumable = true;
         let text = paused_text(&st).unwrap();
-        assert!(text.contains("restarted") && text.contains("70 files are left") && text.contains("Resume"), "{text}");
+        assert!(text.contains("restarted") && text.contains("70 files left") && text.contains("Resume"), "{text}");
         st.state = "cancelled".into();
-        assert!(paused_text(&st).unwrap().contains("was stopped"));
+        assert!(paused_text(&st).unwrap().contains("Stopped"));
     }
 
     #[test]
     fn results_errors_and_the_chosen_count() {
         let mut st = status("completed", 10, 7);
         st.bytes = 5 * 1024 * 1024;
-        assert_eq!(result_text(&st), "Downloaded 7 files (5.0 MB)");
+        assert_eq!(result_text(&st), "Downloaded: 7 (5.0 MB)");
         st.unavailable = 2;
         st.failed = 1;
         let text = result_text(&st);
-        assert!(text.contains("2 no longer on WhatsApp's servers") && text.contains("1 failed"), "{text}");
+        assert!(text.contains("Expired: 2") && text.contains("Failed: 1"), "{text}");
 
         assert_eq!(error_text(&st), None);
         st.errors = vec![
@@ -278,18 +326,18 @@ mod tests {
         st.available.insert("image".into(), 4826);
         st.available.insert("video".into(), 228);
         let kinds = vec!["image".to_string(), "sticker".to_string()];
-        assert!(chosen_text(Some(&st), &kinds, false).starts_with("4826 files"));
-        assert!(chosen_text(None, &kinds, false).starts_with("0 files"));
-        assert_eq!(chosen_text(Some(&st), &[], false), "Choose at least one kind of media.");
+        assert_eq!(chosen_text(Some(&st), &kinds, false), "4826 files selected");
+        assert_eq!(chosen_text(None, &kinds, false), "0 files selected");
+        assert_eq!(chosen_text(Some(&st), &[], false), "Select at least one media type");
         // Expired files count only when the phone is asked.
         st.expired.insert("image".into(), 9000);
-        assert!(chosen_text(Some(&st), &kinds, false).starts_with("4826 files"));
-        assert!(chosen_text(Some(&st), &kinds, true).starts_with("13826 files"));
+        assert_eq!(chosen_text(Some(&st), &kinds, false), "4826 files selected");
+        assert_eq!(chosen_text(Some(&st), &kinds, true), "13826 files selected");
         assert_eq!(files_of_kind(Some(&st), "image", true), 13826);
 
         st.recovered = 3;
         st.missing = 4;
         let text = result_text(&st);
-        assert!(text.contains("3 recovered from your phone") && text.contains("4 not on your phone either"), "{text}");
+        assert!(text.contains("Recovered: 3") && text.contains("Missing: 4"), "{text}");
     }
 }

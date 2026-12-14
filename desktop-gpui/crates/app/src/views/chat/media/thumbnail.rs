@@ -31,6 +31,70 @@ pub(crate) type ThumbnailCache = VecDeque<(ThumbnailKey, Arc<RenderImage>)>;
 /// entry is a big picture.
 pub(crate) const THUMBNAIL_CACHE_LIMIT: usize = 24;
 
+/// How many Lanczos3-downscaled avatars to keep in the global avatar cache.
+/// Avatars are small (28–96 logical px), so 200 entries use only a few MB.
+pub(crate) const AVATAR_CACHE_LIMIT: usize = 200;
+
+/// Global LRU cache of Lanczos3-downscaled avatars, keyed by `(url, w, h)` in
+/// device pixels so profile photos stay sharp instead of aliasing under GPUI's
+/// single-mip linear texture sampling.
+#[derive(Default)]
+pub(crate) struct AvatarCache {
+    entries: VecDeque<(ThumbnailKey, Arc<RenderImage>)>,
+}
+
+impl Global for AvatarCache {}
+
+/// Downscaled copy of an avatar image at the exact device-pixel size it is
+/// drawn at. Returns `None` while still loading, on error, or when the source
+/// is already close enough to the target size.
+pub(crate) fn avatar_picture(
+    url: &str,
+    size_px: f32,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<Arc<RenderImage>> {
+    let scale = window.scale_factor();
+    let side = (size_px * scale).round().max(1.0) as u32;
+    let key: ThumbnailKey = (url.to_string(), side, side);
+
+    if cx.has_global::<AvatarCache>() {
+        let cache = cx.global_mut::<AvatarCache>();
+        if let Some(pos) = cache.entries.iter().position(|(k, _)| *k == key) {
+            if let Some(entry) = cache.entries.remove(pos) {
+                let picture = entry.1.clone();
+                cache.entries.push_front(entry);
+                return Some(picture);
+            }
+        }
+    }
+
+    let source = preview_render_image(url, window, cx)?;
+    let picture = downscale(&source, (side, side));
+    if picture.is_some() {
+        release_picture(url, Some(window), cx);
+    }
+    let picture = picture?;
+
+    if !cx.has_global::<AvatarCache>() {
+        cx.set_global(AvatarCache::default());
+    }
+    let dropped = {
+        let cache = cx.global_mut::<AvatarCache>();
+        let dropped = if cache.entries.len() >= AVATAR_CACHE_LIMIT {
+            cache.entries.pop_back()
+        } else {
+            None
+        };
+        cache.entries.push_front((key, picture.clone()));
+        dropped
+    };
+    if let Some((_, dropped)) = dropped {
+        cx.drop_image(dropped, Some(window));
+    }
+    Some(picture)
+}
+
 /// Decoded-pixel RAM budget for raw `ImageAssetLoader` assets (GIFs, animated
 /// stickers, small images, thumbnails) that bypass `ThumbnailCache`.
 pub(crate) const IMAGE_ASSET_BUDGET_BYTES: usize = 96 * 1024 * 1024;

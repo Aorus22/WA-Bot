@@ -342,6 +342,142 @@ pub(crate) fn resolve_media_url(media_url: &str, base_url: &str) -> String {
     }
 }
 
+#[derive(IntoElement)]
+struct SharpAvatar {
+    avatar_url: String,
+    initial: String,
+    color: Hsla,
+    is_group: bool,
+    size_px: f32,
+    theme: ActiveTokens,
+}
+
+impl RenderOnce for SharpAvatar {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        if let Some(picture) =
+            crate::views::chat::media::thumbnail::avatar_picture(&self.avatar_url, self.size_px, window, cx)
+        {
+            return img(ImageSource::Render(picture))
+                .w(px(self.size_px))
+                .h(px(self.size_px))
+                .rounded_full()
+                .flex_shrink_0()
+                .object_fit(ObjectFit::Cover);
+        }
+
+        let fallback_init = self.initial.clone();
+        let fallback_theme = self.theme;
+        let fallback_color = self.color;
+        let fallback_group = self.is_group;
+        let fallback_size = self.size_px;
+
+        let make_fallback = move || -> AnyElement {
+            if fallback_group {
+                div()
+                    .w(px(fallback_size))
+                    .h(px(fallback_size))
+                    .rounded_full()
+                    .bg(fallback_theme.primary.opacity(0.15))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .flex_shrink_0()
+                    .child(svg().data(USERS_SVG).size(px(fallback_size * 0.46)).text_color(fallback_theme.primary))
+                    .into_any_element()
+            } else {
+                div()
+                    .w(px(fallback_size))
+                    .h(px(fallback_size))
+                    .rounded_full()
+                    .bg(fallback_color.opacity(0.18))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .flex_shrink_0()
+                    .text_size(px(fallback_size * 0.38))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(fallback_color)
+                    .child(fallback_init.clone())
+                    .into_any_element()
+            }
+        };
+
+        let loading_init = self.initial;
+        let loading_theme = self.theme;
+        let loading_color = self.color;
+        let loading_group = self.is_group;
+        let loading_size = self.size_px;
+
+        let make_loading = move || -> AnyElement {
+            if loading_group {
+                div()
+                    .w(px(loading_size))
+                    .h(px(loading_size))
+                    .rounded_full()
+                    .bg(loading_theme.primary.opacity(0.15))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .flex_shrink_0()
+                    .child(svg().data(USERS_SVG).size(px(loading_size * 0.46)).text_color(loading_theme.primary))
+                    .into_any_element()
+            } else {
+                div()
+                    .w(px(loading_size))
+                    .h(px(loading_size))
+                    .rounded_full()
+                    .bg(loading_color.opacity(0.18))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .flex_shrink_0()
+                    .text_size(px(loading_size * 0.38))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(loading_color)
+                    .child(loading_init.clone())
+                    .into_any_element()
+            }
+        };
+
+        img(self.avatar_url)
+            .w(px(self.size_px))
+            .h(px(self.size_px))
+            .rounded_full()
+            .flex_shrink_0()
+            .object_fit(ObjectFit::Cover)
+            .with_fallback(make_fallback)
+            .with_loading(make_loading)
+    }
+}
+
+/// Overlay avatar image that fills its parent container while using the global
+/// Lanczos3 `AvatarCache` for crisp downscaling.
+#[derive(IntoElement)]
+pub(crate) struct SharpAvatarOverlay {
+    pub(crate) url: String,
+    pub(crate) size_px: f32,
+}
+
+impl RenderOnce for SharpAvatarOverlay {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let source = match crate::views::chat::media::thumbnail::avatar_picture(
+            &self.url,
+            self.size_px,
+            window,
+            cx,
+        ) {
+            Some(picture) => ImageSource::Render(picture),
+            None => ImageSource::from(self.url),
+        };
+        img(source)
+            .absolute()
+            .inset_0()
+            .size_full()
+            .rounded_full()
+            .object_fit(ObjectFit::Cover)
+    }
+}
+
 pub(crate) fn render_avatar(
     chat_id: &str,
     chat_name: &str,
@@ -355,89 +491,15 @@ pub(crate) fn render_avatar(
     let avatar_url = resolve_avatar_url(avatar_field, chat_id, base_url);
     let color = avatar_color_for(chat_id);
 
-    let fallback_init = initial.clone();
-    let fallback_theme = *theme;
-    let fallback_color = color;
-    let fallback_group = is_group;
-    let fallback_size = size_px;
-
-    let make_fallback = move || -> AnyElement {
-        if fallback_group {
-            div()
-                .w(px(fallback_size))
-                .h(px(fallback_size))
-                .rounded_full()
-                .bg(fallback_theme.primary.opacity(0.15))
-                .flex()
-                .items_center()
-                .justify_center()
-                .flex_shrink_0()
-                .child(svg().data(USERS_SVG).size(px(fallback_size * 0.46)).text_color(fallback_theme.primary))
-                .into_any_element()
-        } else {
-            div()
-                .w(px(fallback_size))
-                .h(px(fallback_size))
-                .rounded_full()
-                .bg(fallback_color.opacity(0.18))
-                .flex()
-                .items_center()
-                .justify_center()
-                .flex_shrink_0()
-                .text_size(px(fallback_size * 0.38))
-                .font_weight(FontWeight::BOLD)
-                .text_color(fallback_color)
-                .child(fallback_init.clone())
-                .into_any_element()
-        }
-    };
-
-    let loading_init = initial.clone();
-    let loading_theme = *theme;
-    let loading_color = color;
-    let loading_group = is_group;
-    let loading_size = size_px;
-
-    let make_loading = move || -> AnyElement {
-        if loading_group {
-            div()
-                .w(px(loading_size))
-                .h(px(loading_size))
-                .rounded_full()
-                .bg(loading_theme.primary.opacity(0.15))
-                .flex()
-                .items_center()
-                .justify_center()
-                .flex_shrink_0()
-                .child(svg().data(USERS_SVG).size(px(loading_size * 0.46)).text_color(loading_theme.primary))
-                .into_any_element()
-        } else {
-            div()
-                .w(px(loading_size))
-                .h(px(loading_size))
-                .rounded_full()
-                .bg(loading_color.opacity(0.18))
-                .flex()
-                .items_center()
-                .justify_center()
-                .flex_shrink_0()
-                .text_size(px(loading_size * 0.38))
-                .font_weight(FontWeight::BOLD)
-                .text_color(loading_color)
-                .child(loading_init.clone())
-                .into_any_element()
-        }
-    };
-
-    img(avatar_url)
-        .w(px(size_px))
-        .h(px(size_px))
-        .rounded_full()
-        .flex_shrink_0()
-        .object_fit(ObjectFit::Cover)
-        .with_fallback(make_fallback)
-        .with_loading(make_loading)
-        .into_any_element()
+    SharpAvatar {
+        avatar_url,
+        initial,
+        color,
+        is_group,
+        size_px,
+        theme: *theme,
+    }
+    .into_any_element()
 }
 
 /// What to show in a reply quote when the original has no text of its own.

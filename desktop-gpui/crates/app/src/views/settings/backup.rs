@@ -79,14 +79,14 @@ impl SettingsView {
             .child(header(
                 p,
                 "Backup",
-                "Copies your chats and media into a folder. Your WhatsApp login is not included.",
+                "Back up chats and media locally (excludes login)",
                 None,
                 action,
             ))
             .child(option_row(
                 p,
                 "Backup folder",
-                folder.unwrap_or_else(|| format!("No folder chosen. The newest {KEEP_BACKUPS} backups are kept.")),
+                folder.unwrap_or_else(|| format!("No folder selected (keeps latest {KEEP_BACKUPS})")),
                 change,
             ));
 
@@ -173,7 +173,7 @@ impl SettingsView {
                         div()
                             .text_size(rems(p.typography.caption_size))
                             .text_color(p.muted)
-                            .child("Restore adds what is missing from a backup. Nothing you have now is replaced."),
+                            .child("Merges missing items without overwriting current data"),
                     )
                     .child(backup_rows),
             );

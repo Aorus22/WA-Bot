@@ -64,3 +64,36 @@ pub fn progress_bar(p: Palette, segments: &[(f32, Hsla)]) -> Div {
     }
     bar
 }
+
+/// Compact key/value pill for presenting metrics cleanly without prose paragraphs.
+pub fn stat_chip(
+    p: Palette,
+    label: impl Into<SharedString>,
+    value: impl Into<SharedString>,
+    accent: Option<Hsla>,
+) -> Div {
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap_1p5()
+        .px_2p5()
+        .py_1()
+        .rounded(px(p.shape.radius_control))
+        .bg(p.tag)
+        .border_1()
+        .border_color(accent.map(|c| c.opacity(0.35)).unwrap_or(p.border))
+        .child(
+            div()
+                .text_size(rems(p.typography.caption_size))
+                .text_color(p.muted)
+                .child(label.into()),
+        )
+        .child(
+            div()
+                .text_size(rems(p.typography.caption_size))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(accent.unwrap_or(p.text))
+                .child(value.into()),
+        )
+}

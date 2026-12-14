@@ -35,18 +35,15 @@ impl SyncDepth {
         }
     }
 
-    /// One sentence on what the choice does and what it costs.
+    /// Concise description of the chosen depth.
     pub fn hint(self) -> &'static str {
         match self {
-            SyncDepth::PerChat50 => "Quick: up to 50 older messages in every chat.",
-            SyncDepth::PerChat200 => "Up to 200 older messages in every chat.",
-            SyncDepth::PerChat1000 => "Up to 1000 older messages in every chat. Takes a while on many chats.",
-            SyncDepth::Days30 => "Every message from the last 30 days, however many that is.",
-            SyncDepth::Days365 => "Every message from the last year. Can take a long time.",
-            SyncDepth::Everything => {
-                "Everything your phone will give, back to the first message of each chat. \
-                 Keep the phone online; this can take hours."
-            }
+            SyncDepth::PerChat50 => "Up to 50 older messages per chat",
+            SyncDepth::PerChat200 => "Up to 200 older messages per chat",
+            SyncDepth::PerChat1000 => "Up to 1,000 older messages per chat",
+            SyncDepth::Days30 => "All messages from the last 30 days",
+            SyncDepth::Days365 => "All messages from the last year",
+            SyncDepth::Everything => "Full history from your phone (keep phone online)",
         }
     }
 
@@ -151,66 +148,99 @@ pub fn chats_text(st: &HistorySyncStatus) -> Option<String> {
 /// What the "retry finished chats" toggle is about, with how many chats it concerns.
 pub fn finished_chats_text(st: Option<&HistorySyncStatus>) -> String {
     match st.map(|st| st.chats_finished).unwrap_or(0) {
-        0 => "Chats that already reached the start of their history are skipped unless this is on.".to_string(),
-        n => format!("{n} chats already reached the start of their history. They are skipped unless this is on."),
+        0 => "Include chats already at the start of their history".to_string(),
+        n => format!("Include {n} already-synced chats"),
     }
 }
 
-/// Why a sync stopped before the end, and what resuming does; `None` unless it
-/// can be resumed.
+/// Why a sync stopped before the end, and how many chats remain; `None` unless
+/// it can be resumed.
 pub fn paused_text(st: &HistorySyncStatus) -> Option<String> {
     if !st.resumable {
         return None;
     }
     let left = st.chats_total.saturating_sub(st.chats_processed);
-    let remaining = if left > 0 { format!("{left} chats are left") } else { "some chats are left".to_string() };
-    let why = match st.state.as_str() {
-        "interrupted" => "The app or backend was restarted while syncing.",
-        "cancelled" => "The sync was stopped.",
-        _ => "The sync stopped early.",
+    let remaining = if left > 0 {
+        format!("{left} chats left")
+    } else {
+        "chats left".to_string()
     };
-    Some(format!(
-        "{why} Nothing imported so far is lost, and {remaining}. Resume continues where it left off."
-    ))
+    let why = match st.state.as_str() {
+        "interrupted" => "Paused (restarted)",
+        "cancelled" => "Stopped",
+        _ => "Paused",
+    };
+    Some(format!("{why} · {remaining} · Resume to continue"))
 }
 
 /// What a chat in progress is doing, for the "Now:" lines.
 pub fn current_text(c: &wabot_backend_client::dto::HistorySyncCurrent) -> String {
     let name = if c.name.trim().is_empty() { c.chat_id.as_str() } else { c.name.as_str() };
     let what = match c.phase.as_str() {
-        "asking-phone" => "asking your phone for older messages",
+        "asking-phone" => "requesting history",
         _ => "importing",
     };
     if c.added > 0 {
-        format!("{name} — {what}, +{} so far", c.added)
+        format!("{name} · {what} (+{})", c.added)
     } else {
-        format!("{name} — {what}")
+        format!("{name} · {what}")
     }
+}
+
+/// Structured stat badge for a completed or in-progress history sync.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SyncStat {
+    pub label: &'static str,
+    pub value: String,
+    pub warn: bool,
+}
+
+/// Structured breakdown of sync results for compact metric chips.
+pub fn result_stats(st: &HistorySyncStatus) -> Vec<SyncStat> {
+    let mut stats = vec![SyncStat {
+        label: "Added",
+        value: format!("{} ({} chats)", st.messages_added, st.chats_with_new),
+        warn: false,
+    }];
+    if st.chats_exhausted > 0 {
+        stats.push(SyncStat {
+            label: "Up to date",
+            value: st.chats_exhausted.to_string(),
+            warn: false,
+        });
+    }
+    if st.chats_skipped > 0 {
+        stats.push(SyncStat {
+            label: "Skipped",
+            value: st.chats_skipped.to_string(),
+            warn: false,
+        });
+    }
+    if st.timeouts > 0 {
+        stats.push(SyncStat {
+            label: "No reply",
+            value: st.timeouts.to_string(),
+            warn: true,
+        });
+    }
+    stats
 }
 
 /// The result line: what was added and what did not need work.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn result_text(st: &HistorySyncStatus) -> String {
-    let mut parts = vec![format!(
-        "Added {} messages in {} chats",
-        st.messages_added, st.chats_with_new
-    )];
-    if st.chats_exhausted > 0 {
-        parts.push(format!("{} chats had nothing older", st.chats_exhausted));
-    }
-    if st.chats_skipped > 0 {
-        parts.push(format!("{} skipped (already at their start)", st.chats_skipped));
-    }
-    if st.timeouts > 0 {
-        parts.push(format!("{} requests got no answer from the phone", st.timeouts));
-    }
-    parts.join(" · ")
+    result_stats(st)
+        .into_iter()
+        .map(|s| format!("{}: {}", s.label, s.value))
+        .collect::<Vec<_>>()
+        .join(" · ")
 }
 
-/// A note about messages that were received but not imported, or `None`.
+/// A concise note about messages that were received but not imported, or `None`.
 pub fn staged_text(st: &HistorySyncStatus) -> Option<String> {
     (st.pending_messages > 0).then(|| {
         format!(
-            "{} older messages in {} chats are downloaded but not imported yet — choose a deeper option to import them.",
+            "{} staged in {} chats — choose a deeper depth to import",
             st.pending_messages, st.pending_chats
         )
     })
@@ -309,11 +339,17 @@ mod tests {
 
     #[test]
     fn the_retry_toggle_says_how_many_chats_it_is_about() {
-        assert!(finished_chats_text(None).starts_with("Chats that already reached"));
+        assert_eq!(
+            finished_chats_text(None),
+            "Include chats already at the start of their history"
+        );
         let mut st = status("idle", 0, 0);
-        assert!(finished_chats_text(Some(&st)).starts_with("Chats that already reached"));
+        assert_eq!(
+            finished_chats_text(Some(&st)),
+            "Include chats already at the start of their history"
+        );
         st.chats_finished = 412;
-        assert!(finished_chats_text(Some(&st)).starts_with("412 chats already reached"));
+        assert_eq!(finished_chats_text(Some(&st)), "Include 412 already-synced chats");
     }
 
     #[test]
@@ -323,33 +359,33 @@ mod tests {
         assert_eq!(paused_text(&st), None); // not resumable: nothing to say
         st.resumable = true;
         let text = paused_text(&st).unwrap();
-        assert!(text.contains("restarted") && text.contains("631 chats are left") && text.contains("Resume"), "{text}");
+        assert!(text.contains("restarted") && text.contains("631 chats left") && text.contains("Resume"), "{text}");
         st.state = "cancelled".into();
-        assert!(paused_text(&st).unwrap().contains("was stopped"));
+        assert!(paused_text(&st).unwrap().contains("Stopped"));
     }
 
     #[test]
     fn texts_name_what_is_happening() {
         let c = HistorySyncCurrent { chat_id: "1@s.whatsapp.net".into(), name: "Budi".into(), added: 120, phase: "asking-phone".into() };
-        assert_eq!(current_text(&c), "Budi — asking your phone for older messages, +120 so far");
+        assert_eq!(current_text(&c), "Budi · requesting history (+120)");
         let unnamed = HistorySyncCurrent { chat_id: "1@s.whatsapp.net".into(), name: " ".into(), added: 0, phase: "importing".into() };
-        assert_eq!(current_text(&unnamed), "1@s.whatsapp.net — importing");
+        assert_eq!(current_text(&unnamed), "1@s.whatsapp.net · importing");
 
         let mut st = status("completed", 10, 10);
         st.messages_added = 42;
         st.chats_with_new = 3;
-        assert_eq!(result_text(&st), "Added 42 messages in 3 chats");
+        assert_eq!(result_text(&st), "Added: 42 (3 chats)");
         st.chats_exhausted = 2;
         st.chats_skipped = 4;
         st.timeouts = 1;
-        assert!(result_text(&st).contains("2 chats had nothing older"));
-        assert!(result_text(&st).contains("4 skipped"));
-        assert!(result_text(&st).contains("1 requests got no answer"));
+        assert!(result_text(&st).contains("Up to date: 2"));
+        assert!(result_text(&st).contains("Skipped: 4"));
+        assert!(result_text(&st).contains("No reply: 1"));
 
         assert_eq!(staged_text(&st), None);
         st.pending_messages = 22748;
         st.pending_chats = 24;
-        assert!(staged_text(&st).unwrap().contains("22748 older messages in 24 chats"));
+        assert!(staged_text(&st).unwrap().contains("22748 staged in 24 chats"));
 
         assert_eq!(error_text(&st), None);
         st.errors = vec![

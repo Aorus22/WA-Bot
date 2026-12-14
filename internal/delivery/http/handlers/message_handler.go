@@ -233,7 +233,7 @@ func (mh *MessageHandler) SendMedia(w http.ResponseWriter, r *http.Request) {
 				From:      "me",
 				To:        target,
 				Content:   "[Sekali Lihat]",
-				Timestamp: time.Now().UnixMilli(),
+				Timestamp: time.Now().Unix() * 1000,
 				Status:    "sent",
 				Type:      mediaType,
 				MediaURL:  mediaURL,
