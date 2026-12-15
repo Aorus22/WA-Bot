@@ -2,6 +2,7 @@ package whatsapp
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 	"github.com/purpshell/meowcaller"
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/appstate"
+	waBinary "go.mau.fi/whatsmeow/binary"
 	waCommon "go.mau.fi/whatsmeow/proto/waCommon"
 	waProto "go.mau.fi/whatsmeow/proto/waE2E"
 	waStore "go.mau.fi/whatsmeow/store"
@@ -264,6 +266,8 @@ func stampExpiration(msg *waProto.Message, secs uint32) {
 		set(&msg.PollCreationMessageV2.ContextInfo)
 	case msg.PollCreationMessageV3 != nil:
 		set(&msg.PollCreationMessageV3.ContextInfo)
+	case msg.InteractiveMessage != nil:
+		set(&msg.InteractiveMessage.ContextInfo)
 	}
 }
 
@@ -1160,6 +1164,103 @@ func (w *WhatsAppClient) SendPoll(ctx context.Context, to, question string, opti
 	resp, err := w.sendMessage(ctx, targetJID, w.client.BuildPollCreation(question, options, selectableCount))
 	if err != nil {
 		return "", err
+	}
+	return resp.ID, nil
+}
+
+// QuickReplyButton represents a single quick_reply button inside an
+// InteractiveMessage (NativeFlowMessage).
+type QuickReplyButton struct {
+	ID   string `json:"id"`
+	Text string `json:"text"`
+}
+
+// SendButtons sends a WhatsApp InteractiveMessage containing NativeFlowMessage
+// quick_reply buttons along with the <biz> interactive XMPP node required for
+// rendering on WhatsApp clients.
+func (w *WhatsAppClient) SendButtons(ctx context.Context, to, body, footer string, buttons []QuickReplyButton, isAutomatic bool) (string, error) {
+	if len(buttons) == 0 {
+		return "", errors.New("at least one button is required")
+	}
+	targetJID := parseTargetJID(to)
+	nfButtons := make([]*waProto.InteractiveMessage_NativeFlowMessage_NativeFlowButton, 0, len(buttons))
+	for i, btn := range buttons {
+		text := strings.TrimSpace(btn.Text)
+		if text == "" {
+			continue
+		}
+		id := strings.TrimSpace(btn.ID)
+		if id == "" {
+			id = fmt.Sprintf("btn_%d", i+1)
+		}
+		params, err := json.Marshal(map[string]string{
+			"display_text": text,
+			"id":           id,
+		})
+		if err != nil {
+			return "", err
+		}
+		paramsStr := string(params)
+		nfButtons = append(nfButtons, &waProto.InteractiveMessage_NativeFlowMessage_NativeFlowButton{
+			Name:             proto.String("quick_reply"),
+			ButtonParamsJSON: &paramsStr,
+		})
+	}
+	if len(nfButtons) == 0 {
+		return "", errors.New("at least one non-empty button is required")
+	}
+
+	interactive := &waProto.InteractiveMessage{
+		Body: &waProto.InteractiveMessage_Body{
+			Text: proto.String(body),
+		},
+		InteractiveMessage: &waProto.InteractiveMessage_NativeFlowMessage_{
+			NativeFlowMessage: &waProto.InteractiveMessage_NativeFlowMessage{
+				Buttons:        nfButtons,
+				MessageVersion: proto.Int32(1),
+			},
+		},
+	}
+	if strings.TrimSpace(footer) != "" {
+		interactive.Footer = &waProto.InteractiveMessage_Footer{
+			Text: proto.String(footer),
+		}
+	}
+
+	additional := []waBinary.Node{
+		{
+			Tag: "biz",
+			Content: []waBinary.Node{
+				{
+					Tag: "interactive",
+					Attrs: waBinary.Attrs{
+						"type": "native_flow",
+						"v":    "1",
+					},
+					Content: []waBinary.Node{
+						{
+							Tag: "native_flow",
+							Attrs: waBinary.Attrs{
+								"v":    "9",
+								"name": "mixed",
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	resp, err := w.sendMessage(ctx, targetJID, &waProto.Message{
+		InteractiveMessage: interactive,
+	}, whatsmeow.SendRequestExtra{
+		AdditionalNodes: &additional,
+	})
+	if err != nil {
+		return "", err
+	}
+	if w.logger != nil {
+		w.logger.LogSentMessage(resp.ID, targetJID.String(), "me", targetJID.String(), body, "text", "", isAutomatic, "")
 	}
 	return resp.ID, nil
 }

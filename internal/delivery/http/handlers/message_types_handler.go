@@ -85,6 +85,41 @@ func (mth *MessageTypeHandler) SendPoll(w http.ResponseWriter, r *http.Request) 
 	mth.handler.sendSuccess(w, map[string]interface{}{"id": id})
 }
 
+func (mth *MessageTypeHandler) SendButtons(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	if r.Method == "OPTIONS" {
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+
+	chatID := mux.Vars(r)["chatId"]
+	var req dto.SendButtonsRequest
+	if err := mth.handler.readJSON(r, &req); err != nil {
+		mth.handler.sendError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if req.Secret != "" && !mth.handler.validateSecretValue(req.Secret) {
+		mth.handler.sendError(w, http.StatusUnauthorized, "Unauthorized")
+		return
+	}
+
+	buttons := make([]whatsappInfra.QuickReplyButton, 0, len(req.Buttons))
+	for _, b := range req.Buttons {
+		buttons = append(buttons, whatsappInfra.QuickReplyButton{
+			ID:   b.ID,
+			Text: b.Text,
+		})
+	}
+
+	id, err := mth.handler.client.SendButtons(r.Context(), chatID, req.Body, req.Footer, buttons, false)
+	if err != nil {
+		mth.handler.sendError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	mth.handler.sendSuccess(w, map[string]interface{}{"id": id})
+}
+
 func (mth *MessageTypeHandler) SendPollVote(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	if r.Method == "OPTIONS" {

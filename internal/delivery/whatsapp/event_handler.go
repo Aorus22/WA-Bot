@@ -3,6 +3,7 @@ package whatsapp
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -1097,6 +1098,8 @@ func (h *WhatsAppEventHandler) handleMessage(evt *events.Message) {
 	} else if evt.Message.ImageMessage != nil || evt.Message.VideoMessage != nil || evt.Message.DocumentMessage != nil || evt.Message.StickerMessage != nil || evt.Message.AudioMessage != nil || evt.Message.GetAudioStickerMessage().GetMessage() != nil {
 		isMedia = true
 		messageText = evt.Message.GetConversation()
+	} else if btnText := extractButtonReplyText(evt.Message); btnText != "" {
+		messageText = btnText
 	} else {
 		messageText = evt.Message.GetConversation()
 	}
@@ -2166,4 +2169,41 @@ func messageFieldNames(msg *waProto.Message) string {
 		return true
 	})
 	return strings.Join(names, ",")
+}
+
+// extractButtonReplyText extracts the selected button ID (falling back to its
+// display text) from incoming WhatsApp button/interactive reply messages so
+// Lua triggers can match button taps just like text commands.
+func extractButtonReplyText(msg *waProto.Message) string {
+	if msg == nil {
+		return ""
+	}
+	if r := msg.GetTemplateButtonReplyMessage(); r != nil {
+		if id := strings.TrimSpace(r.GetSelectedID()); id != "" {
+			return id
+		}
+		return strings.TrimSpace(r.GetSelectedDisplayText())
+	}
+	if r := msg.GetButtonsResponseMessage(); r != nil {
+		if id := strings.TrimSpace(r.GetSelectedButtonID()); id != "" {
+			return id
+		}
+		return strings.TrimSpace(r.GetSelectedDisplayText())
+	}
+	if r := msg.GetInteractiveResponseMessage(); r != nil {
+		if nf := r.GetNativeFlowResponseMessage(); nf != nil {
+			if raw := strings.TrimSpace(nf.GetParamsJSON()); raw != "" {
+				var parsed map[string]interface{}
+				if err := json.Unmarshal([]byte(raw), &parsed); err == nil {
+					if id, ok := parsed["id"].(string); ok && strings.TrimSpace(id) != "" {
+						return strings.TrimSpace(id)
+					}
+				}
+			}
+		}
+		if body := r.GetBody(); body != nil {
+			return strings.TrimSpace(body.GetText())
+		}
+	}
+	return ""
 }

@@ -216,6 +216,7 @@ func (s *LuaService) newLuaState(ctx context.Context) *lua.LState {
 
 	// Inject core functions
 	L.SetGlobal("send_text", L.NewFunction(s.luaSendText))
+	L.SetGlobal("send_buttons", L.NewFunction(s.luaSendButtons))
 	L.SetGlobal("send_sticker", L.NewFunction(s.luaSendSticker))
 	L.SetGlobal("send_media", L.NewFunction(s.luaSendMedia))
 	L.SetGlobal("fetch", L.NewFunction(s.luaFetch))
@@ -327,6 +328,51 @@ func (s *LuaService) luaSendText(L *lua.LState) int {
 	target := L.CheckString(1)
 	text := L.CheckString(2)
 	_, err := s.waClient.SendMessage(context.Background(), target, text, true)
+	if err != nil {
+		L.Push(lua.LString(err.Error()))
+		return 1
+	}
+	return 0
+}
+
+func (s *LuaService) luaSendButtons(L *lua.LState) int {
+	target := L.CheckString(1)
+	body := L.CheckString(2)
+	btnTable := L.CheckTable(3)
+	footer := L.OptString(4, "")
+
+	var buttons []whatsapp.QuickReplyButton
+	btnTable.ForEach(func(_, val lua.LValue) {
+		switch v := val.(type) {
+		case lua.LString:
+			text := strings.TrimSpace(string(v))
+			if text != "" {
+				buttons = append(buttons, whatsapp.QuickReplyButton{
+					ID:   fmt.Sprintf("btn_%d", len(buttons)+1),
+					Text: text,
+				})
+			}
+		case *lua.LTable:
+			text := strings.TrimSpace(v.RawGetString("text").String())
+			if text == "" || v.RawGetString("text") == lua.LNil {
+				if alt := v.RawGetString("display_text"); alt != lua.LNil {
+					text = strings.TrimSpace(alt.String())
+				}
+			}
+			id := ""
+			if rawID := v.RawGetString("id"); rawID != lua.LNil {
+				id = strings.TrimSpace(rawID.String())
+			}
+			if text != "" {
+				buttons = append(buttons, whatsapp.QuickReplyButton{
+					ID:   id,
+					Text: text,
+				})
+			}
+		}
+	})
+
+	_, err := s.waClient.SendButtons(context.Background(), target, body, footer, buttons, true)
 	if err != nil {
 		L.Push(lua.LString(err.Error()))
 		return 1
@@ -659,6 +705,12 @@ func (s *LuaService) TestTrigger(ctx context.Context, pattern, script, message s
 		target := L.CheckString(1)
 		msg := L.CheckString(2)
 		actions = append(actions, fmt.Sprintf("Action: send_text(to: %s, msg: %s)", target, msg))
+		return 0
+	}))
+	L.SetGlobal("send_buttons", L.NewFunction(func(L *lua.LState) int {
+		target := L.CheckString(1)
+		msg := L.CheckString(2)
+		actions = append(actions, fmt.Sprintf("Action: send_buttons(to: %s, msg: %s)", target, msg))
 		return 0
 	}))
 	L.SetGlobal("send_sticker", L.NewFunction(func(L *lua.LState) int {

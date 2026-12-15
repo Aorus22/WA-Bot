@@ -129,6 +129,7 @@ func (r *Router) RegisterRoutes() *mux.Router {
 	api.HandleFunc("/chats/{chatId}/typing", messageHandler.SendTyping).Methods("POST", "OPTIONS")
 
 	api.HandleFunc("/chats/{chatId}/poll", msgTypeHandler.SendPoll).Methods("POST", "OPTIONS")
+	api.HandleFunc("/chats/{chatId}/buttons", msgTypeHandler.SendButtons).Methods("POST", "OPTIONS")
 	api.HandleFunc("/chats/{chatId}/location", msgTypeHandler.SendLocation).Methods("POST", "OPTIONS")
 	api.HandleFunc("/chats/{chatId}/contact", msgTypeHandler.SendContact).Methods("POST", "OPTIONS")
 

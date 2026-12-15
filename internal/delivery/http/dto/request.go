@@ -67,6 +67,18 @@ type SendPollRequest struct {
 	MultiSelect bool     `json:"multiSelect"`
 }
 
+type QuickReplyButtonDTO struct {
+	ID   string `json:"id"`
+	Text string `json:"text" validate:"required"`
+}
+
+type SendButtonsRequest struct {
+	Secret  string                `json:"secret"`
+	Body    string                `json:"body" validate:"required"`
+	Footer  string                `json:"footer"`
+	Buttons []QuickReplyButtonDTO `json:"buttons" validate:"required,min=1"`
+}
+
 type PollVoteRequest struct {
 	Options []string `json:"options" validate:"required"`
 }
