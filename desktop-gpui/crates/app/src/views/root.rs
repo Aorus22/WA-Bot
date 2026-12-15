@@ -4,7 +4,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    canvas, div, prelude::FluentBuilder as _, px, AppContext, Context, CursorStyle, Decorations,
+    canvas, div, prelude::FluentBuilder as _, px, AppContext, Context, CursorStyle,
     DispatchPhase, Entity, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent,
     ParentElement, Pixels, Point, Render, ResizeEdge, Size, Styled, Tiling, Window,
 };
@@ -51,7 +51,12 @@ impl Render for RootGateView {
             appearance.effective_window_blur_enabled(),
         ));
         let is_popover = crate::popover::is_popover(cx);
-        let framed = !is_popover && window_material::is_framed_window(window);
+        let tiling = if is_popover {
+            Tiling::tiled()
+        } else {
+            window_material::window_tiling(window)
+        };
+        let framed = !is_popover && !tiling.is_tiled();
         if !is_popover {
             // Tell the compositor where the visible frame is: the margin around
             // it is only our shadow. Without this GNOME treats the whole surface
@@ -106,25 +111,29 @@ impl Render for RootGateView {
             }
         };
 
-        if framed {
-            let tiling = match window.window_decorations() {
-                Decorations::Client { tiling } => tiling,
-                _ => Tiling::default(),
-            };
+        let all_tiled = tiling.top && tiling.bottom && tiling.left && tiling.right;
+        if !all_tiled {
+            let shadow_margin = px(window_material::WINDOW_SHADOW_MARGIN);
             div().relative().size_full().child(
                 div()
                     .relative()
                     .size_full()
-                    .p(px(window_material::WINDOW_SHADOW_MARGIN))
+                    .when(!tiling.top, |d| d.pt(shadow_margin))
+                    .when(!tiling.bottom, |d| d.pb(shadow_margin))
+                    .when(!tiling.left, |d| d.pl(shadow_margin))
+                    .when(!tiling.right, |d| d.pr(shadow_margin))
                     .child(
                         div()
                             .relative()
                             .size_full()
-                            .rounded(px(window_material::corner_radius(cx)))
-                            .border_1()
+                            .when(framed, |d| d.rounded(px(window_material::corner_radius(cx))))
+                            .when(!tiling.top, |d| d.border_t_1())
+                            .when(!tiling.bottom, |d| d.border_b_1())
+                            .when(!tiling.left, |d| d.border_l_1())
+                            .when(!tiling.right, |d| d.border_r_1())
                             .border_color(surface.border)
                             .overflow_hidden()
-                            .shadow(window_material::frame_shadow())
+                            .when(framed, |d| d.shadow(window_material::frame_shadow()))
                             .child(content),
                     ),
             )

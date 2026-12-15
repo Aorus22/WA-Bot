@@ -1,6 +1,6 @@
 //! Window glass and backdrop support.
 
-use gpui::{px, App, BoxShadow, Hsla, Window, WindowBackgroundAppearance};
+use gpui::{px, App, BoxShadow, Decorations, Hsla, Tiling, Window, WindowBackgroundAppearance};
 use wabot_settings::MAX_WINDOW_TRANSPARENCY;
 
 pub const WINDOW_CORNER_RADIUS: f32 = 15.0;
@@ -28,9 +28,26 @@ pub fn background_appearance(blur_enabled: bool) -> WindowBackgroundAppearance {
     }
 }
 
-/// Whether the restored app window should draw its inset rounded CSD frame.
+/// Effective tiled edges of a client-decorated window.
+///
+/// Maximized, fullscreen, and server-decorated windows have no client shadow
+/// insets on any edge, so all four edges are reported as tiled.
+pub fn window_tiling(window: &Window) -> Tiling {
+    if window.is_maximized() || window.is_fullscreen() {
+        return Tiling::tiled();
+    }
+    match window.window_decorations() {
+        Decorations::Client { tiling } => tiling,
+        Decorations::Server => Tiling::tiled(),
+    }
+}
+
+/// Whether the restored app window should draw rounded outer corners.
+///
+/// Like GTK4/libadwaita, windows snapped or tiled to any screen edge square
+/// their corners so they sit flush against the screen or adjacent windows.
 pub fn is_framed_window(window: &Window) -> bool {
-    !window.is_maximized() && !window.is_fullscreen()
+    !window_tiling(window).is_tiled()
 }
 
 /// Paint a soft frame shadow inside the reserved transparent margin.
