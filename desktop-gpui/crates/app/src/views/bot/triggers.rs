@@ -2,16 +2,14 @@
 //! matching web `BotManagementPage.tsx` and `TriggerEditorPage.tsx` 1:1.
 
 use chrono::Utc;
-use gpui::prelude::FluentBuilder as _;
 use gpui::*;
 use gpui_component::input::{InputEvent, Input, InputState, Textarea, TextareaState};
 use serde_json::json;
 use wabot_backend_client::client::HttpClient;
 use wabot_backend_client::dto::Trigger;
 
-use crate::components::overlay;
 use crate::components::toast;
-use crate::components::ui::{h_flex, v_flex, Scrollbar, Switch};
+use crate::components::ui::{h_flex, v_flex, Switch};
 use crate::icons::*;
 use crate::router::{AppRoute, Router};
 use crate::theme::manager::AppThemeExt;
@@ -22,6 +20,11 @@ use crate::TOKIO_RT;
 use super::helpers::{
     api_base_url, edited_time_ago, format_hms_now, relative_time, render_confirm_modal,
     truncate_description,
+};
+use super::list_chrome::{
+    render_adw_empty_state, render_adw_grouped_list, render_adw_header_bar, render_adw_loading,
+    render_adw_overflow_menu, render_adw_search_bar, AdwHeaderProps, AdwListRow,
+    AdwOverflowActions,
 };
 use super::workspace::{
     render_workspace, ConsoleLogEntry, ConsoleLogType, RightSidebarTab, WorkspaceProps,
@@ -49,6 +52,7 @@ enum ActiveEditorTarget {
 
 #[derive(Clone, Debug)]
 enum ConfirmModal {
+    #[allow(dead_code)]
     DeleteOne { id: String, name: String },
     DeleteAll,
 }
@@ -60,10 +64,11 @@ pub struct TriggersView {
     triggers: Vec<Trigger>,
     loading: bool,
     has_loaded: bool,
+    search_open: bool,
     search_query: String,
     search_state: Option<Entity<InputState>>,
     list_scroll: ScrollHandle,
-    open_menu: Option<(String, Point<Pixels>)>,
+    header_menu_pos: Option<Point<Pixels>>,
     confirm_modal: Option<ConfirmModal>,
 
     // Editor state
@@ -105,10 +110,11 @@ impl TriggersView {
             triggers: Vec::new(),
             loading: false,
             has_loaded: false,
+            search_open: false,
             search_query: String::new(),
             search_state: None,
             list_scroll: ScrollHandle::new(),
-            open_menu: None,
+            header_menu_pos: None,
             confirm_modal: None,
             active_target: ActiveEditorTarget::None,
             pending_sync_inputs: false,
@@ -143,7 +149,7 @@ impl TriggersView {
     }
 
     fn on_route_changed(&mut self, cx: &mut Context<Self>) {
-        self.open_menu = None;
+        self.header_menu_pos = None;
         match self.current_route(cx) {
             AppRoute::Triggers => {
                 self.active_target = ActiveEditorTarget::None;
@@ -894,9 +900,7 @@ impl TriggersView {
 
     fn render_list(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         self.ensure_list_inputs(window, cx);
-        let theme = *cx.app_theme();
         let surface = cx.surface();
-        let shape = cx.shape();
 
         let query = self.search_query.trim().to_lowercase();
         let filtered: Vec<Trigger> = self
@@ -918,489 +922,218 @@ impl TriggersView {
             .cloned()
             .collect();
 
-        let danger: Hsla = rgb(0xef4444).into();
-        let emerald: Hsla = rgb(0x10b981).into();
+        let entity = cx.entity().clone();
+        let ent_search_toggle = entity.clone();
+        let ent_menu_toggle = entity.clone();
+        let ent_search_clear = entity.clone();
+        let ent_search_close = entity.clone();
+        let ent_empty_clear = entity.clone();
+        let ent_toggle_row = entity.clone();
+        let ent_key = entity;
+
+        let header = render_adw_header_bar(
+            AdwHeaderProps {
+                id_prefix: "triggers",
+                title: "Triggers",
+                new_label: "New Trigger",
+                total_count: self.triggers.len(),
+                search_open: self.search_open,
+                menu_open: self.header_menu_pos.is_some(),
+            },
+            cx,
+            |_, cx| {
+                if cx.has_global::<Router>() {
+                    Router::global_mut(cx).navigate(AppRoute::TriggerNew);
+                }
+            },
+            move |window, cx| {
+                ent_search_toggle.update(cx, |this, cx| {
+                    this.search_open = !this.search_open;
+                    if this.search_open {
+                        if let Some(ref st) = this.search_state {
+                            st.update(cx, |s, cx| s.focus(window, cx));
+                        }
+                    } else {
+                        this.search_query.clear();
+                        if let Some(ref st) = this.search_state {
+                            st.update(cx, |s, cx| s.set_value("", window, cx));
+                        }
+                    }
+                    cx.notify();
+                });
+            },
+            move |pos, _, cx| {
+                ent_menu_toggle.update(cx, |this, cx| {
+                    if this.header_menu_pos.is_some() {
+                        this.header_menu_pos = None;
+                    } else {
+                        this.header_menu_pos = Some(pos);
+                    }
+                    cx.notify();
+                });
+            },
+        );
+
+        let search_bar = if self.search_open {
+            self.search_state.as_ref().map(|st| {
+                render_adw_search_bar(
+                    "triggers",
+                    st,
+                    !self.search_query.is_empty(),
+                    cx,
+                    move |window, cx| {
+                        ent_search_clear.update(cx, |this, cx| {
+                            this.search_query.clear();
+                            if let Some(ref st) = this.search_state {
+                                st.update(cx, |s, cx| {
+                                    s.set_value("", window, cx);
+                                    s.focus(window, cx);
+                                });
+                            }
+                            cx.notify();
+                        });
+                    },
+                    move |window, cx| {
+                        ent_search_close.update(cx, |this, cx| {
+                            this.search_open = false;
+                            this.search_query.clear();
+                            if let Some(ref st) = this.search_state {
+                                st.update(cx, |s, cx| s.set_value("", window, cx));
+                            }
+                            cx.notify();
+                        });
+                    },
+                )
+            })
+        } else {
+            None
+        };
+
+        let body = if self.loading && !self.has_loaded {
+            render_adw_loading("Loading triggers…", cx)
+        } else if filtered.is_empty() {
+            if query.is_empty() {
+                render_adw_empty_state(
+                    "triggers",
+                    ZAP_SVG,
+                    "No Triggers",
+                    "Create your first trigger to automate WhatsApp replies with Lua.",
+                    "New Trigger",
+                    true,
+                    cx,
+                    |_, cx| {
+                        if cx.has_global::<Router>() {
+                            Router::global_mut(cx).navigate(AppRoute::TriggerNew);
+                        }
+                    },
+                )
+            } else {
+                render_adw_empty_state(
+                    "triggers-search",
+                    SEARCH_SVG,
+                    "No Matching Triggers",
+                    "No triggers match your current search filter.",
+                    "Clear Search",
+                    false,
+                    cx,
+                    move |window, cx| {
+                        ent_empty_clear.update(cx, |this, cx| {
+                            this.search_query.clear();
+                            if let Some(ref st) = this.search_state {
+                                st.update(cx, |s, cx| s.set_value("", window, cx));
+                            }
+                            cx.notify();
+                        });
+                    },
+                )
+            }
+        } else {
+            let rows: Vec<AdwListRow> = filtered
+                .into_iter()
+                .map(|trig| {
+                    let desc = truncate_description(trig.description.as_deref());
+                    let edited = relative_time(
+                        trig.updated_at
+                            .as_deref()
+                            .or(trig.created_at.as_deref()),
+                    );
+                    let subtitle = if !desc.is_empty() {
+                        if trig.is_active {
+                            format!("{desc} • Updated {edited}")
+                        } else {
+                            format!("{desc} • Paused")
+                        }
+                    } else if trig.is_active {
+                        format!("Priority {} • Updated {edited}", trig.priority)
+                    } else {
+                        format!("Paused • Updated {edited}")
+                    };
+                    AdwListRow {
+                        id: trig.id,
+                        name: trig.name,
+                        badge: trig.pattern,
+                        subtitle,
+                        is_active: trig.is_active,
+                        icon: ZAP_SVG,
+                    }
+                })
+                .collect();
+
+            render_adw_grouped_list(
+                "triggers",
+                &self.list_scroll,
+                rows,
+                cx,
+                |id, _, cx| {
+                    if cx.has_global::<Router>() {
+                        Router::global_mut(cx).navigate(AppRoute::TriggerDetail(id));
+                    }
+                },
+                move |id, _, cx| {
+                    ent_toggle_row.update(cx, |this, cx| {
+                        if let Some(trig) = this.triggers.iter().find(|t| t.id == id).cloned() {
+                            this.toggle_active(trig, cx);
+                        }
+                    });
+                },
+            )
+        };
 
         v_flex()
+            .id("triggers-list-root")
             .size_full()
             .bg(surface.page_background)
             .overflow_hidden()
-            .child(
-                div()
-                    .relative()
-                    .flex_1()
-                    .min_h_0()
-                    .w_full()
-                    .overflow_hidden()
-                    .child(
-                        div()
-                            .id("triggers-list-scroll")
-                            .size_full()
-                            .flex()
-                            .flex_col()
-                            .overflow_y_scroll()
-                            .track_scroll(&self.list_scroll)
-                            .child(
-                                v_flex()
-                                    .flex_none()
-                                    .w_full()
-                                    .max_w(px(1080.0))
-                                    .mx_auto()
-                                    .px_6()
-                                    .py_6()
-                                    .gap_5()
-                            // Header
-                            .child(
-                                h_flex()
-                                    .w_full()
-                                    .items_center()
-                                    .justify_between()
-                                    .gap_4()
-                                    .child(
-                                        v_flex()
-                                            .gap_1()
-                                            .child(
-                                                div()
-                                                    .text_xl()
-                                                    .font_weight(FontWeight::SEMIBOLD)
-                                                    .text_color(theme.foreground)
-                                                    .child("Triggers"),
-                                            )
-                                            .child(
-                                                div()
-                                                    .text_sm()
-                                                    .text_color(theme.muted_foreground)
-                                                    .child("Automate actions based on incoming messages and events."),
-                                            ),
-                                    )
-                                    .child(
-                                        h_flex()
-                                            .items_center()
-                                            .gap_2()
-                                            .child(
-                                                div()
-                                                    .id("triggers-docs-btn")
-                                                    .cursor_pointer()
-                                                    .h(px(34.0))
-                                                    .px_3()
-                                                    .rounded(px(shape.radius_button))
-                                                    .border_1()
-                                                    .border_color(theme.border)
-                                                    .bg(surface.card)
-                                                    .flex()
-                                                    .items_center()
-                                                    .gap_1p5()
-                                                    .text_xs()
-                                                    .font_weight(FontWeight::MEDIUM)
-                                                    .text_color(theme.foreground)
-                                                    .hover(|s| s.bg(theme.muted.opacity(0.5)))
-                                                    .child(svg().data(BOOK_OPEN_SVG).size(px(14.0)).text_color(theme.foreground))
-                                                    .child("Docs")
-                                                    .on_click(cx.listener(|_, _, _, cx| {
-                                                        if cx.has_global::<Router>() {
-                                                            Router::global_mut(cx)
-                                                                .navigate(AppRoute::Documentation);
-                                                        }
-                                                    })),
-                                            )
-                                            .child(
-                                                div()
-                                                    .id("triggers-create-btn")
-                                                    .cursor_pointer()
-                                                    .h(px(34.0))
-                                                    .px_3p5()
-                                                    .rounded(px(shape.radius_button))
-                                                    .bg(theme.primary)
-                                                    .flex()
-                                                    .items_center()
-                                                    .gap_1p5()
-                                                    .text_xs()
-                                                    .font_weight(FontWeight::MEDIUM)
-                                                    .text_color(theme.primary_foreground)
-                                                    .hover(|s| s.bg(theme.primary.opacity(0.9)))
-                                                    .child(svg().data(PLUS_SVG).size(px(14.0)).text_color(theme.primary_foreground))
-                                                    .child("Create Trigger")
-                                                    .on_click(cx.listener(|_, _, _, cx| {
-                                                        if cx.has_global::<Router>() {
-                                                            Router::global_mut(cx)
-                                                                .navigate(AppRoute::TriggerNew);
-                                                        }
-                                                    })),
-                                            ),
-                                    ),
-                            )
-                            // Toolbar: search + bulk actions
-                            .child(
-                                h_flex()
-                                    .w_full()
-                                    .items_center()
-                                    .justify_between()
-                                    .gap_3()
-                                    .child(
-                                        h_flex()
-                                            .w(px(320.0))
-                                            .h(px(36.0))
-                                            .px_2p5()
-                                            .gap_2()
-                                            .items_center()
-                                            .rounded(px(shape.radius_button))
-                                            .border_1()
-                                            .border_color(theme.border)
-                                            .bg(surface.card)
-                                            .child(
-                                                svg()
-                                                    .data(SEARCH_SVG)
-                                                    .size(px(14.0))
-                                                    .text_color(theme.muted_foreground),
-                                            )
-                                            .children(self.search_state.clone().map(|st| {
-                                                div()
-                                                    .flex_1()
-                                                    .min_w_0()
-                                                    .child(Input::new(&st).appearance(false))
-                                            })),
-                                    )
-                                    .child(
-                                        h_flex()
-                                            .items_center()
-                                            .gap_1p5()
-                                            .child(
-                                                div()
-                                                    .id("triggers-delete-all-btn")
-                                                    .cursor_pointer()
-                                                    .h(px(34.0))
-                                                    .w(px(34.0))
-                                                    .rounded(px(shape.radius_button))
-                                                    .border_1()
-                                                    .border_color(theme.border)
-                                                    .bg(surface.card)
-                                                    .flex()
-                                                    .items_center()
-                                                    .justify_center()
-                                                    .text_color(danger)
-                                                    .hover(|s| s.bg(danger.opacity(0.1)))
-                                                    .child(svg().data(TRASH_SVG).size(px(14.0)).text_color(danger))
-                                                    .on_click(cx.listener(|this, _, _, cx| {
-                                                        if !this.triggers.is_empty() {
-                                                            this.confirm_modal =
-                                                                Some(ConfirmModal::DeleteAll);
-                                                            cx.notify();
-                                                        }
-                                                    })),
-                                            )
-                                            .child(
-                                                div()
-                                                    .id("triggers-export-btn")
-                                                    .cursor_pointer()
-                                                    .h(px(34.0))
-                                                    .w(px(34.0))
-                                                    .rounded(px(shape.radius_button))
-                                                    .border_1()
-                                                    .border_color(theme.border)
-                                                    .bg(surface.card)
-                                                    .flex()
-                                                    .items_center()
-                                                    .justify_center()
-                                                    .text_color(theme.muted_foreground)
-                                                    .hover(|s| {
-                                                        s.bg(theme.muted.opacity(0.5))
-                                                            .text_color(theme.foreground)
-                                                    })
-                                                    .child(svg().data(DOWNLOAD_SVG).size(px(14.0)).text_color(theme.foreground))
-                                                    .on_click(cx.listener(|this, _, _, cx| {
-                                                        this.export_triggers(cx);
-                                                    })),
-                                            )
-                                            .child(
-                                                div()
-                                                    .id("triggers-import-btn")
-                                                    .cursor_pointer()
-                                                    .h(px(34.0))
-                                                    .w(px(34.0))
-                                                    .rounded(px(shape.radius_button))
-                                                    .border_1()
-                                                    .border_color(theme.border)
-                                                    .bg(surface.card)
-                                                    .flex()
-                                                    .items_center()
-                                                    .justify_center()
-                                                    .text_color(theme.muted_foreground)
-                                                    .hover(|s| {
-                                                        s.bg(theme.muted.opacity(0.5))
-                                                            .text_color(theme.foreground)
-                                                    })
-                                                    .child(svg().data(UPLOAD_SVG).size(px(14.0)).text_color(theme.foreground))
-                                                    .on_click(cx.listener(|this, _, _, cx| {
-                                                        this.import_triggers(cx);
-                                                    })),
-                                            ),
-                                    ),
-                            )
-                            // Table or Empty State
-                            .child(if self.loading && !self.has_loaded {
-                                v_flex()
-                                    .w_full()
-                                    .py_12()
-                                    .items_center()
-                                    .justify_center()
-                                    .text_sm()
-                                    .text_color(theme.muted_foreground)
-                                    .child("Loading triggers…")
-                                    .into_any_element()
-                            } else if filtered.is_empty() {
-                                v_flex()
-                                    .w_full()
-                                    .py_12()
-                                    .px_6()
-                                    .gap_3()
-                                    .items_center()
-                                    .justify_center()
-                                    .rounded(px(shape.radius_card))
-                                    .border_1()
-                                    .border_color(theme.border)
-                                    .bg(surface.card)
-                                    .child(
-                                        div()
-                                            .h(px(44.0))
-                                            .w(px(44.0))
-                                            .rounded_full()
-                                            .bg(theme.muted.opacity(0.5))
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .text_color(theme.muted_foreground)
-                                            .child(svg().data(BOT_SVG).size(px(20.0)).text_color(theme.muted_foreground)),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_sm()
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(theme.foreground)
-                                            .child(if query.is_empty() {
-                                                "No triggers yet"
-                                            } else {
-                                                "No matching triggers"
-                                            }),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .text_color(theme.muted_foreground)
-                                            .child(if query.is_empty() {
-                                                "Create your first trigger to automate WhatsApp replies with Lua."
-                                            } else {
-                                                "Try adjusting your search query."
-                                            }),
-                                    )
-                                    .into_any_element()
-                            } else {
-                                v_flex()
-                                    .w_full()
-                                    .rounded(px(shape.radius_card))
-                                    .border_1()
-                                    .border_color(theme.border)
-                                    .bg(surface.card)
-                                    .overflow_hidden()
-                                    // Table header
-                                    .child(
-                                        h_flex()
-                                            .w_full()
-                                            .h(px(38.0))
-                                            .px_4()
-                                            .items_center()
-                                            .border_b_1()
-                                            .border_color(theme.border)
-                                            .bg(theme.muted.opacity(0.25))
-                                            .text_size(px(11.0))
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(theme.muted_foreground)
-                                            .child(div().flex_1().min_w_0().child("NAME"))
-                                            .child(div().w(px(220.0)).child("EVENT"))
-                                            .child(div().w(px(110.0)).child("STATUS"))
-                                            .child(div().w(px(120.0)).child("LAST EDITED"))
-                                            .child(div().w(px(40.0))),
-                                    )
-                                    // Rows
-                                    .children(filtered.into_iter().enumerate().map(|(idx, trig)| {
-                                        let id_open = trig.id.clone();
-                                        let id_menu = trig.id.clone();
-                                        let trig_toggle = trig.clone();
-                                        let desc = truncate_description(trig.description.as_deref());
-                                        let edited = relative_time(
-                                            trig.updated_at
-                                                .as_deref()
-                                                .or(trig.created_at.as_deref()),
-                                        );
-                                        h_flex()
-                                            .id(("trigger-row", idx))
-                                            .w_full()
-                                            .min_h(px(56.0))
-                                            .px_4()
-                                            .py_2p5()
-                                            .items_center()
-                                            .cursor_pointer()
-                                            .when(idx > 0, |s| {
-                                                s.border_t_1().border_color(theme.border.opacity(0.6))
-                                            })
-                                            .hover(|s| s.bg(theme.muted.opacity(0.35)))
-                                            .on_click(cx.listener(move |_, _, _, cx| {
-                                                if cx.has_global::<Router>() {
-                                                    Router::global_mut(cx).navigate(
-                                                        AppRoute::TriggerDetail(id_open.clone()),
-                                                    );
-                                                }
-                                            }))
-                                            // NAME
-                                            .child(
-                                                v_flex()
-                                                    .flex_1()
-                                                    .min_w_0()
-                                                    .pr_3()
-                                                    .gap_0p5()
-                                                    .child(
-                                                        div()
-                                                            .text_sm()
-                                                            .font_weight(FontWeight::MEDIUM)
-                                                            .text_color(theme.foreground)
-                                                            .truncate()
-                                                            .child(trig.name.clone()),
-                                                    )
-                                                    .when(!desc.is_empty(), |s| {
-                                                        s.child(
-                                                            div()
-                                                                .text_xs()
-                                                                .text_color(theme.muted_foreground)
-                                                                .truncate()
-                                                                .child(desc),
-                                                        )
-                                                    }),
-                                            )
-                                            // EVENT
-                                            .child(
-                                                div().w(px(220.0)).pr_2().child(
-                                                    div()
-                                                        .px_2()
-                                                        .py_0p5()
-                                                        .rounded(px(5.0))
-                                                        .bg(theme.muted.opacity(0.6))
-                                                        .border_1()
-                                                        .border_color(theme.border.opacity(0.5))
-                                                        .text_size(px(11.5))
-                                                        .font_family("monospace")
-                                                        .text_color(theme.foreground)
-                                                        .truncate()
-                                                        .child(trig.pattern.clone()),
-                                                ),
-                                            )
-                                            // STATUS
-                                            .child(
-                                                div().w(px(110.0)).child(
-                                                    h_flex()
-                                                        .id(("trigger-status", idx))
-                                                        .cursor_pointer()
-                                                        .px_2()
-                                                        .py_0p5()
-                                                        .rounded_full()
-                                                        .gap_1p5()
-                                                        .items_center()
-                                                        .hover(|s| s.bg(theme.muted.opacity(0.6)))
-                                                        .on_mouse_down(
-                                                            MouseButton::Left,
-                                                            cx.listener(move |this, _, _, cx| {
-                                                                cx.stop_propagation();
-                                                                this.toggle_active(
-                                                                    trig_toggle.clone(),
-                                                                    cx,
-                                                                );
-                                                            }),
-                                                        )
-                                                        .child(
-                                                            div()
-                                                                .h(px(7.0))
-                                                                .w(px(7.0))
-                                                                .rounded_full()
-                                                                .bg(if trig.is_active {
-                                                                    emerald
-                                                                } else {
-                                                                    theme.muted_foreground
-                                                                        .opacity(0.45)
-                                                                }),
-                                                        )
-                                                        .child(
-                                                            div()
-                                                                .text_xs()
-                                                                .text_color(if trig.is_active {
-                                                                    theme.foreground
-                                                                } else {
-                                                                    theme.muted_foreground
-                                                                })
-                                                                .child(if trig.is_active {
-                                                                    "Active"
-                                                                } else {
-                                                                    "Inactive"
-                                                                }),
-                                                        ),
-                                                ),
-                                            )
-                                            // LAST EDITED
-                                            .child(
-                                                div()
-                                                    .w(px(120.0))
-                                                    .text_xs()
-                                                    .text_color(theme.muted_foreground)
-                                                    .child(edited),
-                                            )
-                                            // Actions
-                                            .child(
-                                                div().w(px(40.0)).flex().justify_end().child(
-                                                    div()
-                                                        .id(("trigger-menu-btn", idx))
-                                                        .cursor_pointer()
-                                                        .h(px(28.0))
-                                                        .w(px(28.0))
-                                                        .rounded(px(6.0))
-                                                        .flex()
-                                                        .items_center()
-                                                        .justify_center()
-                                                        .text_color(theme.muted_foreground)
-                                                        .hover(|s| {
-                                                            s.bg(theme.muted.opacity(0.7))
-                                                                .text_color(theme.foreground)
-                                                        })
-                                                        .child(
-                                                            svg()
-                                                                .data(MORE_HORIZONTAL_SVG)
-                                                                .size(px(15.0)).text_color(theme.foreground),
-                                                        )
-                                                        .on_mouse_down(
-                                                            MouseButton::Left,
-                                                            cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
-                                                                cx.stop_propagation();
-                                                                if this
-                                                                    .open_menu
-                                                                    .as_ref()
-                                                                    .map(|(i, _)| i == &id_menu)
-                                                                    .unwrap_or(false)
-                                                                {
-                                                                    this.open_menu = None;
-                                                                } else {
-                                                                    this.open_menu = Some((
-                                                                        id_menu.clone(),
-                                                                        ev.position,
-                                                                    ));
-                                                                }
-                                                                cx.notify();
-                                                            }),
-                                                        ),
-                                                ),
-                                            )
-                                    }))
-                                    .into_any_element()
-                            }),
-                            ),
-                    )
-                    .child(Scrollbar::vertical(&self.list_scroll)),
-            )
+            .on_key_down(move |ev: &KeyDownEvent, window, cx| {
+                let key = ev.keystroke.key.as_str();
+                if (ev.keystroke.modifiers.control || ev.keystroke.modifiers.platform)
+                    && key.eq_ignore_ascii_case("f")
+                {
+                    cx.stop_propagation();
+                    ent_key.update(cx, |this, cx| {
+                        this.search_open = true;
+                        if let Some(ref st) = this.search_state {
+                            st.update(cx, |s, cx| s.focus(window, cx));
+                        }
+                        cx.notify();
+                    });
+                } else if key == "escape" {
+                    ent_key.update(cx, |this, cx| {
+                        if this.search_open {
+                            cx.stop_propagation();
+                            this.search_open = false;
+                            this.search_query.clear();
+                            if let Some(ref st) = this.search_state {
+                                st.update(cx, |s, cx| s.set_value("", window, cx));
+                            }
+                            cx.notify();
+                        }
+                    });
+                }
+            })
+            .child(header)
+            .children(search_bar)
+            .child(body)
             .into_any_element()
     }
 
@@ -1593,121 +1326,61 @@ impl TriggersView {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let mut out = Vec::new();
-        let theme = *cx.app_theme();
-        let danger: Hsla = rgb(0xef4444).into();
 
-        if let Some((menu_id, pos)) = self.open_menu.clone() {
-            if let Some(trig) = self.triggers.iter().find(|t| t.id == menu_id).cloned() {
-                let entity = cx.entity().clone();
-                let ent_close = entity.clone();
-                let ent_open = entity.clone();
-                let ent_toggle = entity.clone();
-                let ent_del = entity.clone();
-                let id_open = trig.id.clone();
-                let trig_toggle = trig.clone();
-                let del_id = trig.id.clone();
-                let del_name = trig.name.clone();
-                let is_active = trig.is_active;
+        if let Some(pos) = self.header_menu_pos {
+            let entity = cx.entity().clone();
+            let ent_docs = entity.clone();
+            let ent_import = entity.clone();
+            let ent_export = entity.clone();
+            let ent_delete = entity.clone();
+            let ent_close = entity;
 
-                let menu = overlay::popover_surface(cx)
-                    .w(px(176.0))
-                    .child(
-                        h_flex()
-                            .id("trigger-menu-open")
-                            .cursor_pointer()
-                            .px_2p5()
-                            .py_1p5()
-                            .gap_2()
-                            .items_center()
-                            .rounded(px(6.0))
-                            .text_xs()
-                            .text_color(theme.foreground)
-                            .hover(|s| s.bg(theme.muted.opacity(0.6)))
-                            .child(svg().data(CODE_2_SVG).size(px(13.0)).text_color(theme.foreground))
-                            .child("Open")
-                            .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-                                cx.stop_propagation();
-                                ent_open.update(cx, |this, cx| {
-                                    this.open_menu = None;
-                                    cx.notify();
-                                });
-                                if cx.has_global::<Router>() {
-                                    Router::global_mut(cx)
-                                        .navigate(AppRoute::TriggerDetail(id_open.clone()));
-                                }
-                            }),
-                    )
-                    .child(
-                        h_flex()
-                            .id("trigger-menu-toggle")
-                            .cursor_pointer()
-                            .px_2p5()
-                            .py_1p5()
-                            .gap_2()
-                            .items_center()
-                            .rounded(px(6.0))
-                            .text_xs()
-                            .text_color(theme.foreground)
-                            .hover(|s| s.bg(theme.muted.opacity(0.6)))
-                            .child(svg().data(POWER_SVG).size(px(13.0)).text_color(theme.foreground))
-                            .child(if is_active { "Deactivate" } else { "Activate" })
-                            .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-                                cx.stop_propagation();
-                                ent_toggle.update(cx, |this, cx| {
-                                    this.open_menu = None;
-                                    this.toggle_active(trig_toggle.clone(), cx);
-                                });
-                            }),
-                    )
-                    .child(
-                        div()
-                            .my_1()
-                            .h(px(1.0))
-                            .w_full()
-                            .bg(theme.border.opacity(0.6)),
-                    )
-                    .child(
-                        h_flex()
-                            .id("trigger-menu-delete")
-                            .cursor_pointer()
-                            .px_2p5()
-                            .py_1p5()
-                            .gap_2()
-                            .items_center()
-                            .rounded(px(6.0))
-                            .text_xs()
-                            .text_color(danger)
-                            .hover(|s| s.bg(danger.opacity(0.12)))
-                            .child(svg().data(TRASH_SVG).size(px(13.0)).text_color(danger))
-                            .child("Delete")
-                            .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-                                cx.stop_propagation();
-                                ent_del.update(cx, |this, cx| {
-                                    this.open_menu = None;
-                                    this.confirm_modal = Some(ConfirmModal::DeleteOne {
-                                        id: del_id.clone(),
-                                        name: del_name.clone(),
-                                    });
-                                    cx.notify();
-                                });
-                            }),
-                    );
-
-                out.push(overlay::positioned_overlay_layer(
-                    "trigger-row-menu-backdrop",
-                    overlay::CONTEXT_MENU_PRIORITY,
-                    Anchor::TopRight,
-                    point(pos.x + px(16.0), pos.y + px(8.0)),
-                    px(8.0),
-                    move |_, cx| {
-                        ent_close.update(cx, |this, cx| {
-                            this.open_menu = None;
+            out.push(render_adw_overflow_menu(
+                "triggers-header-menu-backdrop",
+                "triggers-header",
+                pos,
+                !self.triggers.is_empty(),
+                cx,
+                AdwOverflowActions {
+                    on_delivery_logs: None,
+                    on_docs: Box::new(move |_, cx| {
+                        ent_docs.update(cx, |this, cx| {
+                            this.header_menu_pos = None;
                             cx.notify();
                         });
-                    },
-                    menu,
-                ));
-            }
+                        if cx.has_global::<Router>() {
+                            Router::global_mut(cx).navigate(AppRoute::Documentation);
+                        }
+                    }),
+                    on_import: Box::new(move |_, cx| {
+                        ent_import.update(cx, |this, cx| {
+                            this.header_menu_pos = None;
+                            this.import_triggers(cx);
+                        });
+                    }),
+                    on_export: Box::new(move |_, cx| {
+                        ent_export.update(cx, |this, cx| {
+                            this.header_menu_pos = None;
+                            this.export_triggers(cx);
+                        });
+                    }),
+                    on_delete_all: Box::new(move |_, cx| {
+                        ent_delete.update(cx, |this, cx| {
+                            this.header_menu_pos = None;
+                            if !this.triggers.is_empty() {
+                                this.confirm_modal = Some(ConfirmModal::DeleteAll);
+                            }
+                            cx.notify();
+                        });
+                    }),
+                    on_dismiss: Box::new(move |_, cx| {
+                        ent_close.update(cx, |this, cx| {
+                            this.header_menu_pos = None;
+                            cx.notify();
+                        });
+                    }),
+                },
+            ));
         }
 
         out.extend(super::workspace::render_workspace_overlays(

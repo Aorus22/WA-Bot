@@ -2,6 +2,7 @@
 
 pub mod cron;
 pub mod helpers;
+pub mod list_chrome;
 pub mod triggers;
 pub mod webhooks;
 pub mod workspace;

@@ -24,6 +24,11 @@ use super::helpers::{
     api_base_url, edited_time_ago, format_hms_now, format_json_pretty, format_unix_local,
     relative_time, render_confirm_modal, truncate_description, webhook_origin,
 };
+use super::list_chrome::{
+    render_adw_empty_state, render_adw_grouped_list, render_adw_header_bar, render_adw_loading,
+    render_adw_overflow_menu, render_adw_search_bar, AdwHeaderProps, AdwListRow,
+    AdwOverflowActions,
+};
 use super::workspace::{
     render_workspace, ConsoleLogEntry, ConsoleLogType, RightSidebarTab, WorkspaceProps,
     WorkspaceState,
@@ -49,6 +54,7 @@ enum ActiveEditorTarget {
 
 #[derive(Clone, Debug)]
 enum ConfirmModal {
+    #[allow(dead_code)]
     DeleteOne { id: String, name: String },
     DeleteAll,
     ClearLogs,
@@ -89,10 +95,11 @@ pub struct WebhooksView {
     webhooks: Vec<Webhook>,
     loading: bool,
     has_loaded: bool,
+    search_open: bool,
     search_query: String,
     search_state: Option<Entity<InputState>>,
     list_scroll: ScrollHandle,
-    open_menu: Option<(String, Point<Pixels>)>,
+    header_menu_pos: Option<Point<Pixels>>,
     confirm_modal: Option<ConfirmModal>,
 
     // Editor state
@@ -145,10 +152,11 @@ impl WebhooksView {
             webhooks: Vec::new(),
             loading: false,
             has_loaded: false,
+            search_open: false,
             search_query: String::new(),
             search_state: None,
             list_scroll: ScrollHandle::new(),
-            open_menu: None,
+            header_menu_pos: None,
             confirm_modal: None,
             active_target: ActiveEditorTarget::None,
             pending_sync_inputs: false,
@@ -192,7 +200,7 @@ impl WebhooksView {
     }
 
     fn on_route_changed(&mut self, cx: &mut Context<Self>) {
-        self.open_menu = None;
+        self.header_menu_pos = None;
         self.logs_filter_menu_open = None;
         match self.current_route(cx) {
             AppRoute::Webhooks => {
@@ -1076,9 +1084,7 @@ impl WebhooksView {
 
     fn render_list(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         self.ensure_list_inputs(window, cx);
-        let theme = *cx.app_theme();
         let surface = cx.surface();
-        let shape = cx.shape();
 
         let query = self.search_query.trim().to_lowercase();
         let filtered: Vec<Webhook> = self
@@ -1100,515 +1106,219 @@ impl WebhooksView {
             .cloned()
             .collect();
 
-        let danger: Hsla = rgb(0xef4444).into();
-        let emerald: Hsla = rgb(0x10b981).into();
+        let entity = cx.entity().clone();
+        let ent_search_toggle = entity.clone();
+        let ent_menu_toggle = entity.clone();
+        let ent_search_clear = entity.clone();
+        let ent_search_close = entity.clone();
+        let ent_empty_clear = entity.clone();
+        let ent_toggle_row = entity.clone();
+        let ent_key = entity;
+
+        let header = render_adw_header_bar(
+            AdwHeaderProps {
+                id_prefix: "webhooks",
+                title: "Webhooks",
+                new_label: "New Webhook",
+                total_count: self.webhooks.len(),
+                search_open: self.search_open,
+                menu_open: self.header_menu_pos.is_some(),
+            },
+            cx,
+            |_, cx| {
+                if cx.has_global::<Router>() {
+                    Router::global_mut(cx).navigate(AppRoute::WebhookNew);
+                }
+            },
+            move |window, cx| {
+                ent_search_toggle.update(cx, |this, cx| {
+                    this.search_open = !this.search_open;
+                    if this.search_open {
+                        if let Some(ref st) = this.search_state {
+                            st.update(cx, |s, cx| s.focus(window, cx));
+                        }
+                    } else {
+                        this.search_query.clear();
+                        if let Some(ref st) = this.search_state {
+                            st.update(cx, |s, cx| s.set_value("", window, cx));
+                        }
+                    }
+                    cx.notify();
+                });
+            },
+            move |pos, _, cx| {
+                ent_menu_toggle.update(cx, |this, cx| {
+                    if this.header_menu_pos.is_some() {
+                        this.header_menu_pos = None;
+                    } else {
+                        this.header_menu_pos = Some(pos);
+                    }
+                    cx.notify();
+                });
+            },
+        );
+
+        let search_bar = if self.search_open {
+            self.search_state.as_ref().map(|st| {
+                render_adw_search_bar(
+                    "webhooks",
+                    st,
+                    !self.search_query.is_empty(),
+                    cx,
+                    move |window, cx| {
+                        ent_search_clear.update(cx, |this, cx| {
+                            this.search_query.clear();
+                            if let Some(ref st) = this.search_state {
+                                st.update(cx, |s, cx| {
+                                    s.set_value("", window, cx);
+                                    s.focus(window, cx);
+                                });
+                            }
+                            cx.notify();
+                        });
+                    },
+                    move |window, cx| {
+                        ent_search_close.update(cx, |this, cx| {
+                            this.search_open = false;
+                            this.search_query.clear();
+                            if let Some(ref st) = this.search_state {
+                                st.update(cx, |s, cx| s.set_value("", window, cx));
+                            }
+                            cx.notify();
+                        });
+                    },
+                )
+            })
+        } else {
+            None
+        };
+
+        let body = if self.loading && !self.has_loaded {
+            render_adw_loading("Loading webhooks…", cx)
+        } else if filtered.is_empty() {
+            if query.is_empty() {
+                render_adw_empty_state(
+                    "webhooks",
+                    WEBHOOK_SVG,
+                    "No Webhooks",
+                    "Create an HTTP endpoint to run Lua scripts from external services.",
+                    "New Webhook",
+                    true,
+                    cx,
+                    |_, cx| {
+                        if cx.has_global::<Router>() {
+                            Router::global_mut(cx).navigate(AppRoute::WebhookNew);
+                        }
+                    },
+                )
+            } else {
+                render_adw_empty_state(
+                    "webhooks-search",
+                    SEARCH_SVG,
+                    "No Matching Webhooks",
+                    "No webhooks match your current search filter.",
+                    "Clear Search",
+                    false,
+                    cx,
+                    move |window, cx| {
+                        ent_empty_clear.update(cx, |this, cx| {
+                            this.search_query.clear();
+                            if let Some(ref st) = this.search_state {
+                                st.update(cx, |s, cx| s.set_value("", window, cx));
+                            }
+                            cx.notify();
+                        });
+                    },
+                )
+            }
+        } else {
+            let rows: Vec<AdwListRow> = filtered
+                .into_iter()
+                .map(|hook| {
+                    let desc = truncate_description(hook.description.as_deref());
+                    let edited = relative_time(
+                        hook.updated_at
+                            .as_deref()
+                            .or(hook.created_at.as_deref()),
+                    );
+                    let subtitle = if !desc.is_empty() {
+                        if hook.is_active {
+                            format!("{desc} • Updated {edited}")
+                        } else {
+                            format!("{desc} • Paused")
+                        }
+                    } else if hook.is_active {
+                        format!("Updated {edited}")
+                    } else {
+                        format!("Paused • Updated {edited}")
+                    };
+                    let badge = format!("/webhook/{}", hook.path.trim_start_matches('/'));
+                    AdwListRow {
+                        id: hook.id,
+                        name: hook.name,
+                        badge,
+                        subtitle,
+                        is_active: hook.is_active,
+                        icon: WEBHOOK_SVG,
+                    }
+                })
+                .collect();
+
+            render_adw_grouped_list(
+                "webhooks",
+                &self.list_scroll,
+                rows,
+                cx,
+                |id, _, cx| {
+                    if cx.has_global::<Router>() {
+                        Router::global_mut(cx).navigate(AppRoute::WebhookDetail(id));
+                    }
+                },
+                move |id, _, cx| {
+                    ent_toggle_row.update(cx, |this, cx| {
+                        if let Some(hook) = this.webhooks.iter().find(|w| w.id == id).cloned() {
+                            this.toggle_active(hook, cx);
+                        }
+                    });
+                },
+            )
+        };
 
         v_flex()
+            .id("webhooks-list-root")
             .size_full()
             .bg(surface.page_background)
             .overflow_hidden()
-            .child(
-                div()
-                    .relative()
-                    .flex_1()
-                    .min_h_0()
-                    .w_full()
-                    .overflow_hidden()
-                    .child(
-                        div()
-                            .id("webhooks-list-scroll")
-                            .size_full()
-                            .flex()
-                            .flex_col()
-                            .overflow_y_scroll()
-                            .track_scroll(&self.list_scroll)
-                            .child(
-                                v_flex()
-                                    .flex_none()
-                                    .w_full()
-                                    .max_w(px(1080.0))
-                                    .mx_auto()
-                                    .px_6()
-                                    .py_6()
-                                    .gap_5()
-                            // Header
-                            .child(
-                                h_flex()
-                                    .w_full()
-                                    .items_center()
-                                    .justify_between()
-                                    .gap_4()
-                                    .child(
-                                        v_flex()
-                                            .gap_1()
-                                            .child(
-                                                div()
-                                                    .text_xl()
-                                                    .font_weight(FontWeight::SEMIBOLD)
-                                                    .text_color(theme.foreground)
-                                                    .child("Webhooks"),
-                                            )
-                                            .child(
-                                                div()
-                                                    .text_sm()
-                                                    .text_color(theme.muted_foreground)
-                                                    .child("Create HTTP endpoints that trigger Lua scripts."),
-                                            ),
-                                    )
-                                    .child(
-                                        h_flex()
-                                            .items_center()
-                                            .gap_2()
-                                            .child(
-                                                div()
-                                                    .id("webhooks-logs-btn")
-                                                    .cursor_pointer()
-                                                    .h(px(34.0))
-                                                    .px_3()
-                                                    .rounded(px(shape.radius_button))
-                                                    .border_1()
-                                                    .border_color(theme.border)
-                                                    .bg(surface.card)
-                                                    .flex()
-                                                    .items_center()
-                                                    .gap_1p5()
-                                                    .text_xs()
-                                                    .font_weight(FontWeight::MEDIUM)
-                                                    .text_color(theme.foreground)
-                                                    .hover(|s| s.bg(theme.muted.opacity(0.5)))
-                                                    .child(svg().data(ACTIVITY_SVG).size(px(14.0)).text_color(theme.foreground))
-                                                    .child("Logs")
-                                                    .on_click(cx.listener(|_, _, _, cx| {
-                                                        if cx.has_global::<Router>() {
-                                                            Router::global_mut(cx)
-                                                                .navigate(AppRoute::WebhookLogs);
-                                                        }
-                                                    })),
-                                            )
-                                            .child(
-                                                div()
-                                                    .id("webhooks-docs-btn")
-                                                    .cursor_pointer()
-                                                    .h(px(34.0))
-                                                    .px_3()
-                                                    .rounded(px(shape.radius_button))
-                                                    .border_1()
-                                                    .border_color(theme.border)
-                                                    .bg(surface.card)
-                                                    .flex()
-                                                    .items_center()
-                                                    .gap_1p5()
-                                                    .text_xs()
-                                                    .font_weight(FontWeight::MEDIUM)
-                                                    .text_color(theme.foreground)
-                                                    .hover(|s| s.bg(theme.muted.opacity(0.5)))
-                                                    .child(svg().data(BOOK_OPEN_SVG).size(px(14.0)).text_color(theme.foreground))
-                                                    .child("Docs")
-                                                    .on_click(cx.listener(|_, _, _, cx| {
-                                                        if cx.has_global::<Router>() {
-                                                            Router::global_mut(cx)
-                                                                .navigate(AppRoute::Documentation);
-                                                        }
-                                                    })),
-                                            )
-                                            .child(
-                                                div()
-                                                    .id("webhooks-create-btn")
-                                                    .cursor_pointer()
-                                                    .h(px(34.0))
-                                                    .px_3p5()
-                                                    .rounded(px(shape.radius_button))
-                                                    .bg(theme.primary)
-                                                    .flex()
-                                                    .items_center()
-                                                    .gap_1p5()
-                                                    .text_xs()
-                                                    .font_weight(FontWeight::MEDIUM)
-                                                    .text_color(theme.primary_foreground)
-                                                    .hover(|s| s.bg(theme.primary.opacity(0.9)))
-                                                    .child(svg().data(PLUS_SVG).size(px(14.0)).text_color(theme.primary_foreground))
-                                                    .child("Create Webhook")
-                                                    .on_click(cx.listener(|_, _, _, cx| {
-                                                        if cx.has_global::<Router>() {
-                                                            Router::global_mut(cx)
-                                                                .navigate(AppRoute::WebhookNew);
-                                                        }
-                                                    })),
-                                            ),
-                                    ),
-                            )
-                            // Toolbar
-                            .child(
-                                h_flex()
-                                    .w_full()
-                                    .items_center()
-                                    .justify_between()
-                                    .gap_3()
-                                    .child(
-                                        h_flex()
-                                            .w(px(320.0))
-                                            .h(px(36.0))
-                                            .px_2p5()
-                                            .gap_2()
-                                            .items_center()
-                                            .rounded(px(shape.radius_button))
-                                            .border_1()
-                                            .border_color(theme.border)
-                                            .bg(surface.card)
-                                            .child(
-                                                svg()
-                                                    .data(SEARCH_SVG)
-                                                    .size(px(14.0))
-                                                    .text_color(theme.muted_foreground),
-                                            )
-                                            .children(self.search_state.clone().map(|st| {
-                                                div()
-                                                    .flex_1()
-                                                    .min_w_0()
-                                                    .child(Input::new(&st).appearance(false))
-                                            })),
-                                    )
-                                    .child(
-                                        h_flex()
-                                            .items_center()
-                                            .gap_1p5()
-                                            .child(
-                                                div()
-                                                    .id("webhooks-delete-all-btn")
-                                                    .cursor_pointer()
-                                                    .h(px(34.0))
-                                                    .w(px(34.0))
-                                                    .rounded(px(shape.radius_button))
-                                                    .border_1()
-                                                    .border_color(theme.border)
-                                                    .bg(surface.card)
-                                                    .flex()
-                                                    .items_center()
-                                                    .justify_center()
-                                                    .text_color(danger)
-                                                    .hover(|s| s.bg(danger.opacity(0.1)))
-                                                    .child(svg().data(TRASH_SVG).size(px(14.0)).text_color(danger))
-                                                    .on_click(cx.listener(|this, _, _, cx| {
-                                                        if !this.webhooks.is_empty() {
-                                                            this.confirm_modal =
-                                                                Some(ConfirmModal::DeleteAll);
-                                                            cx.notify();
-                                                        }
-                                                    })),
-                                            )
-                                            .child(
-                                                div()
-                                                    .id("webhooks-export-btn")
-                                                    .cursor_pointer()
-                                                    .h(px(34.0))
-                                                    .w(px(34.0))
-                                                    .rounded(px(shape.radius_button))
-                                                    .border_1()
-                                                    .border_color(theme.border)
-                                                    .bg(surface.card)
-                                                    .flex()
-                                                    .items_center()
-                                                    .justify_center()
-                                                    .text_color(theme.muted_foreground)
-                                                    .hover(|s| {
-                                                        s.bg(theme.muted.opacity(0.5))
-                                                            .text_color(theme.foreground)
-                                                    })
-                                                    .child(svg().data(DOWNLOAD_SVG).size(px(14.0)).text_color(theme.foreground))
-                                                    .on_click(cx.listener(|this, _, _, cx| {
-                                                        this.export_webhooks(cx);
-                                                    })),
-                                            )
-                                            .child(
-                                                div()
-                                                    .id("webhooks-import-btn")
-                                                    .cursor_pointer()
-                                                    .h(px(34.0))
-                                                    .w(px(34.0))
-                                                    .rounded(px(shape.radius_button))
-                                                    .border_1()
-                                                    .border_color(theme.border)
-                                                    .bg(surface.card)
-                                                    .flex()
-                                                    .items_center()
-                                                    .justify_center()
-                                                    .text_color(theme.muted_foreground)
-                                                    .hover(|s| {
-                                                        s.bg(theme.muted.opacity(0.5))
-                                                            .text_color(theme.foreground)
-                                                    })
-                                                    .child(svg().data(UPLOAD_SVG).size(px(14.0)).text_color(theme.foreground))
-                                                    .on_click(cx.listener(|this, _, _, cx| {
-                                                        this.import_webhooks(cx);
-                                                    })),
-                                            ),
-                                    ),
-                            )
-                            // Table or Empty State
-                            .child(if self.loading && !self.has_loaded {
-                                v_flex()
-                                    .w_full()
-                                    .py_12()
-                                    .items_center()
-                                    .justify_center()
-                                    .text_sm()
-                                    .text_color(theme.muted_foreground)
-                                    .child("Loading webhooks…")
-                                    .into_any_element()
-                            } else if filtered.is_empty() {
-                                v_flex()
-                                    .w_full()
-                                    .py_12()
-                                    .px_6()
-                                    .gap_3()
-                                    .items_center()
-                                    .justify_center()
-                                    .rounded(px(shape.radius_card))
-                                    .border_1()
-                                    .border_color(theme.border)
-                                    .bg(surface.card)
-                                    .child(
-                                        div()
-                                            .h(px(44.0))
-                                            .w(px(44.0))
-                                            .rounded_full()
-                                            .bg(theme.muted.opacity(0.5))
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .text_color(theme.muted_foreground)
-                                            .child(svg().data(WEBHOOK_SVG).size(px(20.0)).text_color(theme.muted_foreground)),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_sm()
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(theme.foreground)
-                                            .child(if query.is_empty() {
-                                                "No webhooks yet"
-                                            } else {
-                                                "No matching webhooks"
-                                            }),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .text_color(theme.muted_foreground)
-                                            .child(if query.is_empty() {
-                                                "Create your first HTTP webhook endpoint to trigger Lua scripts."
-                                            } else {
-                                                "Try adjusting your search query."
-                                            }),
-                                    )
-                                    .into_any_element()
-                            } else {
-                                v_flex()
-                                    .w_full()
-                                    .rounded(px(shape.radius_card))
-                                    .border_1()
-                                    .border_color(theme.border)
-                                    .bg(surface.card)
-                                    .overflow_hidden()
-                                    // Table header
-                                    .child(
-                                        h_flex()
-                                            .w_full()
-                                            .h(px(38.0))
-                                            .px_4()
-                                            .items_center()
-                                            .border_b_1()
-                                            .border_color(theme.border)
-                                            .bg(theme.muted.opacity(0.25))
-                                            .text_size(px(11.0))
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(theme.muted_foreground)
-                                            .child(div().flex_1().min_w_0().child("NAME"))
-                                            .child(div().w(px(240.0)).child("PATH"))
-                                            .child(div().w(px(110.0)).child("STATUS"))
-                                            .child(div().w(px(120.0)).child("LAST EDITED"))
-                                            .child(div().w(px(40.0))),
-                                    )
-                                    .children(filtered.into_iter().enumerate().map(|(idx, hook)| {
-                                        let id_open = hook.id.clone();
-                                        let id_menu = hook.id.clone();
-                                        let hook_toggle = hook.clone();
-                                        let desc = truncate_description(hook.description.as_deref());
-                                        let edited = relative_time(
-                                            hook.updated_at
-                                                .as_deref()
-                                                .or(hook.created_at.as_deref()),
-                                        );
-                                        let display_path = format!("/webhook/{}", hook.path);
-                                        h_flex()
-                                            .id(("webhook-row", idx))
-                                            .w_full()
-                                            .min_h(px(56.0))
-                                            .px_4()
-                                            .py_2p5()
-                                            .items_center()
-                                            .cursor_pointer()
-                                            .when(idx > 0, |s| {
-                                                s.border_t_1().border_color(theme.border.opacity(0.6))
-                                            })
-                                            .hover(|s| s.bg(theme.muted.opacity(0.35)))
-                                            .on_click(cx.listener(move |_, _, _, cx| {
-                                                if cx.has_global::<Router>() {
-                                                    Router::global_mut(cx).navigate(
-                                                        AppRoute::WebhookDetail(id_open.clone()),
-                                                    );
-                                                }
-                                            }))
-                                            // NAME
-                                            .child(
-                                                v_flex()
-                                                    .flex_1()
-                                                    .min_w_0()
-                                                    .pr_3()
-                                                    .gap_0p5()
-                                                    .child(
-                                                        div()
-                                                            .text_sm()
-                                                            .font_weight(FontWeight::MEDIUM)
-                                                            .text_color(theme.foreground)
-                                                            .truncate()
-                                                            .child(hook.name.clone()),
-                                                    )
-                                                    .when(!desc.is_empty(), |s| {
-                                                        s.child(
-                                                            div()
-                                                                .text_xs()
-                                                                .text_color(theme.muted_foreground)
-                                                                .truncate()
-                                                                .child(desc),
-                                                        )
-                                                    }),
-                                            )
-                                            // PATH
-                                            .child(
-                                                div().w(px(240.0)).pr_2().child(
-                                                    div()
-                                                        .px_2()
-                                                        .py_0p5()
-                                                        .rounded(px(5.0))
-                                                        .bg(theme.muted.opacity(0.6))
-                                                        .border_1()
-                                                        .border_color(theme.border.opacity(0.5))
-                                                        .text_size(px(11.5))
-                                                        .font_family("monospace")
-                                                        .text_color(theme.foreground)
-                                                        .truncate()
-                                                        .child(display_path),
-                                                ),
-                                            )
-                                            // STATUS
-                                            .child(
-                                                div().w(px(110.0)).child(
-                                                    h_flex()
-                                                        .id(("webhook-status", idx))
-                                                        .cursor_pointer()
-                                                        .px_2()
-                                                        .py_0p5()
-                                                        .rounded_full()
-                                                        .gap_1p5()
-                                                        .items_center()
-                                                        .hover(|s| s.bg(theme.muted.opacity(0.6)))
-                                                        .on_mouse_down(
-                                                            MouseButton::Left,
-                                                            cx.listener(move |this, _, _, cx| {
-                                                                cx.stop_propagation();
-                                                                this.toggle_active(
-                                                                    hook_toggle.clone(),
-                                                                    cx,
-                                                                );
-                                                            }),
-                                                        )
-                                                        .child(
-                                                            div()
-                                                                .h(px(7.0))
-                                                                .w(px(7.0))
-                                                                .rounded_full()
-                                                                .bg(if hook.is_active {
-                                                                    emerald
-                                                                } else {
-                                                                    theme.muted_foreground
-                                                                        .opacity(0.45)
-                                                                }),
-                                                        )
-                                                        .child(
-                                                            div()
-                                                                .text_xs()
-                                                                .text_color(if hook.is_active {
-                                                                    theme.foreground
-                                                                } else {
-                                                                    theme.muted_foreground
-                                                                })
-                                                                .child(if hook.is_active {
-                                                                    "Active"
-                                                                } else {
-                                                                    "Inactive"
-                                                                }),
-                                                        ),
-                                                ),
-                                            )
-                                            // LAST EDITED
-                                            .child(
-                                                div()
-                                                    .w(px(120.0))
-                                                    .text_xs()
-                                                    .text_color(theme.muted_foreground)
-                                                    .child(edited),
-                                            )
-                                            // Actions
-                                            .child(
-                                                div().w(px(40.0)).flex().justify_end().child(
-                                                    div()
-                                                        .id(("webhook-menu-btn", idx))
-                                                        .cursor_pointer()
-                                                        .h(px(28.0))
-                                                        .w(px(28.0))
-                                                        .rounded(px(6.0))
-                                                        .flex()
-                                                        .items_center()
-                                                        .justify_center()
-                                                        .text_color(theme.muted_foreground)
-                                                        .hover(|s| {
-                                                            s.bg(theme.muted.opacity(0.7))
-                                                                .text_color(theme.foreground)
-                                                        })
-                                                        .child(
-                                                            svg()
-                                                                .data(MORE_HORIZONTAL_SVG)
-                                                                .size(px(15.0)).text_color(theme.foreground),
-                                                        )
-                                                        .on_mouse_down(
-                                                            MouseButton::Left,
-                                                            cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
-                                                                cx.stop_propagation();
-                                                                if this
-                                                                    .open_menu
-                                                                    .as_ref()
-                                                                    .map(|(i, _)| i == &id_menu)
-                                                                    .unwrap_or(false)
-                                                                {
-                                                                    this.open_menu = None;
-                                                                } else {
-                                                                    this.open_menu = Some((
-                                                                        id_menu.clone(),
-                                                                        ev.position,
-                                                                    ));
-                                                                }
-                                                                cx.notify();
-                                                            }),
-                                                        ),
-                                                ),
-                                            )
-                                    }))
-                                    .into_any_element()
-                            }),
-                            ),
-                    )
-                    .child(Scrollbar::vertical(&self.list_scroll)),
-            )
+            .on_key_down(move |ev: &KeyDownEvent, window, cx| {
+                let key = ev.keystroke.key.as_str();
+                if (ev.keystroke.modifiers.control || ev.keystroke.modifiers.platform)
+                    && key.eq_ignore_ascii_case("f")
+                {
+                    cx.stop_propagation();
+                    ent_key.update(cx, |this, cx| {
+                        this.search_open = true;
+                        if let Some(ref st) = this.search_state {
+                            st.update(cx, |s, cx| s.focus(window, cx));
+                        }
+                        cx.notify();
+                    });
+                } else if key == "escape" {
+                    ent_key.update(cx, |this, cx| {
+                        if this.search_open {
+                            cx.stop_propagation();
+                            this.search_open = false;
+                            this.search_query.clear();
+                            if let Some(ref st) = this.search_state {
+                                st.update(cx, |s, cx| s.set_value("", window, cx));
+                            }
+                            cx.notify();
+                        }
+                    });
+                }
+            })
+            .child(header)
+            .children(search_bar)
+            .child(body)
             .into_any_element()
     }
 
@@ -2518,146 +2228,70 @@ impl WebhooksView {
     ) -> Vec<AnyElement> {
         let mut out = Vec::new();
         let theme = *cx.app_theme();
-        let danger: Hsla = rgb(0xef4444).into();
 
-        // Row action menu popover
-        if let Some((menu_id, pos)) = self.open_menu.clone() {
-            if let Some(hook) = self.webhooks.iter().find(|w| w.id == menu_id).cloned() {
-                let entity = cx.entity().clone();
-                let ent_close = entity.clone();
-                let ent_open = entity.clone();
-                let ent_toggle = entity.clone();
-                let ent_copy = entity.clone();
-                let ent_del = entity.clone();
-                let id_open = hook.id.clone();
-                let hook_toggle = hook.clone();
-                let path_copy = hook.path.clone();
-                let del_id = hook.id.clone();
-                let del_name = hook.name.clone();
-                let is_active = hook.is_active;
+        if let Some(pos) = self.header_menu_pos {
+            let entity = cx.entity().clone();
+            let ent_logs = entity.clone();
+            let ent_docs = entity.clone();
+            let ent_import = entity.clone();
+            let ent_export = entity.clone();
+            let ent_delete = entity.clone();
+            let ent_close = entity;
 
-                let menu = overlay::popover_surface(cx)
-                    .w(px(176.0))
-                    .child(
-                        h_flex()
-                            .id("webhook-menu-open")
-                            .cursor_pointer()
-                            .px_2p5()
-                            .py_1p5()
-                            .gap_2()
-                            .items_center()
-                            .rounded(px(6.0))
-                            .text_xs()
-                            .text_color(theme.foreground)
-                            .hover(|s| s.bg(theme.muted.opacity(0.6)))
-                            .child(svg().data(CODE_2_SVG).size(px(13.0)).text_color(theme.foreground))
-                            .child("Open")
-                            .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-                                cx.stop_propagation();
-                                ent_open.update(cx, |this, cx| {
-                                    this.open_menu = None;
-                                    cx.notify();
-                                });
-                                if cx.has_global::<Router>() {
-                                    Router::global_mut(cx)
-                                        .navigate(AppRoute::WebhookDetail(id_open.clone()));
-                                }
-                            }),
-                    )
-                    .child(
-                        h_flex()
-                            .id("webhook-menu-toggle")
-                            .cursor_pointer()
-                            .px_2p5()
-                            .py_1p5()
-                            .gap_2()
-                            .items_center()
-                            .rounded(px(6.0))
-                            .text_xs()
-                            .text_color(theme.foreground)
-                            .hover(|s| s.bg(theme.muted.opacity(0.6)))
-                            .child(svg().data(POWER_SVG).size(px(13.0)).text_color(theme.foreground))
-                            .child(if is_active { "Deactivate" } else { "Activate" })
-                            .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-                                cx.stop_propagation();
-                                ent_toggle.update(cx, |this, cx| {
-                                    this.open_menu = None;
-                                    this.toggle_active(hook_toggle.clone(), cx);
-                                });
-                            }),
-                    )
-                    .child(
-                        h_flex()
-                            .id("webhook-menu-copy")
-                            .cursor_pointer()
-                            .px_2p5()
-                            .py_1p5()
-                            .gap_2()
-                            .items_center()
-                            .rounded(px(6.0))
-                            .text_xs()
-                            .text_color(theme.foreground)
-                            .hover(|s| s.bg(theme.muted.opacity(0.6)))
-                            .child(svg().data(COPY_SVG).size(px(13.0)).text_color(theme.foreground))
-                            .child("Copy URL")
-                            .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-                                cx.stop_propagation();
-                                ent_copy.update(cx, |this, cx| {
-                                    this.open_menu = None;
-                                    this.copy_webhook_url(&path_copy, cx);
-                                    cx.notify();
-                                });
-                            }),
-                    )
-                    .child(
-                        div()
-                            .my_1()
-                            .h(px(1.0))
-                            .w_full()
-                            .bg(theme.border.opacity(0.6)),
-                    )
-                    .child(
-                        h_flex()
-                            .id("webhook-menu-delete")
-                            .cursor_pointer()
-                            .px_2p5()
-                            .py_1p5()
-                            .gap_2()
-                            .items_center()
-                            .rounded(px(6.0))
-                            .text_xs()
-                            .text_color(danger)
-                            .hover(|s| s.bg(danger.opacity(0.12)))
-                            .child(svg().data(TRASH_SVG).size(px(13.0)).text_color(danger))
-                            .child("Delete")
-                            .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-                                cx.stop_propagation();
-                                ent_del.update(cx, |this, cx| {
-                                    this.open_menu = None;
-                                    this.confirm_modal = Some(ConfirmModal::DeleteOne {
-                                        id: del_id.clone(),
-                                        name: del_name.clone(),
-                                    });
-                                    cx.notify();
-                                });
-                            }),
-                    );
-
-                out.push(overlay::positioned_overlay_layer(
-                    "webhook-row-menu-backdrop",
-                    overlay::CONTEXT_MENU_PRIORITY,
-                    Anchor::TopRight,
-                    point(pos.x + px(16.0), pos.y + px(8.0)),
-                    px(8.0),
-                    move |_, cx| {
-                        ent_close.update(cx, |this, cx| {
-                            this.open_menu = None;
+            out.push(render_adw_overflow_menu(
+                "webhooks-header-menu-backdrop",
+                "webhooks-header",
+                pos,
+                !self.webhooks.is_empty(),
+                cx,
+                AdwOverflowActions {
+                    on_delivery_logs: Some(Box::new(move |_, cx| {
+                        ent_logs.update(cx, |this, cx| {
+                            this.header_menu_pos = None;
                             cx.notify();
                         });
-                    },
-                    menu,
-                ));
-            }
+                        if cx.has_global::<Router>() {
+                            Router::global_mut(cx).navigate(AppRoute::WebhookLogs);
+                        }
+                    })),
+                    on_docs: Box::new(move |_, cx| {
+                        ent_docs.update(cx, |this, cx| {
+                            this.header_menu_pos = None;
+                            cx.notify();
+                        });
+                        if cx.has_global::<Router>() {
+                            Router::global_mut(cx).navigate(AppRoute::Documentation);
+                        }
+                    }),
+                    on_import: Box::new(move |_, cx| {
+                        ent_import.update(cx, |this, cx| {
+                            this.header_menu_pos = None;
+                            this.import_webhooks(cx);
+                        });
+                    }),
+                    on_export: Box::new(move |_, cx| {
+                        ent_export.update(cx, |this, cx| {
+                            this.header_menu_pos = None;
+                            this.export_webhooks(cx);
+                        });
+                    }),
+                    on_delete_all: Box::new(move |_, cx| {
+                        ent_delete.update(cx, |this, cx| {
+                            this.header_menu_pos = None;
+                            if !this.webhooks.is_empty() {
+                                this.confirm_modal = Some(ConfirmModal::DeleteAll);
+                            }
+                            cx.notify();
+                        });
+                    }),
+                    on_dismiss: Box::new(move |_, cx| {
+                        ent_close.update(cx, |this, cx| {
+                            this.header_menu_pos = None;
+                            cx.notify();
+                        });
+                    }),
+                },
+            ));
         }
 
         // Logs filter dropdown popover

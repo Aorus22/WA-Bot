@@ -268,10 +268,13 @@ impl Render for AppShellView {
                     | AppRoute::Channels
                     | AppRoute::Calls
                     | AppRoute::Documentation
+                    | AppRoute::Triggers
                     | AppRoute::TriggerDetail(_)
                     | AppRoute::TriggerNew
+                    | AppRoute::Cron
                     | AppRoute::CronDetail(_)
                     | AppRoute::CronNew
+                    | AppRoute::Webhooks
                     | AppRoute::WebhookDetail(_)
                     | AppRoute::WebhookNew
             );
