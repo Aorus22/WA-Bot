@@ -8,7 +8,7 @@ import { FileText, MoreVertical, Reply, Edit3, Trash2, Download, ExternalLink, B
 import { LazyMedia } from "@/components/LazyMedia"
 import { isMarkdownContent } from "./renderMd"
 import { WAAudioPlayer } from "./WAAudioPlayer"
-import { PollBubble, LocationBubble, ContactBubble, ReactionChips, ForwardedLabel, LinkPreviewCard, ViewOnceStrip, StatusReplyQuote } from "./MessageBubbles"
+import { PollBubble, LocationBubble, ContactBubble, ReactionChips, ForwardedLabel, LinkPreviewCard, ViewOnceStrip, StatusReplyQuote, AlbumBubble, InteractiveBubble } from "./MessageBubbles"
 
 // Ensure only one sound sticker plays at a time across the chat list.
 let activeStickerAudioEl: HTMLAudioElement | null = null
@@ -42,6 +42,8 @@ function quoteMediaLabel(message: Partial<Message>): string {
 		case "location": return "📍 Location"
 		case "contact": return "👤 Contact"
 		case "poll": return "📊 Poll"
+		case "album": return "🖼️ Album"
+		case "interactive": return "🔘 Interactive"
 		default: return "Open original message"
 	}
 }
@@ -72,6 +74,8 @@ export const ChatMessageItem = memo(({
 	onStar,
 	onPin,
 	isPinned,
+	onQuickReply,
+	onOpenAlbum,
 }: any) => {
 	const [menuOpen, setMenuOpen] = useState(false)
 	// Second step of the Pin item: pick how long it stays pinned.
@@ -353,6 +357,21 @@ export const ChatMessageItem = memo(({
 								{isContact && message.extra?.contact && (
 									<ContactBubble contact={message.extra.contact} />
 								)}
+								{message.type === "album" && message.extra?.album && (
+									<AlbumBubble
+										album={message.extra.album}
+										caption={message.content}
+										getMediaUrl={getMediaUrl}
+										onOpenItem={(idx) => onOpenAlbum?.(message.extra.album, idx)}
+									/>
+								)}
+								{message.type === "interactive" && message.extra?.interactive && (
+									<InteractiveBubble
+										interactive={message.extra.interactive}
+										getMediaUrl={getMediaUrl}
+										onQuickReply={onQuickReply}
+									/>
+								)}
 								{isGif && isMedia && (
 									<div className="mb-1 -mx-[14px] -mt-2 overflow-hidden relative z-10 w-full max-h-[360px] rounded-none bg-black/10">
 										<LazyMedia
@@ -445,7 +464,7 @@ export const ChatMessageItem = memo(({
 									<span className="text-[11px] font-bold">Audio unavailable</span>
 								</div>
 							)}
-							{message.content && !["[Image]", "[Video]", "[Sticker]", "[Document]", "[Audio]", "[Voice Message]", "[GIF]", "[Lokasi]", "[Lokasi Langsung]", "[Kontak]", "[Sekali Lihat]"].includes(message.content) && !isDocument && !isAudio && !isPoll && !isLocation && !isContact && (
+							{message.content && !["[Image]", "[Video]", "[Sticker]", "[Document]", "[Audio]", "[Voice Message]", "[GIF]", "[Lokasi]", "[Lokasi Langsung]", "[Kontak]", "[Sekali Lihat]", "[Album]", "[Interactive]"].includes(message.content) && !isDocument && !isAudio && !isPoll && !isLocation && !isContact && message.type !== "album" && message.type !== "interactive" && (
 								        <div className={cn("break-words [word-break:break-word] leading-relaxed relative z-10", !isMarkdownContent(displayContent) && "whitespace-pre-wrap")}>{renderFormattedContent(displayContent)}</div>
 							)}
 							<>

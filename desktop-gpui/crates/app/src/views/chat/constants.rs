@@ -17,10 +17,14 @@ pub(crate) const UNREAD_BADGE_SIZE: f32 = 20.0;
 pub(crate) const SHEET_WIDTH: f32 = 320.0;
 /// Entrance duration for the right-hand drawers, in ms.
 pub(crate) const SHEET_ANIM_MS: u64 = 240;
-/// A live message plays its entrance for this long, then counts as settled.
-pub(crate) const FRESH_MSG_TTL: std::time::Duration = std::time::Duration::from_millis(600);
-/// Entrance duration for a newly arrived message bubble, in ms.
-pub(crate) const MSG_ENTER_MS: u64 = 220;
+/// A live message plays its settle + arrival glow for this long, then counts as settled.
+pub(crate) const FRESH_MSG_TTL: std::time::Duration = std::time::Duration::from_millis(1000);
+/// Entrance settle duration for a newly arrived message bubble, in ms.
+pub(crate) const MSG_ENTER_MS: u64 = 250;
+/// Subtle vertical rise distance for a newly arrived message bubble, in px.
+pub(crate) const MSG_ENTER_RISE_PX: f32 = 5.0;
+/// Arrival glow pulse duration on a newly landed message bubble, in ms.
+pub(crate) const MSG_GLOW_MS: u64 = 900;
 
 
 /// Deterministic color palette for contact avatars

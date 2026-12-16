@@ -1,8 +1,14 @@
 package handlers
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
+	"fmt"
+	"io"
+	"mime"
 	"net/http"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -104,9 +110,19 @@ func (mth *MessageTypeHandler) SendButtons(w http.ResponseWriter, r *http.Reques
 	}
 
 	buttons := make([]whatsappInfra.QuickReplyButton, 0, len(req.Buttons))
-	for _, b := range req.Buttons {
+	btnMeta := make([]repository.InteractiveButtonMeta, 0, len(req.Buttons))
+	for i, b := range req.Buttons {
 		buttons = append(buttons, whatsappInfra.QuickReplyButton{
 			ID:   b.ID,
+			Text: b.Text,
+		})
+		id := strings.TrimSpace(b.ID)
+		if id == "" {
+			id = fmt.Sprintf("btn_%d", i+1)
+		}
+		btnMeta = append(btnMeta, repository.InteractiveButtonMeta{
+			Type: "quick_reply",
+			ID:   id,
 			Text: b.Text,
 		})
 	}
@@ -115,6 +131,526 @@ func (mth *MessageTypeHandler) SendButtons(w http.ResponseWriter, r *http.Reques
 	if err != nil {
 		mth.handler.sendError(w, http.StatusInternalServerError, err.Error())
 		return
+	}
+
+	mth.saveSentRow(chatID, id, req.Body, "interactive", &repository.MessageExtra{
+		Interactive: &repository.InteractiveMeta{
+			Kind:    "buttons",
+			Body:    req.Body,
+			Footer:  req.Footer,
+			Buttons: btnMeta,
+		},
+	}, false)
+
+	mth.handler.sendSuccess(w, map[string]interface{}{"id": id})
+}
+
+func (mth *MessageTypeHandler) SendCTAURL(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	if r.Method == "OPTIONS" {
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+
+	chatID := mux.Vars(r)["chatId"]
+	var req dto.SendCTAURLRequest
+	if err := mth.handler.readJSON(r, &req); err != nil {
+		mth.handler.sendError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if req.Secret != "" && !mth.handler.validateSecretValue(req.Secret) {
+		mth.handler.sendError(w, http.StatusUnauthorized, "Unauthorized")
+		return
+	}
+
+	id, err := mth.handler.client.SendCTAURL(r.Context(), chatID, req.Body, req.Footer, req.Text, req.URL, false)
+	if err != nil {
+		mth.handler.sendError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	mth.saveSentRow(chatID, id, req.Body, "interactive", &repository.MessageExtra{
+		Interactive: &repository.InteractiveMeta{
+			Kind:   "buttons",
+			Body:   req.Body,
+			Footer: req.Footer,
+			Buttons: []repository.InteractiveButtonMeta{{
+				Type: "cta_url",
+				Text: req.Text,
+				URL:  req.URL,
+			}},
+		},
+	}, false)
+
+	mth.handler.sendSuccess(w, map[string]interface{}{"id": id})
+}
+
+func (mth *MessageTypeHandler) SendCTACopy(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	if r.Method == "OPTIONS" {
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+
+	chatID := mux.Vars(r)["chatId"]
+	var req dto.SendCTACopyRequest
+	if err := mth.handler.readJSON(r, &req); err != nil {
+		mth.handler.sendError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if req.Secret != "" && !mth.handler.validateSecretValue(req.Secret) {
+		mth.handler.sendError(w, http.StatusUnauthorized, "Unauthorized")
+		return
+	}
+
+	id, err := mth.handler.client.SendCTACopy(r.Context(), chatID, req.Body, req.Footer, req.Text, req.CopyCode, false)
+	if err != nil {
+		mth.handler.sendError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	mth.saveSentRow(chatID, id, req.Body, "interactive", &repository.MessageExtra{
+		Interactive: &repository.InteractiveMeta{
+			Kind:   "buttons",
+			Body:   req.Body,
+			Footer: req.Footer,
+			Buttons: []repository.InteractiveButtonMeta{{
+				Type:     "cta_copy",
+				Text:     req.Text,
+				CopyCode: req.CopyCode,
+			}},
+		},
+	}, false)
+
+	mth.handler.sendSuccess(w, map[string]interface{}{"id": id})
+}
+
+func (mth *MessageTypeHandler) SendCTA(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	if r.Method == "OPTIONS" {
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+
+	chatID := mux.Vars(r)["chatId"]
+	var req dto.SendCTARequest
+	if err := mth.handler.readJSON(r, &req); err != nil {
+		mth.handler.sendError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if req.Secret != "" && !mth.handler.validateSecretValue(req.Secret) {
+		mth.handler.sendError(w, http.StatusUnauthorized, "Unauthorized")
+		return
+	}
+
+	buttons := make([]whatsappInfra.CTAButton, 0, len(req.Buttons))
+	btnMeta := make([]repository.InteractiveButtonMeta, 0, len(req.Buttons))
+	for _, b := range req.Buttons {
+		buttons = append(buttons, whatsappInfra.CTAButton{
+			Type:     b.Type,
+			Text:     b.Text,
+			URL:      b.URL,
+			CopyCode: b.CopyCode,
+		})
+		btnMeta = append(btnMeta, repository.InteractiveButtonMeta{
+			Type:     b.Type,
+			Text:     b.Text,
+			URL:      b.URL,
+			CopyCode: b.CopyCode,
+		})
+	}
+
+	id, err := mth.handler.client.SendCTA(r.Context(), chatID, req.Body, req.Footer, buttons, false)
+	if err != nil {
+		mth.handler.sendError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	mth.saveSentRow(chatID, id, req.Body, "interactive", &repository.MessageExtra{
+		Interactive: &repository.InteractiveMeta{
+			Kind:    "buttons",
+			Body:    req.Body,
+			Footer:  req.Footer,
+			Buttons: btnMeta,
+		},
+	}, false)
+
+	mth.handler.sendSuccess(w, map[string]interface{}{"id": id})
+}
+
+func (mth *MessageTypeHandler) SendList(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	if r.Method == "OPTIONS" {
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+
+	chatID := mux.Vars(r)["chatId"]
+	var req dto.SendListRequest
+	if err := mth.handler.readJSON(r, &req); err != nil {
+		mth.handler.sendError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if req.Secret != "" && !mth.handler.validateSecretValue(req.Secret) {
+		mth.handler.sendError(w, http.StatusUnauthorized, "Unauthorized")
+		return
+	}
+
+	sectionsIn := make([]whatsappInfra.InteractiveSectionInput, 0, len(req.Sections))
+	sectionsMeta := make([]repository.InteractiveSectionMeta, 0, len(req.Sections))
+	for si, s := range req.Sections {
+		rowsIn := make([]whatsappInfra.InteractiveRowInput, 0, len(s.Rows))
+		rowsMeta := make([]repository.InteractiveRowMeta, 0, len(s.Rows))
+		for ri, row := range s.Rows {
+			id := strings.TrimSpace(row.ID)
+			if id == "" {
+				id = fmt.Sprintf("row_%d_%d", si+1, ri+1)
+			}
+			rowsIn = append(rowsIn, whatsappInfra.InteractiveRowInput{
+				ID:          id,
+				Title:       row.Title,
+				Description: row.Description,
+			})
+			rowsMeta = append(rowsMeta, repository.InteractiveRowMeta{
+				ID:          id,
+				Title:       row.Title,
+				Description: row.Description,
+			})
+		}
+		sectionsIn = append(sectionsIn, whatsappInfra.InteractiveSectionInput{
+			Title: s.Title,
+			Rows:  rowsIn,
+		})
+		sectionsMeta = append(sectionsMeta, repository.InteractiveSectionMeta{
+			Title: s.Title,
+			Rows:  rowsMeta,
+		})
+	}
+
+	id, err := mth.handler.client.SendList(r.Context(), chatID, req.Body, req.Footer, req.ButtonText, sectionsIn, false)
+	if err != nil {
+		mth.handler.sendError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	mth.saveSentRow(chatID, id, req.Body, "interactive", &repository.MessageExtra{
+		Interactive: &repository.InteractiveMeta{
+			Kind:   "list",
+			Body:   req.Body,
+			Footer: req.Footer,
+			Buttons: []repository.InteractiveButtonMeta{{
+				Type:     "single_select",
+				Text:     req.ButtonText,
+				Sections: sectionsMeta,
+			}},
+		},
+	}, false)
+
+	mth.handler.sendSuccess(w, map[string]interface{}{"id": id})
+}
+
+func (mth *MessageTypeHandler) loadMediaBytes(ctx context.Context, mediaURL string) ([]byte, string, error) {
+	u := strings.TrimSpace(mediaURL)
+	if u == "" {
+		return nil, "", fmt.Errorf("empty mediaUrl")
+	}
+	if strings.HasPrefix(u, "data:") {
+		comma := strings.IndexByte(u, ',')
+		if comma < 0 {
+			return nil, "", fmt.Errorf("invalid data URI")
+		}
+		header := u[5:comma]
+		payload := u[comma+1:]
+		if !strings.Contains(header, ";base64") {
+			return nil, "", fmt.Errorf("unsupported non-base64 data URI")
+		}
+		data, err := base64.StdEncoding.DecodeString(payload)
+		if err != nil {
+			return nil, "", fmt.Errorf("decode data URI: %w", err)
+		}
+		mType := "image"
+		if strings.HasPrefix(header, "video/") || strings.HasPrefix(http.DetectContentType(data), "video/") {
+			mType = "video"
+		}
+		return data, mType, nil
+	}
+	if strings.HasPrefix(u, "http://") || strings.HasPrefix(u, "https://") {
+		resp, err := http.Get(u) //nolint:gosec
+		if err != nil {
+			return nil, "", err
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode >= 400 {
+			return nil, "", fmt.Errorf("http %d fetching %s", resp.StatusCode, u)
+		}
+		data, err := io.ReadAll(resp.Body)
+		if err != nil {
+			return nil, "", err
+		}
+		ct := resp.Header.Get("Content-Type")
+		if strings.HasPrefix(ct, "video/") {
+			return data, "video", nil
+		}
+		return data, "image", nil
+	}
+	if mth.handler.storage == nil {
+		return nil, "", fmt.Errorf("storage not configured")
+	}
+	key := strings.TrimPrefix(u, "/media/")
+	rc, err := mth.handler.storage.Get(ctx, key)
+	if err != nil {
+		return nil, "", err
+	}
+	defer rc.Close()
+	data, err := io.ReadAll(rc)
+	if err != nil {
+		return nil, "", err
+	}
+	mType := "image"
+	ext := strings.ToLower(filepath.Ext(key))
+	if ext == ".mp4" || ext == ".mov" || ext == ".webm" || strings.HasPrefix(http.DetectContentType(data), "video/") {
+		mType = "video"
+	}
+	return data, mType, nil
+}
+
+func (mth *MessageTypeHandler) SendCarousel(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	if r.Method == "OPTIONS" {
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+
+	chatID := mux.Vars(r)["chatId"]
+	var req dto.SendCarouselRequest
+	if err := mth.handler.readJSON(r, &req); err != nil {
+		mth.handler.sendError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if req.Secret != "" && !mth.handler.validateSecretValue(req.Secret) {
+		mth.handler.sendError(w, http.StatusUnauthorized, "Unauthorized")
+		return
+	}
+
+	cardsIn := make([]whatsappInfra.InteractiveCardInput, 0, len(req.Cards))
+	cardsMeta := make([]repository.InteractiveCardMeta, 0, len(req.Cards))
+	for ci, c := range req.Cards {
+		var mediaData []byte
+		mType := strings.TrimSpace(c.MediaType)
+		storedMediaURL := strings.TrimSpace(c.MediaURL)
+		if storedMediaURL != "" {
+			var detectedType string
+			var err error
+			mediaData, detectedType, err = mth.loadMediaBytes(r.Context(), storedMediaURL)
+			if err != nil {
+				mth.handler.sendError(w, http.StatusBadRequest, fmt.Sprintf("card %d media: %v", ci+1, err))
+				return
+			}
+			if mType == "" {
+				mType = detectedType
+			}
+			if strings.HasPrefix(storedMediaURL, "data:") && mth.handler.storage != nil {
+				ext := ".jpg"
+				if mType == "video" {
+					ext = ".mp4"
+				} else if exts, _ := mime.ExtensionsByType(http.DetectContentType(mediaData)); len(exts) > 0 {
+					ext = exts[0]
+				}
+				key := fmt.Sprintf("carousel_%d_%d%s", time.Now().UnixNano(), ci+1, ext)
+				if _, saveErr := mth.handler.storage.Save(r.Context(), key, bytes.NewReader(mediaData)); saveErr == nil {
+					storedMediaURL = "/media/" + key
+				} else {
+					storedMediaURL = ""
+				}
+			}
+		}
+
+		btnsIn := make([]whatsappInfra.InteractiveCardButtonInput, 0, len(c.Buttons))
+		btnsMeta := make([]repository.InteractiveButtonMeta, 0, len(c.Buttons))
+		for bi, b := range c.Buttons {
+			bType := strings.TrimSpace(b.Type)
+			if bType == "" {
+				bType = "quick_reply"
+			}
+			id := strings.TrimSpace(b.ID)
+			if bType == "quick_reply" && id == "" {
+				id = fmt.Sprintf("card_%d_btn_%d", ci+1, bi+1)
+			}
+			btnsIn = append(btnsIn, whatsappInfra.InteractiveCardButtonInput{
+				Type:     bType,
+				ID:       id,
+				Text:     b.Text,
+				URL:      b.URL,
+				CopyCode: b.CopyCode,
+			})
+			btnsMeta = append(btnsMeta, repository.InteractiveButtonMeta{
+				Type:     bType,
+				ID:       id,
+				Text:     b.Text,
+				URL:      b.URL,
+				CopyCode: b.CopyCode,
+			})
+		}
+
+		cardsIn = append(cardsIn, whatsappInfra.InteractiveCardInput{
+			Title:     c.Title,
+			Body:      c.Body,
+			Footer:    c.Footer,
+			MediaType: mType,
+			MediaData: mediaData,
+			MediaURL:  storedMediaURL,
+			Buttons:   btnsIn,
+		})
+		cardsMeta = append(cardsMeta, repository.InteractiveCardMeta{
+			HeaderMediaURL:  storedMediaURL,
+			HeaderMediaType: mType,
+			Title:           c.Title,
+			Body:            c.Body,
+			Footer:          c.Footer,
+			Buttons:         btnsMeta,
+		})
+	}
+
+	id, err := mth.handler.client.SendCarousel(r.Context(), chatID, req.Body, req.Footer, cardsIn, false)
+	if err != nil {
+		mth.handler.sendError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	mth.saveSentRow(chatID, id, req.Body, "interactive", &repository.MessageExtra{
+		Interactive: &repository.InteractiveMeta{
+			Kind:   "carousel",
+			Body:   req.Body,
+			Footer: req.Footer,
+			Cards:  cardsMeta,
+		},
+	}, false)
+
+	mth.handler.sendSuccess(w, map[string]interface{}{"id": id})
+}
+
+func (mth *MessageTypeHandler) SendAlbum(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	if r.Method == "OPTIONS" {
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+
+	chatID := mux.Vars(r)["chatId"]
+	var itemsIn []whatsappInfra.AlbumMediaInput
+	var caption string
+
+	ct := r.Header.Get("Content-Type")
+	if strings.HasPrefix(ct, "multipart/form-data") {
+		if err := r.ParseMultipartForm(128 << 20); err != nil {
+			mth.handler.sendError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if secret := r.FormValue("secret"); secret != "" && !mth.handler.validateSecretValue(secret) {
+			mth.handler.sendError(w, http.StatusUnauthorized, "Unauthorized")
+			return
+		}
+		caption = r.FormValue("caption")
+		files := r.MultipartForm.File["files"]
+		if len(files) == 0 {
+			files = r.MultipartForm.File["file"]
+		}
+		if len(files) == 0 {
+			mth.handler.sendError(w, http.StatusBadRequest, "no files provided")
+			return
+		}
+		safeJID := strings.NewReplacer("@", "_", ".", "_").Replace(chatID)
+		for i, fh := range files {
+			f, err := fh.Open()
+			if err != nil {
+				mth.handler.sendError(w, http.StatusBadRequest, err.Error())
+				return
+			}
+			data, err := io.ReadAll(f)
+			_ = f.Close()
+			if err != nil {
+				mth.handler.sendError(w, http.StatusBadRequest, err.Error())
+				return
+			}
+			ext := strings.ToLower(filepath.Ext(fh.Filename))
+			mType := "image"
+			if ext == ".mp4" || ext == ".mov" || ext == ".webm" || strings.HasPrefix(http.DetectContentType(data), "video/") {
+				mType = "video"
+				if ext == "" {
+					ext = ".mp4"
+				}
+			} else if ext == "" {
+				ext = ".jpg"
+			}
+			filename := fmt.Sprintf("album_sent_%d_%d_%s%s", time.Now().UnixMilli(), i, safeJID, ext)
+			mediaURL := ""
+			if mth.handler.storage != nil {
+				if _, sErr := mth.handler.storage.Save(r.Context(), filename, bytes.NewReader(data)); sErr == nil {
+					mediaURL = "/media/" + filename
+				}
+			}
+			itemsIn = append(itemsIn, whatsappInfra.AlbumMediaInput{
+				MediaType: mType,
+				Data:      data,
+				MediaURL:  mediaURL,
+			})
+		}
+	} else {
+		var req dto.SendAlbumRequest
+		if err := mth.handler.readJSON(r, &req); err != nil {
+			mth.handler.sendError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if req.Secret != "" && !mth.handler.validateSecretValue(req.Secret) {
+			mth.handler.sendError(w, http.StatusUnauthorized, "Unauthorized")
+			return
+		}
+		caption = req.Caption
+		for i, it := range req.Items {
+			data, detectedType, err := mth.loadMediaBytes(r.Context(), it.MediaURL)
+			if err != nil {
+				mth.handler.sendError(w, http.StatusBadRequest, fmt.Sprintf("item %d: %v", i+1, err))
+				return
+			}
+			mType := strings.TrimSpace(it.MediaType)
+			if mType == "" {
+				mType = detectedType
+			}
+			itemsIn = append(itemsIn, whatsappInfra.AlbumMediaInput{
+				MediaType: mType,
+				Data:      data,
+				MediaURL:  it.MediaURL,
+				Caption:   it.Caption,
+			})
+		}
+	}
+
+	id, results, err := mth.handler.client.SendAlbum(r.Context(), chatID, itemsIn, caption, false)
+	if err != nil {
+		mth.handler.sendError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	if len(results) == 1 {
+		r0 := results[0]
+		mth.saveSentRow(chatID, id, r0.Caption, r0.MediaType, nil, false)
+	} else {
+		albumItems := make([]repository.AlbumItemMeta, 0, len(results))
+		for _, res := range results {
+			albumItems = append(albumItems, repository.AlbumItemMeta{
+				MsgID:     res.MsgID,
+				MediaURL:  res.MediaURL,
+				MediaType: res.MediaType,
+				Caption:   res.Caption,
+			})
+		}
+		content := caption
+		if content == "" {
+			content = "[Album]"
+		}
+		mth.saveSentRow(chatID, id, content, "album", &repository.MessageExtra{
+			Album: &repository.AlbumMeta{Items: albumItems},
+		}, false)
 	}
 
 	mth.handler.sendSuccess(w, map[string]interface{}{"id": id})

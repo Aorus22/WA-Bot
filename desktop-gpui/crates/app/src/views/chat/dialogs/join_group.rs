@@ -17,28 +17,33 @@ impl ChatView {
         let dialog_bg = surface.dialog;
         let dialog_border = surface.border;
         if self.is_join_group_open {
-            Some(crate::components::motion::modal_in(
-                div()
-                    .absolute()
-                    .occlude()
-                    .inset_0()
-                    .bg(scrim)
-                    .flex()
-                    .items_center()
-                    .justify_center()
+            Some(crate::components::overlay::modal_layer(
+                crate::components::motion::modal_in(
+                    crate::components::overlay::swallow_overlay_events(
+                        div()
+                            .id("join-group-backdrop")
+                            .absolute()
+                            .inset_0()
+                            .bg(scrim)
+                            .flex()
+                            .items_center()
+                            .justify_center(),
+                    )
                     .child(
-                        v_flex()
-                            .w(px(400.0))
-                            .p_5()
-                            .rounded_2xl()
-                            .when(shape.styled, |dialog| dialog.rounded(px(shape.radius_popover)))
-                            .bg(dialog_bg)
-                            .border_1()
-                            .border_color(dialog_border)
-                            .when(!shape.styled, |dialog| dialog.shadow_2xl())
-                            .when(shape.styled && !shape.winui, |dialog| dialog.shadow_md())
-                            .when(shape.winui, |dialog| dialog.shadow(crate::theme::shape::dialog_shadow()))
-                            .gap_4()
+                        crate::components::overlay::swallow_overlay_events(
+                            v_flex()
+                                .w(px(400.0))
+                                .p_5()
+                                .rounded_2xl()
+                                .when(shape.styled, |dialog| dialog.rounded(px(shape.radius_popover)))
+                                .bg(dialog_bg)
+                                .border_1()
+                                .border_color(dialog_border)
+                                .when(!shape.styled, |dialog| dialog.shadow_2xl())
+                                .when(shape.styled && !shape.winui, |dialog| dialog.shadow_md())
+                                .when(shape.winui, |dialog| dialog.shadow(crate::theme::shape::dialog_shadow()))
+                                .gap_4(),
+                        )
                             // Header
                             .child(
                                 h_flex()
@@ -106,7 +111,8 @@ impl ChatView {
                             ),
                     ),
                     "join-group-in",
-                ))
+                ),
+            ))
         } else {
             None
         }

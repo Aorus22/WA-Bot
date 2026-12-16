@@ -1,7 +1,7 @@
 import { useState } from "react"
-import { MapPin, Phone, User, Download, Eye, ArrowRight, CircleDashed, Video, Mic } from "lucide-react"
+import { MapPin, Phone, User, Download, Eye, ArrowRight, CircleDashed, Video, Mic, ExternalLink, Copy, Check, List, Reply, X, Play } from "lucide-react"
 import { cn } from "@/lib/utils"
-import type { LocationMeta, ContactMeta, LinkPreviewMeta, PollMeta, ReactionEntry, StatusReplyMeta, ViewOnceMeta } from "@/lib/api"
+import type { LocationMeta, ContactMeta, LinkPreviewMeta, PollMeta, ReactionEntry, StatusReplyMeta, ViewOnceMeta, AlbumMeta, InteractiveMeta, InteractiveButtonMeta } from "@/lib/api"
 import { LazyMedia } from "@/components/LazyMedia"
 
 /** Row of emoji reaction chips shown under a bubble. */
@@ -281,5 +281,271 @@ export function ViewOnceStrip({ meta, type }: { meta: ViewOnceMeta; type: string
 			<Eye className="h-3 w-3" />
 			{opened ? "Viewed" : `View once · ${type === "video" ? "video" : "photo"}`}
 		</button>
+	)
+}
+
+/** Album grid bubble (2, 3, or 4+ items with +N overlay). */
+export function AlbumBubble({ album, caption, getMediaUrl, onOpenItem }: {
+	album: AlbumMeta
+	caption?: string
+	getMediaUrl: (url: string) => string
+	onOpenItem: (index: number) => void
+}) {
+	const items = album.items || []
+	if (items.length === 0) {
+		return <p className="text-[13px] opacity-60 italic">Loading album...</p>
+	}
+	const visible = items.slice(0, 4)
+	const extraCount = items.length > 4 ? items.length - 4 : 0
+
+	const renderTile = (item: typeof items[number], idx: number, className = "") => {
+		const src = item.mediaType === "video"
+			? getMediaUrl(item.thumbnail || item.mediaUrl)
+			: getMediaUrl(item.mediaUrl)
+		const isLastOverlay = idx === 3 && extraCount > 0
+		return (
+			<button
+				key={item.msgId || idx}
+				type="button"
+				onClick={(e) => {
+					e.stopPropagation()
+					onOpenItem(idx)
+				}}
+				className={cn("relative overflow-hidden bg-black/15 group cursor-pointer focus:outline-none", className)}
+			>
+				{item.mediaType === "video" && !item.thumbnail ? (
+					<video src={getMediaUrl(item.mediaUrl)} className="w-full h-full object-cover" muted />
+				) : (
+					<img src={src} alt={item.caption || "Album item"} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" loading="lazy" />
+				)}
+				{item.mediaType === "video" && (
+					<div className="absolute inset-0 flex items-center justify-center bg-black/25">
+						<div className="w-9 h-9 rounded-full bg-black/60 text-white flex items-center justify-center">
+							<Play className="h-4 w-4 fill-current ml-0.5" />
+						</div>
+					</div>
+				)}
+				{isLastOverlay && (
+					<div className="absolute inset-0 bg-black/55 flex items-center justify-center text-white text-xl font-bold">
+						+{extraCount}
+					</div>
+				)}
+			</button>
+		)
+	}
+
+	return (
+		<div className="flex flex-col gap-1.5 w-[260px] sm:w-[300px]">
+			{visible.length === 1 ? (
+				<div className="rounded-lg overflow-hidden h-[200px]">
+					{renderTile(visible[0], 0, "w-full h-full")}
+				</div>
+			) : visible.length === 2 ? (
+				<div className="grid grid-cols-2 gap-1 rounded-lg overflow-hidden h-[170px]">
+					{visible.map((it, i) => renderTile(it, i, "w-full h-full"))}
+				</div>
+			) : visible.length === 3 ? (
+				<div className="grid grid-cols-2 grid-rows-2 gap-1 rounded-lg overflow-hidden h-[220px]">
+					{renderTile(visible[0], 0, "row-span-2 w-full h-full")}
+					{renderTile(visible[1], 1, "w-full h-full")}
+					{renderTile(visible[2], 2, "w-full h-full")}
+				</div>
+			) : (
+				<div className="grid grid-cols-2 grid-rows-2 gap-1 rounded-lg overflow-hidden h-[240px]">
+					{visible.map((it, i) => renderTile(it, i, "w-full h-full"))}
+				</div>
+			)}
+			{caption && caption !== "[Album]" && (
+				<p className="text-[13.5px] whitespace-pre-wrap break-words leading-relaxed">{caption}</p>
+			)}
+		</div>
+	)
+}
+
+/** Interactive NativeFlow / Carousel message bubble. */
+export function InteractiveBubble({ interactive, getMediaUrl, onQuickReply }: {
+	interactive: InteractiveMeta
+	getMediaUrl: (url: string) => string
+	onQuickReply?: (text: string) => void
+}) {
+	const [copiedKey, setCopiedKey] = useState<string | null>(null)
+	const [listModalBtn, setListModalBtn] = useState<InteractiveButtonMeta | null>(null)
+
+	const handleCopy = (code: string, key: string) => {
+		if (!code) return
+		navigator.clipboard?.writeText(code).catch(() => {})
+		setCopiedKey(key)
+		setTimeout(() => setCopiedKey((prev) => (prev === key ? null : prev)), 1800)
+	}
+
+	const renderActionButton = (btn: InteractiveButtonMeta, idx: number, keyPrefix = "b") => {
+		const key = `${keyPrefix}-${idx}`
+		if (btn.type === "cta_url") {
+			return (
+				<a
+					key={key}
+					href={btn.url || "#"}
+					target="_blank"
+					rel="noopener noreferrer"
+					onClick={(e) => e.stopPropagation()}
+					className="flex items-center justify-center gap-1.5 w-full py-2 px-3 rounded-lg bg-black/5 dark:bg-white/10 hover:bg-black/10 dark:hover:bg-white/15 text-[13px] font-semibold text-primary transition-colors"
+				>
+					<ExternalLink className="h-3.5 w-3.5 shrink-0" />
+					<span className="truncate">{btn.text}</span>
+				</a>
+			)
+		}
+		if (btn.type === "cta_copy") {
+			const copied = copiedKey === key
+			return (
+				<button
+					key={key}
+					type="button"
+					onClick={(e) => {
+						e.stopPropagation()
+						handleCopy(btn.copyCode || "", key)
+					}}
+					className="flex items-center justify-center gap-1.5 w-full py-2 px-3 rounded-lg bg-black/5 dark:bg-white/10 hover:bg-black/10 dark:hover:bg-white/15 text-[13px] font-semibold text-primary transition-colors"
+				>
+					{copied ? <Check className="h-3.5 w-3.5 shrink-0 text-emerald-500" /> : <Copy className="h-3.5 w-3.5 shrink-0" />}
+					<span className="truncate">{copied ? "Copied!" : btn.text}</span>
+				</button>
+			)
+		}
+		if (btn.type === "single_select") {
+			return (
+				<button
+					key={key}
+					type="button"
+					onClick={(e) => {
+						e.stopPropagation()
+						setListModalBtn(btn)
+					}}
+					className="flex items-center justify-center gap-1.5 w-full py-2 px-3 rounded-lg bg-black/5 dark:bg-white/10 hover:bg-black/10 dark:hover:bg-white/15 text-[13px] font-semibold text-primary transition-colors"
+				>
+					<List className="h-3.5 w-3.5 shrink-0" />
+					<span className="truncate">{btn.text || "Pilih Menu"}</span>
+				</button>
+			)
+		}
+		return (
+			<button
+				key={key}
+				type="button"
+				onClick={(e) => {
+					e.stopPropagation()
+					onQuickReply?.(btn.id || btn.text)
+				}}
+				className="flex items-center justify-center gap-1.5 w-full py-2 px-3 rounded-lg bg-black/5 dark:bg-white/10 hover:bg-black/10 dark:hover:bg-white/15 text-[13px] font-semibold text-primary transition-colors"
+			>
+				<Reply className="h-3.5 w-3.5 shrink-0" />
+				<span className="truncate">{btn.text}</span>
+			</button>
+		)
+	}
+
+	return (
+		<div className="flex flex-col gap-2 min-w-[230px] max-w-[340px]">
+			{interactive.headerMediaUrl && (
+				<div className="rounded-lg overflow-hidden bg-black/10 max-h-[200px]">
+					{interactive.headerMediaType === "video" ? (
+						<LazyMedia type="video" src={getMediaUrl(interactive.headerMediaUrl)} className="w-full max-h-[200px] object-cover" controls />
+					) : (
+						<LazyMedia src={getMediaUrl(interactive.headerMediaUrl)} className="w-full max-h-[200px] object-cover" />
+					)}
+				</div>
+			)}
+			{interactive.headerTitle && (
+				<p className="font-bold text-[14px] break-words">{interactive.headerTitle}</p>
+			)}
+			{interactive.body && (
+				<p className="text-[14px] whitespace-pre-wrap break-words leading-relaxed">{interactive.body}</p>
+			)}
+			{interactive.footer && (
+				<p className="text-[11.5px] opacity-65 break-words">{interactive.footer}</p>
+			)}
+
+			{interactive.kind === "carousel" && interactive.cards && interactive.cards.length > 0 && (
+				<div className="flex gap-2.5 overflow-x-auto pb-1 -mx-1 px-1 snap-x">
+					{interactive.cards.map((card, ci) => (
+						<div
+							key={ci}
+							className="snap-start shrink-0 w-[230px] rounded-xl border border-black/10 dark:border-white/15 bg-black/[0.03] dark:bg-white/[0.04] overflow-hidden flex flex-col"
+						>
+							{card.headerMediaUrl && (
+								<div className="h-[130px] w-full bg-black/10 overflow-hidden">
+									{card.headerMediaType === "video" ? (
+										<video src={getMediaUrl(card.headerMediaUrl)} className="w-full h-full object-cover" muted controls />
+									) : (
+										<img src={getMediaUrl(card.headerMediaUrl)} alt={card.title || "Card"} className="w-full h-full object-cover" loading="lazy" />
+									)}
+								</div>
+							)}
+							<div className="p-2.5 flex-1 flex flex-col gap-1">
+								{card.title && <p className="font-bold text-[13px] leading-snug">{card.title}</p>}
+								{card.body && <p className="text-[12.5px] opacity-85 whitespace-pre-wrap break-words">{card.body}</p>}
+								{card.footer && <p className="text-[11px] opacity-60">{card.footer}</p>}
+							</div>
+							{card.buttons && card.buttons.length > 0 && (
+								<div className="p-2 pt-0 flex flex-col gap-1.5 border-t border-black/5 dark:border-white/10 mt-auto">
+									{card.buttons.map((b, bi) => renderActionButton(b, bi, `c${ci}`))}
+								</div>
+							)}
+						</div>
+					))}
+				</div>
+			)}
+
+			{interactive.buttons && interactive.buttons.length > 0 && (
+				<div className="flex flex-col gap-1.5 pt-1.5 border-t border-black/10 dark:border-white/10">
+					{interactive.buttons.map((btn, idx) => renderActionButton(btn, idx, "m"))}
+				</div>
+			)}
+
+			{listModalBtn && (
+				<div
+					className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4"
+					onClick={(e) => {
+						e.stopPropagation()
+						setListModalBtn(null)
+					}}
+				>
+					<div
+						className="bg-background text-foreground rounded-2xl border border-border shadow-xl w-full max-w-sm max-h-[75vh] flex flex-col overflow-hidden"
+						onClick={(e) => e.stopPropagation()}
+					>
+						<div className="flex items-center justify-between px-4 py-3 border-b border-border">
+							<p className="font-bold text-sm truncate">{listModalBtn.text || "Pilih Menu"}</p>
+							<button type="button" onClick={() => setListModalBtn(null)} className="p-1 rounded-lg hover:bg-muted">
+								<X className="h-4 w-4" />
+							</button>
+						</div>
+						<div className="overflow-y-auto p-3 flex flex-col gap-3">
+							{(listModalBtn.sections || []).map((sec, si) => (
+								<div key={si} className="flex flex-col gap-1">
+									{sec.title && (
+										<p className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground px-2">{sec.title}</p>
+									)}
+									{sec.rows.map((row, ri) => (
+										<button
+											key={row.id || ri}
+											type="button"
+											onClick={() => {
+												setListModalBtn(null)
+												onQuickReply?.(row.id || row.title)
+											}}
+											className="text-left px-3 py-2 rounded-lg hover:bg-muted transition-colors flex flex-col gap-0.5"
+										>
+											<span className="text-sm font-medium">{row.title}</span>
+											{row.description && <span className="text-xs text-muted-foreground">{row.description}</span>}
+										</button>
+									))}
+								</div>
+							))}
+						</div>
+					</div>
+				</div>
+			)}
+		</div>
 	)
 }

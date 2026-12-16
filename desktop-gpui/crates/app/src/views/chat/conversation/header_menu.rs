@@ -61,13 +61,7 @@ impl ChatView {
 
         let mut menu = menu_surface(252.0, cx)
             .when(shape.styled && !shape.winui, |menu| menu.shadow_sm())
-                .when(shape.winui, |menu| menu.shadow(crate::theme::shape::flyout_shadow()))
-            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                if let Some(open) = this.header_menu.take() {
-                    this.header_menu_dismissed = Some((open.kind, std::time::Instant::now()));
-                }
-                cx.notify();
-            }));
+                .when(shape.winui, |menu| menu.shadow(crate::theme::shape::flyout_shadow()));
 
         match menu_state.kind {
             HeaderMenuKind::Call => {
@@ -75,6 +69,7 @@ impl ChatView {
                     .child(
                         styled_menu_row!(window, cx, "hm-voice", PHONE_SVG, "Voice call", muted_text, text_color, hover_bg)
                             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                                cx.stop_propagation();
                                 this.header_menu = None;
                                 this.start_call(false, cx);
                             })),
@@ -82,6 +77,7 @@ impl ChatView {
                     .child(
                         styled_menu_row!(window, cx, "hm-video", VIDEO_SVG, "Video call", muted_text, text_color, hover_bg)
                             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                                cx.stop_propagation();
                                 this.header_menu = None;
                                 this.start_call(true, cx);
                             })),
@@ -98,6 +94,7 @@ impl ChatView {
                     menu = menu.child(
                         styled_menu_row!(window, cx, "hm-add", PLUS_SVG, "Add member", muted_text, text_color, hover_bg)
                             .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
                                 this.open_add_members(cid.clone(), cx);
                             })),
                     );
@@ -115,6 +112,7 @@ impl ChatView {
                             hover_bg,
                         )
                         .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                            cx.stop_propagation();
                             this.header_menu = None;
                             if !this.is_info_sheet_open || this.info_sheet_closing {
                                 this.toggle_info_sheet(cx);
@@ -124,6 +122,7 @@ impl ChatView {
                     .child(
                         styled_menu_row!(window, cx, "hm-search", SEARCH_SVG, "Search", muted_text, text_color, hover_bg)
                             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| {
+                                cx.stop_propagation();
                                 this.header_menu = None;
                                 this.toggle_search_sheet(window, cx);
                             })),
@@ -131,6 +130,7 @@ impl ChatView {
                     .child(
                         styled_menu_row!(window, cx, "hm-select", CHECK_SVG, "Select messages", muted_text, text_color, hover_bg)
                             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                                cx.stop_propagation();
                                 this.enter_select_mode(None, cx);
                             })),
                     );
@@ -141,6 +141,7 @@ impl ChatView {
                     menu = menu.child(
                         styled_menu_row!(window, cx, "hm-unmute", VOLUME_X_SVG, "Unmute notifications", muted_text, text_color, hover_bg)
                             .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
                                 this.set_mute(cid.clone(), "off".to_string(), cx);
                                 this.header_menu = None;
                                 cx.notify();
@@ -152,6 +153,7 @@ impl ChatView {
                             .child(div().flex_1())
                             .child(svg().data(CHEVRON_RIGHT_SVG).size(px(13.0)).text_color(muted_text))
                             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                                cx.stop_propagation();
                                 if let Some(m) = this.header_menu.as_mut() {
                                     m.show_mute = !m.show_mute;
                                     cx.notify();
@@ -183,6 +185,7 @@ impl ChatView {
                                 )
                                     .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(text_color).child(label))
                                     .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                                        cx.stop_propagation();
                                         this.set_mute(cid.clone(), mode.to_string(), cx);
                                         this.header_menu = None;
                                         cx.notify();
@@ -195,6 +198,7 @@ impl ChatView {
                 menu = menu.child(
                     styled_menu_row!(window, cx, "hm-disappearing", HOURGLASS_SVG, "Disappearing messages", muted_text, text_color, hover_bg)
                         .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                            cx.stop_propagation();
                             this.header_menu = None;
                             if !this.is_info_sheet_open || this.info_sheet_closing {
                                 this.toggle_info_sheet(cx);
@@ -208,12 +212,14 @@ impl ChatView {
                         .child(
                             styled_menu_row!(window, cx, "hm-export", DOWNLOAD_SVG, "Export chat", muted_text, text_color, hover_bg)
                                 .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                                    cx.stop_propagation();
                                     this.export_chat(cid.clone(), name.clone(), cx);
                                 })),
                         )
                         .child(
                             styled_menu_row!(window, cx, "hm-close", X_SVG, "Close chat", muted_text, text_color, hover_bg)
                                 .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                                    cx.stop_propagation();
                                     this.header_menu = None;
                                     this.back_to_list(cx);
                                 })),
@@ -235,6 +241,7 @@ impl ChatView {
                             hover_bg,
                         )
                         .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
                             let armed = this.header_menu.as_ref().is_some_and(|m| m.confirm_exit);
                             if armed {
                                 this.leave_group_action(cid.clone(), cx);
@@ -252,6 +259,7 @@ impl ChatView {
                     .child(
                         styled_menu_row!(window, cx, "sm-new-group", USERS_SVG, "New group", muted_text, text_color, hover_bg)
                             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| {
+                                cx.stop_propagation();
                                 this.header_menu = None;
                                 this.add_members_for = None;
                                 this.is_new_group_open = true;
@@ -264,6 +272,7 @@ impl ChatView {
                     .child(
                         styled_menu_row!(window, cx, "sm-join", LINK_SVG, "Join group via link", muted_text, text_color, hover_bg)
                             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| {
+                                cx.stop_propagation();
                                 this.header_menu = None;
                                 this.is_join_group_open = true;
                                 if let Some(field) = this.join_link_field.clone() {
@@ -275,6 +284,7 @@ impl ChatView {
                     .child(
                         styled_menu_row!(window, cx, "sm-starred", STAR_SVG, "Starred messages", muted_text, text_color, hover_bg)
                             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                                cx.stop_propagation();
                                 this.header_menu = None;
                                 this.toggle_starred_sheet(cx);
                             })),
@@ -282,12 +292,14 @@ impl ChatView {
                     .child(
                         styled_menu_row!(window, cx, "sm-select", CHECK_SVG, "Select chats", muted_text, text_color, hover_bg)
                             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                                cx.stop_propagation();
                                 this.enter_chat_select_mode(cx);
                             })),
                     )
                     .child(
                         styled_menu_row!(window, cx, "sm-read-all", CHECK_CHECK_SVG, "Mark all as read", primary_color, text_color, hover_bg)
                             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                                cx.stop_propagation();
                                 this.mark_all_read(cx);
                             })),
                     )
@@ -295,31 +307,34 @@ impl ChatView {
                     .child(
                         styled_menu_row!(window, cx, "sm-logout", ARROW_LEFT_SVG, "Log out", danger, danger, hover_bg)
                             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| {
+                                cx.stop_propagation();
                                 this.open_logout(window, cx);
                             })),
                     );
             }
         }
 
-        Some(
-            deferred(anchored().child(
-                div()
-                    .id("header-menu-backdrop")
-                    .w(window.bounds().size.width)
-                    .h(window.bounds().size.height)
-                    .child(
-                        gpui_base::Positioner::corner(Anchor::TopRight, menu_state.position)
-                            .margin(px(8.0))
-                            .occlude()
-                            .child(menu.with_animation(
-                                "header-menu-in",
-                                Animation::new(std::time::Duration::from_millis(140))
-                                    .with_easing(|d| 1.0 - (1.0 - d).powi(5)),
-                                move |el, delta| el.opacity(delta),
-                            )),
-                    ),
-            ))
-            .with_priority(gpui_base::POPUP_PRIORITY),
-        )
+        let entity = cx.entity().downgrade();
+        Some(crate::components::overlay::positioned_overlay_layer(
+            "header-menu-backdrop",
+            crate::components::overlay::CONTEXT_MENU_PRIORITY,
+            Anchor::TopRight,
+            menu_state.position,
+            px(8.0),
+            move |_, cx| {
+                let _ = entity.update(cx, |this, cx| {
+                    if let Some(open) = this.header_menu.take() {
+                        this.header_menu_dismissed = Some((open.kind, std::time::Instant::now()));
+                    }
+                    cx.notify();
+                });
+            },
+            menu.with_animation(
+                "header-menu-in",
+                Animation::new(std::time::Duration::from_millis(140))
+                    .with_easing(|d| 1.0 - (1.0 - d).powi(5)),
+                move |el, delta| el.opacity(delta),
+            ),
+        ))
     }
 }

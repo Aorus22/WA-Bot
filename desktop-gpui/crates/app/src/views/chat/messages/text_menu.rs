@@ -33,6 +33,7 @@ impl ChatView {
                         .on_mouse_down(MouseButton::Left, cx.listener({
                             let url = url.clone();
                             move |this, _, _, cx| {
+                                cx.stop_propagation();
                                 cx.open_url(&url);
                                 this.text_menu = None;
                                 cx.notify();
@@ -42,6 +43,7 @@ impl ChatView {
                 .child(
                     styled_menu_row!(window, cx, "tm-copy-link", LINK_SVG, "Copy link", muted_text, text_color, hover_bg)
                         .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
                             cx.write_to_clipboard(ClipboardItem::new_string(url.clone()));
                             toast::success("Disalin ke clipboard", cx);
                             this.text_menu = None;
@@ -53,6 +55,7 @@ impl ChatView {
             card = card.child(
                 styled_menu_row!(window, cx, "tm-copy", COPY_SVG, "Copy", muted_text, text_color, hover_bg)
                     .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
                         cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
                         toast::success("Disalin ke clipboard", cx);
                         this.text_menu = None;
@@ -61,33 +64,27 @@ impl ChatView {
             );
         }
 
-        Some(
-            deferred(anchored().child(
-                div()
-                    .id("text-menu-backdrop")
-                    .w(window.bounds().size.width)
-                    .h(window.bounds().size.height)
-                    .child(
-                        gpui_base::Positioner::corner(Anchor::TopLeft, request.position)
-                            .margin(px(8.0))
-                            .occlude()
-                            .child(
-                                v_flex()
-                                    .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                                        this.text_menu = None;
-                                        cx.notify();
-                                    }))
-                                    .child(card)
-                                    .with_animation(
-                                        "text-menu-in",
-                                        Animation::new(std::time::Duration::from_millis(140))
-                                            .with_easing(|d| 1.0 - (1.0 - d).powi(5)),
-                                        move |el, delta| el.opacity(delta),
-                                    ),
-                            ),
-                    ),
-            ))
-            .with_priority(gpui_base::POPUP_PRIORITY),
-        )
+        let entity = cx.entity().downgrade();
+        Some(crate::components::overlay::positioned_overlay_layer(
+            "text-menu-backdrop",
+            crate::components::overlay::CONTEXT_MENU_PRIORITY,
+            Anchor::TopLeft,
+            request.position,
+            px(8.0),
+            move |_, cx| {
+                let _ = entity.update(cx, |this, cx| {
+                    this.text_menu = None;
+                    cx.notify();
+                });
+            },
+            v_flex()
+                .child(card)
+                .with_animation(
+                    "text-menu-in",
+                    Animation::new(std::time::Duration::from_millis(140))
+                        .with_easing(|d| 1.0 - (1.0 - d).powi(5)),
+                    move |el, delta| el.opacity(delta),
+                ),
+        ))
     }
 }

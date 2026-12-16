@@ -72,6 +72,87 @@ pub struct AppShellView {
     channels_view: Entity<ChannelsView>,
     calls_view: Entity<CallsView>,
     call_overlay: Entity<CallOverlayView>,
+    overlay_host: Entity<GlobalOverlayHost>,
+}
+
+/// Root-level host for all popovers, context menus, and modals across routes.
+/// Mounted once at the top of `AppShellView` (full window bounds, outside
+/// `router-outlet`'s clipping and split-pane dividers) so overlays render in
+/// strict priority order (`popover < context menu < modal < toast`).
+struct GlobalOverlayHost {
+    _subs: Vec<gpui::Subscription>,
+    chat_view: Entity<ChatView>,
+    status_view: Entity<StatusView>,
+    channels_view: Entity<ChannelsView>,
+    settings_view: Entity<SettingsView>,
+}
+
+impl GlobalOverlayHost {
+    fn new(
+        chat_view: Entity<ChatView>,
+        status_view: Entity<StatusView>,
+        channels_view: Entity<ChannelsView>,
+        settings_view: Entity<SettingsView>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let subs = vec![
+            cx.observe_global::<Router>(|_, cx| cx.notify()),
+            cx.observe_global::<AuthState>(|_, cx| cx.notify()),
+            cx.observe(&chat_view, |_, _, cx| cx.notify()),
+            cx.observe(&status_view, |_, _, cx| cx.notify()),
+            cx.observe(&channels_view, |_, _, cx| cx.notify()),
+            cx.observe(&settings_view, |_, _, cx| cx.notify()),
+        ];
+        Self {
+            _subs: subs,
+            chat_view,
+            status_view,
+            channels_view,
+            settings_view,
+        }
+    }
+}
+
+impl Render for GlobalOverlayHost {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let current_route = if cx.has_global::<Router>() {
+            Router::global(cx).current_route.clone()
+        } else {
+            AppRoute::Chat
+        };
+        let unlinked = cx.has_global::<AuthState>()
+            && AuthState::global(cx).status == AuthStatus::Unauthenticated;
+        if unlinked && current_route.needs_whatsapp() {
+            return div().into_any_element();
+        }
+
+        let overlays = match current_route {
+            AppRoute::Chat | AppRoute::ChatDetail(_) => self
+                .chat_view
+                .update(cx, |view, cx| view.render_global_overlays(window, cx)),
+            AppRoute::Status => self
+                .status_view
+                .update(cx, |view, cx| view.render_global_overlays(window, cx)),
+            AppRoute::Channels => self
+                .channels_view
+                .update(cx, |view, cx| view.render_global_overlays(window, cx)),
+            AppRoute::Settings => self
+                .settings_view
+                .update(cx, |view, cx| view.render_global_overlays(window, cx)),
+            _ => Vec::new(),
+        };
+
+        if overlays.is_empty() {
+            div().into_any_element()
+        } else {
+            div()
+                .id("global-overlay-host")
+                .absolute()
+                .inset_0()
+                .children(overlays)
+                .into_any_element()
+        }
+    }
 }
 
 impl AppShellView {
@@ -94,6 +175,15 @@ impl AppShellView {
         // Mounted last so an active call paints above every route, like the
         // Web client's `fixed inset-0 z-[90]` overlay.
         let call_overlay = cx.new(|cx| CallOverlayView::new(cx));
+        let overlay_host = cx.new(|cx| {
+            GlobalOverlayHost::new(
+                chat_view.clone(),
+                status_view.clone(),
+                channels_view.clone(),
+                settings_view.clone(),
+                cx,
+            )
+        });
         Self {
             _router_sub: router_sub,
             _conn_sub: conn_sub,
@@ -105,6 +195,7 @@ impl AppShellView {
             channels_view,
             calls_view,
             call_overlay,
+            overlay_host,
         }
     }
 }
@@ -129,21 +220,32 @@ impl Render for AppShellView {
             && !unlinked
             && !crate::popover::is_popover(cx);
 
-        v_flex()
+        let surface = cx.surface();
+        let framed = !crate::popover::is_popover(cx)
+            && window_material::is_framed_window(window);
+        let page_background = surface.page_background;
+
+        h_flex()
             .id("app-shell")
             .relative()
             .size_full()
             .text_color(theme.foreground)
             .overflow_hidden()
-            .when(!chat_chrome, |s| s.child(AppTitleBar::new()))
+            .child(NavigationSidebar::new())
             .child(
-                h_flex()
-                    .size_full()
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
                     .overflow_hidden()
-                    .child(NavigationSidebar::new())
+                    .when(!chat_chrome, |s| {
+                        s.child(AppTitleBar::new().attached_to_sidebar())
+                    })
                     .child(
                         v_flex()
-                            .size_full()
+                            .flex_1()
+                            .min_h_0()
+                            .w_full()
                             .overflow_hidden()
                             .relative()
                             // Fluent: the content layer is a sheet over the base layer,
@@ -155,16 +257,24 @@ impl Render for AppShellView {
                             .child(
                                 div()
                                     .id("router-outlet")
-                                    .size_full()
+                                    .flex_1()
+                                    .min_h_0()
+                                    .w_full()
+                                    .bg(page_background)
+                                    .when(framed, |s| {
+                                        s.rounded_br(px(window_material::corner_radius(cx)))
+                                            .when(chat_chrome, |s| {
+                                                s.rounded_tr(px(window_material::corner_radius(cx)))
+                                            })
+                                    })
                                     .overflow_hidden()
-                                    .child(motion::rise_in(
+                                    .child(motion::soft_fade_in(
                                         div()
-                                            .relative()
                                             .size_full()
-                                    .child(self.render_route_outlet(&current_route, window, cx)),
+                                            .child(self.render_route_outlet(&current_route, window, cx)),
                                         route_key,
-                                        motion::BASE_MS,
-                                        10.0,
+                                        motion::ROUTE_FADE_MS,
+                                        0.85,
                                     )),
                             )
                             .when(cx.shape().winui, |s| {
@@ -174,6 +284,7 @@ impl Render for AppShellView {
             )
             .child(self.call_overlay.clone())
             .when(chat_chrome, |s| s.child(crate::components::titlebar::controls_overlay(window, cx)))
+            .child(self.overlay_host.clone())
     }
 }
 

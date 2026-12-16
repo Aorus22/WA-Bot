@@ -299,11 +299,20 @@ pub fn controls_overlay(window: &Window, cx: &App) -> gpui::AnyElement {
 }
 
 #[derive(Default, IntoElement)]
-pub struct AppTitleBar;
+pub struct AppTitleBar {
+    attached_to_sidebar: bool,
+}
 
 impl AppTitleBar {
     pub fn new() -> Self {
-        Self
+        Self::default()
+    }
+
+    /// Omit the top-left window corner rounding when the titlebar sits beside
+    /// a full-height navigation sidebar.
+    pub fn attached_to_sidebar(mut self) -> Self {
+        self.attached_to_sidebar = true;
+        self
     }
 }
 
@@ -337,8 +346,8 @@ impl RenderOnce for AppTitleBar {
             .pl_3()
             .flex_shrink_0()
             .when(framed, |s| {
-                s.rounded_tl(px(shape.radius_window))
-                    .rounded_tr(px(shape.radius_window))
+                s.rounded_tr(px(shape.radius_window))
+                    .when(!self.attached_to_sidebar, |s| s.rounded_tl(px(shape.radius_window)))
             })
             // NOTE: Do not set window_control_area(Drag) here so children remain interactive!
             .child(

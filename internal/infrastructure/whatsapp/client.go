@@ -2,6 +2,7 @@ package whatsapp
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -268,6 +269,8 @@ func stampExpiration(msg *waProto.Message, secs uint32) {
 		set(&msg.PollCreationMessageV3.ContextInfo)
 	case msg.InteractiveMessage != nil:
 		set(&msg.InteractiveMessage.ContextInfo)
+	case msg.AlbumMessage != nil:
+		set(&msg.AlbumMessage.ContextInfo)
 	}
 }
 
@@ -1175,12 +1178,126 @@ type QuickReplyButton struct {
 	Text string `json:"text"`
 }
 
+// CTAButton represents a cta_url or cta_copy button inside a NativeFlowMessage.
+type CTAButton struct {
+	Type     string `json:"type"` // "cta_url" | "cta_copy"
+	Text     string `json:"text"`
+	URL      string `json:"url,omitempty"`
+	CopyCode string `json:"copyCode,omitempty"`
+}
+
+// InteractiveRowInput represents one row in a single_select list section.
+type InteractiveRowInput struct {
+	ID          string `json:"id"`
+	Title       string `json:"title"`
+	Description string `json:"description,omitempty"`
+}
+
+// InteractiveSectionInput represents one section in a single_select list.
+type InteractiveSectionInput struct {
+	Title string                `json:"title,omitempty"`
+	Rows  []InteractiveRowInput `json:"rows"`
+}
+
+// InteractiveCardButtonInput represents a button on a carousel card.
+type InteractiveCardButtonInput struct {
+	Type     string `json:"type"` // "quick_reply" | "cta_url" | "cta_copy"
+	ID       string `json:"id,omitempty"`
+	Text     string `json:"text"`
+	URL      string `json:"url,omitempty"`
+	CopyCode string `json:"copyCode,omitempty"`
+}
+
+// InteractiveCardInput represents one card in a CarouselMessage.
+type InteractiveCardInput struct {
+	Title     string                       `json:"title,omitempty"`
+	Body      string                       `json:"body,omitempty"`
+	Footer    string                       `json:"footer,omitempty"`
+	MediaType string                       `json:"mediaType,omitempty"` // "image" | "video"
+	MediaData []byte                       `json:"-"`
+	MediaURL  string                       `json:"mediaUrl,omitempty"`
+	Buttons   []InteractiveCardButtonInput `json:"buttons"`
+}
+
+// AlbumMediaInput represents one image or video item in an AlbumMessage.
+type AlbumMediaInput struct {
+	MediaType string // "image" | "video"
+	Data      []byte
+	MediaURL  string
+	Caption   string
+}
+
+// AlbumItemResult describes one sent child media item of an album.
+type AlbumItemResult struct {
+	MsgID     string
+	MediaURL  string
+	MediaType string
+	Caption   string
+}
+
+// sendInteractiveMessage wraps an InteractiveMessage with the <biz> interactive
+// XMPP node and sends it via w.sendMessage (which also stamps disappearing
+// expiration).
+func (w *WhatsAppClient) sendInteractiveMessage(ctx context.Context, to waTypes.JID, interactive *waProto.InteractiveMessage) (whatsmeow.SendResponse, error) {
+	additional := []waBinary.Node{
+		{
+			Tag: "biz",
+			Content: []waBinary.Node{
+				{
+					Tag: "interactive",
+					Attrs: waBinary.Attrs{
+						"type": "native_flow",
+						"v":    "1",
+					},
+					Content: []waBinary.Node{
+						{
+							Tag: "native_flow",
+							Attrs: waBinary.Attrs{
+								"v":    "9",
+								"name": "mixed",
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	return w.sendMessage(ctx, to, &waProto.Message{
+		InteractiveMessage: interactive,
+	}, whatsmeow.SendRequestExtra{
+		AdditionalNodes: &additional,
+	})
+}
+
+func buildNativeFlowInteractive(body, footer string, nfButtons []*waProto.InteractiveMessage_NativeFlowMessage_NativeFlowButton) *waProto.InteractiveMessage {
+	interactive := &waProto.InteractiveMessage{
+		Body: &waProto.InteractiveMessage_Body{
+			Text: proto.String(body),
+		},
+		InteractiveMessage: &waProto.InteractiveMessage_NativeFlowMessage_{
+			NativeFlowMessage: &waProto.InteractiveMessage_NativeFlowMessage{
+				Buttons:        nfButtons,
+				MessageVersion: proto.Int32(1),
+			},
+		},
+	}
+	if strings.TrimSpace(footer) != "" {
+		interactive.Footer = &waProto.InteractiveMessage_Footer{
+			Text: proto.String(footer),
+		}
+	}
+	return interactive
+}
+
 // SendButtons sends a WhatsApp InteractiveMessage containing NativeFlowMessage
-// quick_reply buttons along with the <biz> interactive XMPP node required for
-// rendering on WhatsApp clients.
+// quick_reply buttons (max 10).
 func (w *WhatsAppClient) SendButtons(ctx context.Context, to, body, footer string, buttons []QuickReplyButton, isAutomatic bool) (string, error) {
 	if len(buttons) == 0 {
 		return "", errors.New("at least one button is required")
+	}
+	if len(buttons) > 10 {
+		return "", errors.New("at most 10 quick_reply buttons are allowed")
 	}
 	targetJID := parseTargetJID(to)
 	nfButtons := make([]*waProto.InteractiveMessage_NativeFlowMessage_NativeFlowButton, 0, len(buttons))
@@ -1210,13 +1327,320 @@ func (w *WhatsAppClient) SendButtons(ctx context.Context, to, body, footer strin
 		return "", errors.New("at least one non-empty button is required")
 	}
 
+	resp, err := w.sendInteractiveMessage(ctx, targetJID, buildNativeFlowInteractive(body, footer, nfButtons))
+	if err != nil {
+		return "", err
+	}
+	if isAutomatic && w.logger != nil {
+		w.logger.LogSentMessage(resp.ID, targetJID.String(), "me", targetJID.String(), body, "text", "", isAutomatic, "")
+	}
+	return resp.ID, nil
+}
+
+// SendCTAURL sends a NativeFlowMessage with a single cta_url button.
+func (w *WhatsAppClient) SendCTAURL(ctx context.Context, to, body, footer, displayText, url string, isAutomatic bool) (string, error) {
+	return w.SendCTA(ctx, to, body, footer, []CTAButton{
+		{Type: "cta_url", Text: displayText, URL: url},
+	}, isAutomatic)
+}
+
+// SendCTACopy sends a NativeFlowMessage with a single cta_copy button.
+func (w *WhatsAppClient) SendCTACopy(ctx context.Context, to, body, footer, displayText, copyCode string, isAutomatic bool) (string, error) {
+	return w.SendCTA(ctx, to, body, footer, []CTAButton{
+		{Type: "cta_copy", Text: displayText, CopyCode: copyCode},
+	}, isAutomatic)
+}
+
+// SendCTA sends a NativeFlowMessage with 1-3 cta_url and/or cta_copy buttons.
+func (w *WhatsAppClient) SendCTA(ctx context.Context, to, body, footer string, buttons []CTAButton, isAutomatic bool) (string, error) {
+	if len(buttons) == 0 {
+		return "", errors.New("at least one CTA button is required")
+	}
+	if len(buttons) > 3 {
+		return "", errors.New("at most 3 CTA buttons are allowed")
+	}
+	targetJID := parseTargetJID(to)
+	nfButtons := make([]*waProto.InteractiveMessage_NativeFlowMessage_NativeFlowButton, 0, len(buttons))
+	for _, btn := range buttons {
+		text := strings.TrimSpace(btn.Text)
+		if text == "" {
+			return "", errors.New("button text is required")
+		}
+		switch strings.TrimSpace(btn.Type) {
+		case "cta_url":
+			u := strings.TrimSpace(btn.URL)
+			if u == "" {
+				return "", errors.New("url is required for cta_url button")
+			}
+			params, err := json.Marshal(map[string]string{
+				"display_text": text,
+				"url":          u,
+				"merchant_url": u,
+			})
+			if err != nil {
+				return "", err
+			}
+			paramsStr := string(params)
+			nfButtons = append(nfButtons, &waProto.InteractiveMessage_NativeFlowMessage_NativeFlowButton{
+				Name:             proto.String("cta_url"),
+				ButtonParamsJSON: &paramsStr,
+			})
+		case "cta_copy":
+			code := strings.TrimSpace(btn.CopyCode)
+			if code == "" {
+				return "", errors.New("copyCode is required for cta_copy button")
+			}
+			params, err := json.Marshal(map[string]string{
+				"display_text": text,
+				"copy_code":    code,
+			})
+			if err != nil {
+				return "", err
+			}
+			paramsStr := string(params)
+			nfButtons = append(nfButtons, &waProto.InteractiveMessage_NativeFlowMessage_NativeFlowButton{
+				Name:             proto.String("cta_copy"),
+				ButtonParamsJSON: &paramsStr,
+			})
+		default:
+			return "", fmt.Errorf("unsupported CTA button type %q (allowed: cta_url, cta_copy)", btn.Type)
+		}
+	}
+
+	resp, err := w.sendInteractiveMessage(ctx, targetJID, buildNativeFlowInteractive(body, footer, nfButtons))
+	if err != nil {
+		return "", err
+	}
+	if isAutomatic && w.logger != nil {
+		w.logger.LogSentMessage(resp.ID, targetJID.String(), "me", targetJID.String(), body, "text", "", isAutomatic, "")
+	}
+	return resp.ID, nil
+}
+
+// SendList sends a NativeFlowMessage single_select list menu (max 10 rows total).
+func (w *WhatsAppClient) SendList(ctx context.Context, to, body, footer, buttonText string, sections []InteractiveSectionInput, isAutomatic bool) (string, error) {
+	buttonText = strings.TrimSpace(buttonText)
+	if buttonText == "" {
+		buttonText = "Pilih Menu"
+	}
+	if len(sections) == 0 {
+		return "", errors.New("at least one section is required")
+	}
+	totalRows := 0
+	type jsonRow struct {
+		ID          string `json:"id"`
+		Title       string `json:"title"`
+		Description string `json:"description,omitempty"`
+	}
+	type jsonSection struct {
+		Title string    `json:"title,omitempty"`
+		Rows  []jsonRow `json:"rows"`
+	}
+	jSections := make([]jsonSection, 0, len(sections))
+	for si, sec := range sections {
+		if len(sec.Rows) == 0 {
+			continue
+		}
+		jRows := make([]jsonRow, 0, len(sec.Rows))
+		for ri, row := range sec.Rows {
+			title := strings.TrimSpace(row.Title)
+			if title == "" {
+				continue
+			}
+			id := strings.TrimSpace(row.ID)
+			if id == "" {
+				id = fmt.Sprintf("row_%d_%d", si+1, ri+1)
+			}
+			jRows = append(jRows, jsonRow{
+				ID:          id,
+				Title:       title,
+				Description: strings.TrimSpace(row.Description),
+			})
+			totalRows++
+		}
+		if len(jRows) > 0 {
+			jSections = append(jSections, jsonSection{
+				Title: strings.TrimSpace(sec.Title),
+				Rows:  jRows,
+			})
+		}
+	}
+	if totalRows == 0 {
+		return "", errors.New("at least one row is required")
+	}
+	if totalRows > 10 {
+		return "", errors.New("at most 10 rows total are allowed in single_select")
+	}
+
+	params, err := json.Marshal(map[string]interface{}{
+		"title":    buttonText,
+		"sections": jSections,
+	})
+	if err != nil {
+		return "", err
+	}
+	paramsStr := string(params)
+	nfButtons := []*waProto.InteractiveMessage_NativeFlowMessage_NativeFlowButton{
+		{
+			Name:             proto.String("single_select"),
+			ButtonParamsJSON: &paramsStr,
+		},
+	}
+
+	targetJID := parseTargetJID(to)
+	resp, err := w.sendInteractiveMessage(ctx, targetJID, buildNativeFlowInteractive(body, footer, nfButtons))
+	if err != nil {
+		return "", err
+	}
+	if isAutomatic && w.logger != nil {
+		w.logger.LogSentMessage(resp.ID, targetJID.String(), "me", targetJID.String(), body, "text", "", isAutomatic, "")
+	}
+	return resp.ID, nil
+}
+
+// SendCarousel sends an InteractiveMessage containing a CarouselMessage (2-10 cards).
+func (w *WhatsAppClient) SendCarousel(ctx context.Context, to, body, footer string, cards []InteractiveCardInput, isAutomatic bool) (string, error) {
+	if len(cards) < 2 || len(cards) > 10 {
+		return "", errors.New("carousel requires between 2 and 10 cards")
+	}
+	targetJID := parseTargetJID(to)
+	protoCards := make([]*waProto.InteractiveMessage, 0, len(cards))
+
+	for ci, card := range cards {
+		if len(card.Buttons) == 0 {
+			return "", fmt.Errorf("card %d requires at least 1 button", ci+1)
+		}
+		hasQuick := false
+		hasCTA := false
+		nfButtons := make([]*waProto.InteractiveMessage_NativeFlowMessage_NativeFlowButton, 0, len(card.Buttons))
+		for bi, btn := range card.Buttons {
+			text := strings.TrimSpace(btn.Text)
+			if text == "" {
+				return "", fmt.Errorf("card %d button %d text is required", ci+1, bi+1)
+			}
+			var btnName string
+			var paramsBytes []byte
+			var err error
+			switch strings.TrimSpace(btn.Type) {
+			case "", "quick_reply":
+				hasQuick = true
+				btnName = "quick_reply"
+				id := strings.TrimSpace(btn.ID)
+				if id == "" {
+					id = fmt.Sprintf("card_%d_btn_%d", ci+1, bi+1)
+				}
+				paramsBytes, err = json.Marshal(map[string]string{"display_text": text, "id": id})
+			case "cta_url":
+				hasCTA = true
+				btnName = "cta_url"
+				u := strings.TrimSpace(btn.URL)
+				if u == "" {
+					return "", fmt.Errorf("card %d button %d url is required", ci+1, bi+1)
+				}
+				paramsBytes, err = json.Marshal(map[string]string{"display_text": text, "url": u, "merchant_url": u})
+			case "cta_copy":
+				hasCTA = true
+				btnName = "cta_copy"
+				code := strings.TrimSpace(btn.CopyCode)
+				if code == "" {
+					return "", fmt.Errorf("card %d button %d copyCode is required", ci+1, bi+1)
+				}
+				paramsBytes, err = json.Marshal(map[string]string{"display_text": text, "copy_code": code})
+			default:
+				return "", fmt.Errorf("card %d unsupported button type %q", ci+1, btn.Type)
+			}
+			if err != nil {
+				return "", err
+			}
+			if hasQuick && hasCTA {
+				return "", fmt.Errorf("card %d cannot mix quick_reply and cta buttons", ci+1)
+			}
+			pStr := string(paramsBytes)
+			nfButtons = append(nfButtons, &waProto.InteractiveMessage_NativeFlowMessage_NativeFlowButton{
+				Name:             proto.String(btnName),
+				ButtonParamsJSON: &pStr,
+			})
+		}
+
+		cardMsg := &waProto.InteractiveMessage{
+			Body: &waProto.InteractiveMessage_Body{
+				Text: proto.String(card.Body),
+			},
+			InteractiveMessage: &waProto.InteractiveMessage_NativeFlowMessage_{
+				NativeFlowMessage: &waProto.InteractiveMessage_NativeFlowMessage{
+					Buttons:        nfButtons,
+					MessageVersion: proto.Int32(1),
+				},
+			},
+		}
+		if strings.TrimSpace(card.Footer) != "" {
+			cardMsg.Footer = &waProto.InteractiveMessage_Footer{
+				Text: proto.String(card.Footer),
+			}
+		}
+
+		var header *waProto.InteractiveMessage_Header
+		if len(card.MediaData) > 0 {
+			switch card.MediaType {
+			case "video":
+				uploaded, err := w.client.Upload(ctx, card.MediaData, whatsmeow.MediaVideo)
+				if err != nil {
+					return "", fmt.Errorf("card %d video upload: %w", ci+1, err)
+				}
+				header = &waProto.InteractiveMessage_Header{
+					Title:              proto.String(card.Title),
+					HasMediaAttachment: proto.Bool(true),
+					Media: &waProto.InteractiveMessage_Header_VideoMessage{
+						VideoMessage: &waProto.VideoMessage{
+							Mimetype:      proto.String("video/mp4"),
+							URL:           proto.String(uploaded.URL),
+							DirectPath:    proto.String(uploaded.DirectPath),
+							MediaKey:      uploaded.MediaKey,
+							FileEncSHA256: uploaded.FileEncSHA256,
+							FileSHA256:    uploaded.FileSHA256,
+							FileLength:    proto.Uint64(uploaded.FileLength),
+						},
+					},
+				}
+			default:
+				uploaded, err := w.client.Upload(ctx, card.MediaData, whatsmeow.MediaImage)
+				if err != nil {
+					return "", fmt.Errorf("card %d image upload: %w", ci+1, err)
+				}
+				header = &waProto.InteractiveMessage_Header{
+					Title:              proto.String(card.Title),
+					HasMediaAttachment: proto.Bool(true),
+					Media: &waProto.InteractiveMessage_Header_ImageMessage{
+						ImageMessage: &waProto.ImageMessage{
+							Mimetype:      proto.String("image/jpeg"),
+							URL:           proto.String(uploaded.URL),
+							DirectPath:    proto.String(uploaded.DirectPath),
+							MediaKey:      uploaded.MediaKey,
+							FileEncSHA256: uploaded.FileEncSHA256,
+							FileSHA256:    uploaded.FileSHA256,
+							FileLength:    proto.Uint64(uploaded.FileLength),
+						},
+					},
+				}
+			}
+		} else if strings.TrimSpace(card.Title) != "" {
+			header = &waProto.InteractiveMessage_Header{
+				Title: proto.String(card.Title),
+			}
+		}
+		if header != nil {
+			cardMsg.Header = header
+		}
+		protoCards = append(protoCards, cardMsg)
+	}
+
 	interactive := &waProto.InteractiveMessage{
 		Body: &waProto.InteractiveMessage_Body{
 			Text: proto.String(body),
 		},
-		InteractiveMessage: &waProto.InteractiveMessage_NativeFlowMessage_{
-			NativeFlowMessage: &waProto.InteractiveMessage_NativeFlowMessage{
-				Buttons:        nfButtons,
+		InteractiveMessage: &waProto.InteractiveMessage_CarouselMessage_{
+			CarouselMessage: &waProto.InteractiveMessage_CarouselMessage{
+				Cards:          protoCards,
 				MessageVersion: proto.Int32(1),
 			},
 		},
@@ -1227,42 +1651,150 @@ func (w *WhatsAppClient) SendButtons(ctx context.Context, to, body, footer strin
 		}
 	}
 
-	additional := []waBinary.Node{
-		{
-			Tag: "biz",
-			Content: []waBinary.Node{
-				{
-					Tag: "interactive",
-					Attrs: waBinary.Attrs{
-						"type": "native_flow",
-						"v":    "1",
-					},
-					Content: []waBinary.Node{
-						{
-							Tag: "native_flow",
-							Attrs: waBinary.Attrs{
-								"v":    "9",
-								"name": "mixed",
-							},
-						},
-					},
-				},
-			},
-		},
-	}
-
-	resp, err := w.sendMessage(ctx, targetJID, &waProto.Message{
-		InteractiveMessage: interactive,
-	}, whatsmeow.SendRequestExtra{
-		AdditionalNodes: &additional,
-	})
+	resp, err := w.sendInteractiveMessage(ctx, targetJID, interactive)
 	if err != nil {
 		return "", err
 	}
-	if w.logger != nil {
+	if isAutomatic && w.logger != nil {
 		w.logger.LogSentMessage(resp.ID, targetJID.String(), "me", targetJID.String(), body, "text", "", isAutomatic, "")
 	}
 	return resp.ID, nil
+}
+
+// SendAlbum sends a WhatsApp AlbumMessage (2+ images/videos) by first sending
+// the AlbumMessage parent and then each child media linked via
+// MessageAssociation (MEDIA_ALBUM). Falls back to SendImage/SendVideo for 1 item.
+func (w *WhatsAppClient) SendAlbum(ctx context.Context, to string, items []AlbumMediaInput, caption string, isAutomatic bool) (string, []AlbumItemResult, error) {
+	if len(items) == 0 {
+		return "", nil, errors.New("at least one media item is required")
+	}
+	if len(items) == 1 {
+		item := items[0]
+		capText := item.Caption
+		if capText == "" {
+			capText = caption
+		}
+		var id string
+		var err error
+		if item.MediaType == "video" {
+			id, err = w.SendVideo(ctx, to, item.Data, capText, item.MediaURL, isAutomatic)
+		} else {
+			id, err = w.SendImage(ctx, to, item.Data, capText, item.MediaURL, isAutomatic)
+		}
+		if err != nil {
+			return "", nil, err
+		}
+		return id, []AlbumItemResult{{
+			MsgID:     id,
+			MediaURL:  item.MediaURL,
+			MediaType: item.MediaType,
+			Caption:   capText,
+		}}, nil
+	}
+
+	targetJID := parseTargetJID(to)
+	var expectedImages, expectedVideos uint32
+	for _, it := range items {
+		if it.MediaType == "video" {
+			expectedVideos++
+		} else {
+			expectedImages++
+		}
+	}
+
+	secret := make([]byte, 32)
+	if _, err := rand.Read(secret); err != nil {
+		return "", nil, err
+	}
+
+	parentResp, err := w.sendMessage(ctx, targetJID, &waProto.Message{
+		AlbumMessage: &waProto.AlbumMessage{
+			ExpectedImageCount: proto.Uint32(expectedImages),
+			ExpectedVideoCount: proto.Uint32(expectedVideos),
+		},
+		MessageContextInfo: &waProto.MessageContextInfo{
+			MessageSecret: secret,
+		},
+	})
+	if err != nil {
+		return "", nil, fmt.Errorf("send album parent: %w", err)
+	}
+
+	results := make([]AlbumItemResult, 0, len(items))
+	for i, item := range items {
+		itemCap := item.Caption
+		if i == 0 && itemCap == "" && caption != "" {
+			itemCap = caption
+		}
+		assoc := &waProto.MessageContextInfo{
+			MessageAssociation: &waProto.MessageAssociation{
+				AssociationType: waProto.MessageAssociation_MEDIA_ALBUM.Enum(),
+				ParentMessageKey: &waCommon.MessageKey{
+					RemoteJID: proto.String(targetJID.String()),
+					FromMe:    proto.Bool(true),
+					ID:        proto.String(parentResp.ID),
+				},
+				MessageIndex: proto.Int32(int32(i)),
+			},
+		}
+
+		var childMsg *waProto.Message
+		mediaType := item.MediaType
+		if mediaType == "video" {
+			uploaded, uErr := w.client.Upload(ctx, item.Data, whatsmeow.MediaVideo)
+			if uErr != nil {
+				return "", nil, fmt.Errorf("upload album video %d: %w", i+1, uErr)
+			}
+			childMsg = &waProto.Message{
+				VideoMessage: &waProto.VideoMessage{
+					Caption:       proto.String(itemCap),
+					Mimetype:      proto.String("video/mp4"),
+					URL:           proto.String(uploaded.URL),
+					DirectPath:    proto.String(uploaded.DirectPath),
+					MediaKey:      uploaded.MediaKey,
+					FileEncSHA256: uploaded.FileEncSHA256,
+					FileSHA256:    uploaded.FileSHA256,
+					FileLength:    proto.Uint64(uploaded.FileLength),
+				},
+				MessageContextInfo: assoc,
+			}
+		} else {
+			mediaType = "image"
+			uploaded, uErr := w.client.Upload(ctx, item.Data, whatsmeow.MediaImage)
+			if uErr != nil {
+				return "", nil, fmt.Errorf("upload album image %d: %w", i+1, uErr)
+			}
+			childMsg = &waProto.Message{
+				ImageMessage: &waProto.ImageMessage{
+					Caption:       proto.String(itemCap),
+					Mimetype:      proto.String("image/jpeg"),
+					URL:           proto.String(uploaded.URL),
+					DirectPath:    proto.String(uploaded.DirectPath),
+					MediaKey:      uploaded.MediaKey,
+					FileEncSHA256: uploaded.FileEncSHA256,
+					FileSHA256:    uploaded.FileSHA256,
+					FileLength:    proto.Uint64(uploaded.FileLength),
+				},
+				MessageContextInfo: assoc,
+			}
+		}
+
+		childResp, cErr := w.sendMessage(ctx, targetJID, childMsg)
+		if cErr != nil {
+			return "", nil, fmt.Errorf("send album item %d: %w", i+1, cErr)
+		}
+		results = append(results, AlbumItemResult{
+			MsgID:     childResp.ID,
+			MediaURL:  item.MediaURL,
+			MediaType: mediaType,
+			Caption:   itemCap,
+		})
+	}
+
+	if isAutomatic && w.logger != nil {
+		w.logger.LogSentMessage(parentResp.ID, targetJID.String(), "me", targetJID.String(), caption, "album", "", isAutomatic, "")
+	}
+	return parentResp.ID, results, nil
 }
 
 // SendPollVote votes on a poll. pollMsgInfo must describe the original poll

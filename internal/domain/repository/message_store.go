@@ -107,6 +107,58 @@ type LinkPreviewMeta struct {
 	ThumbnailURL string `json:"thumbnailUrl,omitempty"`
 }
 
+type AlbumItemMeta struct {
+	MsgID     string `json:"msgId"`
+	MediaURL  string `json:"mediaUrl"`
+	MediaType string `json:"mediaType"` // "image" | "video"
+	Thumbnail string `json:"thumbnail,omitempty"`
+	Caption   string `json:"caption,omitempty"`
+}
+
+type AlbumMeta struct {
+	Items []AlbumItemMeta `json:"items"`
+}
+
+type InteractiveRowMeta struct {
+	ID          string `json:"id"`
+	Title       string `json:"title"`
+	Description string `json:"description,omitempty"`
+}
+
+type InteractiveSectionMeta struct {
+	Title string               `json:"title,omitempty"`
+	Rows  []InteractiveRowMeta `json:"rows"`
+}
+
+type InteractiveButtonMeta struct {
+	Type     string                   `json:"type"` // "quick_reply" | "cta_url" | "cta_copy" | "single_select"
+	ID       string                   `json:"id,omitempty"`
+	Text     string                   `json:"text"`
+	URL      string                   `json:"url,omitempty"`
+	CopyCode string                   `json:"copyCode,omitempty"`
+	Sections []InteractiveSectionMeta `json:"sections,omitempty"`
+}
+
+type InteractiveCardMeta struct {
+	HeaderMediaURL  string                  `json:"headerMediaUrl,omitempty"`
+	HeaderMediaType string                  `json:"headerMediaType,omitempty"` // "image" | "video"
+	Title           string                  `json:"title,omitempty"`
+	Body            string                  `json:"body,omitempty"`
+	Footer          string                  `json:"footer,omitempty"`
+	Buttons         []InteractiveButtonMeta `json:"buttons"`
+}
+
+type InteractiveMeta struct {
+	Kind            string                  `json:"kind"` // "buttons" | "list" | "carousel"
+	HeaderTitle     string                  `json:"headerTitle,omitempty"`
+	HeaderMediaURL  string                  `json:"headerMediaUrl,omitempty"`
+	HeaderMediaType string                  `json:"headerMediaType,omitempty"`
+	Body            string                  `json:"body"`
+	Footer          string                  `json:"footer,omitempty"`
+	Buttons         []InteractiveButtonMeta `json:"buttons,omitempty"`
+	Cards           []InteractiveCardMeta   `json:"cards,omitempty"`
+}
+
 // MessageExtra carries type-specific metadata for poll/location/contact/
 // view-once/gif/link-preview messages.
 // MessageEdit is one earlier version of an edited message.
@@ -143,8 +195,10 @@ type MessageExtra struct {
 	Thumbnail string `json:"thumbnail,omitempty"`
 	// StickerAudioURL and StickerAudioDuration are set on sound stickers
 	// (AudioStickerMessage / StickerMessage with embedded AudioMessage).
-	StickerAudioURL      string `json:"stickerAudioUrl,omitempty"`
-	StickerAudioDuration uint32 `json:"stickerAudioDuration,omitempty"`
+	StickerAudioURL      string           `json:"stickerAudioUrl,omitempty"`
+	StickerAudioDuration uint32           `json:"stickerAudioDuration,omitempty"`
+	Album                *AlbumMeta       `json:"album,omitempty"`
+	Interactive          *InteractiveMeta `json:"interactive,omitempty"`
 }
 
 // DisappearingMeta records the disappearing timer a message was sent under.
@@ -595,7 +649,7 @@ func decodeMessageMeta(msg *Message, forwarded int, reactionsJSON, extraJSON str
 	}
 	if extraJSON != "" {
 		var extra MessageExtra
-		if json.Unmarshal([]byte(extraJSON), &extra) == nil && (extra.Poll != nil || extra.Location != nil || extra.Contact != nil || extra.ViewOnce != nil || extra.GIF || extra.LinkPreview != nil || len(extra.Mentions) > 0 || len(extra.Edits) > 0 || extra.Disappearing != nil || extra.StatusReply != nil || extra.Thumbnail != "") {
+		if json.Unmarshal([]byte(extraJSON), &extra) == nil && (extra.Poll != nil || extra.Location != nil || extra.Contact != nil || extra.ViewOnce != nil || extra.GIF || extra.LinkPreview != nil || len(extra.Mentions) > 0 || len(extra.Edits) > 0 || extra.Disappearing != nil || extra.StatusReply != nil || extra.Thumbnail != "" || extra.StickerAudioURL != "" || extra.Album != nil || extra.Interactive != nil) {
 			msg.Extra = &extra
 		}
 	}

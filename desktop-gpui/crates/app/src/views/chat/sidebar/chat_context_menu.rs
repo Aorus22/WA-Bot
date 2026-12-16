@@ -36,11 +36,7 @@ impl ChatView {
 
             let mut menu = menu_surface(232.0, cx)
                 .when(shape.styled && !shape.winui, |menu| menu.shadow_sm())
-                .when(shape.winui, |menu| menu.shadow(crate::theme::shape::flyout_shadow()))
-                .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                    this.chat_context_menu = None;
-                    cx.notify();
-                }));
+                .when(shape.winui, |menu| menu.shadow(crate::theme::shape::flyout_shadow()));
 
             // Mark as read (only while there is something unread)
             if unread > 0 {
@@ -48,6 +44,7 @@ impl ChatView {
                 menu = menu.child(
                     styled_menu_row!(window, cx, "cm-read", CHECK_CHECK_SVG, "Mark as read", primary_color, text_color, hover_bg)
                         .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
                             this.mark_chat_read_action(cid.clone(), cx);
                             this.chat_context_menu = None;
                             cx.notify();
@@ -70,6 +67,7 @@ impl ChatView {
                         hover_bg,
                     )
                     .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
                         this.toggle_archive(cid.clone(), is_archived, cx);
                         this.chat_context_menu = None;
                         cx.notify();
@@ -83,6 +81,7 @@ impl ChatView {
                 menu = menu.child(
                     styled_menu_row!(window, cx, "cm-unmute", VOLUME_X_SVG, "Unmute notifications", muted_text, text_color, hover_bg)
                         .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
                             this.set_mute(cid.clone(), "off".to_string(), cx);
                             this.chat_context_menu = None;
                             cx.notify();
@@ -94,6 +93,7 @@ impl ChatView {
                         .child(div().flex_1())
                         .child(svg().data(CHEVRON_RIGHT_SVG).size(px(13.0)).text_color(muted_text))
                         .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                            cx.stop_propagation();
                             if let Some(m) = this.chat_context_menu.as_mut() {
                                 m.show_mute_submenu = !m.show_mute_submenu;
                                 cx.notify();
@@ -125,6 +125,7 @@ impl ChatView {
                             )
                                 .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(text_color).child(label))
                                 .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                                    cx.stop_propagation();
                                     this.set_mute(cid.clone(), mode.to_string(), cx);
                                     this.chat_context_menu = None;
                                     cx.notify();
@@ -149,6 +150,7 @@ impl ChatView {
                         hover_bg,
                     )
                     .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
                         this.toggle_pin(cid.clone(), is_pinned, cx);
                         this.chat_context_menu = None;
                         cx.notify();
@@ -173,6 +175,7 @@ impl ChatView {
                             hover_bg,
                         )
                         .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
                             let armed = this
                                 .chat_context_menu
                                 .as_ref()
@@ -189,26 +192,26 @@ impl ChatView {
                     );
             }
 
-            Some(
-                deferred(anchored().child(
-                    div()
-                        .id("chat-context-menu-backdrop")
-                        .w(window.bounds().size.width)
-                        .h(window.bounds().size.height)
-                        .child(
-                            gpui_base::Positioner::corner(Anchor::TopLeft, menu_pos)
-                                .margin(px(8.0))
-                                .occlude()
-                                .child(menu.with_animation(
-                                    "chat-context-menu-in",
-                                    Animation::new(std::time::Duration::from_millis(140))
-                                        .with_easing(|d| 1.0 - (1.0 - d).powi(5)),
-                                    move |el, delta| el.opacity(delta),
-                                )),
-                        ),
-                ))
-                .with_priority(gpui_base::POPUP_PRIORITY),
-            )
+            let entity = cx.entity().downgrade();
+            Some(crate::components::overlay::positioned_overlay_layer(
+                "chat-context-menu-backdrop",
+                crate::components::overlay::CONTEXT_MENU_PRIORITY,
+                Anchor::TopLeft,
+                menu_pos,
+                px(8.0),
+                move |_, cx| {
+                    let _ = entity.update(cx, |this, cx| {
+                        this.chat_context_menu = None;
+                        cx.notify();
+                    });
+                },
+                menu.with_animation(
+                    "chat-context-menu-in",
+                    Animation::new(std::time::Duration::from_millis(140))
+                        .with_easing(|d| 1.0 - (1.0 - d).powi(5)),
+                    move |el, delta| el.opacity(delta),
+                ),
+            ))
         } else {
             None
         }

@@ -102,6 +102,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 					})
 				}
 				break
+			case "album_update":
+				if (message.payload?.id) {
+					useChatStore.getState().patchMessage(message.payload.chatId, message.payload.id, {
+						extra: message.payload.extra,
+						...(message.payload.content ? { content: message.payload.content } : {}),
+					})
+				}
+				break
 			case "message_deleted":
 				if (message.payload) {
 					setIncomingMessage({

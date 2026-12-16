@@ -5,7 +5,7 @@ impl ChatView {
     /// version, newest first. Scrolls when the list is long.
     pub(crate) fn render_edit_history(
         &mut self,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement> {
         let popover = self.edit_history.clone()?;
@@ -76,33 +76,27 @@ impl ChatView {
                     .children(entries),
             );
 
-        Some(
-            deferred(anchored().child(
-                div()
-                    .id("edit-history-backdrop")
-                    .w(window.bounds().size.width)
-                    .h(window.bounds().size.height)
-                    .child(
-                        gpui_base::Positioner::corner(Anchor::BottomRight, popover.position)
-                            .margin(px(8.0))
-                            .occlude()
-                            .child(
-                                v_flex()
-                                    .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                                        this.edit_history = None;
-                                        cx.notify();
-                                    }))
-                                    .child(card)
-                                    .with_animation(
-                                        "edit-history-in",
-                                        Animation::new(std::time::Duration::from_millis(140))
-                                            .with_easing(|d| 1.0 - (1.0 - d).powi(5)),
-                                        move |el, delta| el.opacity(delta),
-                                    ),
-                            ),
-                    ),
-            ))
-            .with_priority(gpui_base::POPUP_PRIORITY),
-        )
+        let entity = cx.entity().downgrade();
+        Some(crate::components::overlay::positioned_overlay_layer(
+            "edit-history-backdrop",
+            crate::components::overlay::POPOVER_PRIORITY,
+            Anchor::BottomRight,
+            popover.position,
+            px(8.0),
+            move |_, cx| {
+                let _ = entity.update(cx, |this, cx| {
+                    this.edit_history = None;
+                    cx.notify();
+                });
+            },
+            v_flex()
+                .child(card)
+                .with_animation(
+                    "edit-history-in",
+                    Animation::new(std::time::Duration::from_millis(140))
+                        .with_easing(|d| 1.0 - (1.0 - d).powi(5)),
+                    move |el, delta| el.opacity(delta),
+                ),
+        ))
     }
 }

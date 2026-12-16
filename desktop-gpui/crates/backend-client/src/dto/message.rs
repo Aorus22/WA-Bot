@@ -143,6 +143,115 @@ pub struct MessageExtra {
     pub sticker_audio_url: Option<String>,
     #[serde(default)]
     pub sticker_audio_duration: Option<u32>,
+    #[serde(default)]
+    pub album: Option<AlbumMeta>,
+    #[serde(default)]
+    pub interactive: Option<InteractiveMeta>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AlbumItemMeta {
+    #[serde(default, alias = "msgId")]
+    pub id: String,
+    #[serde(default, alias = "type")]
+    pub media_type: String,
+    #[serde(default)]
+    pub media_url: String,
+    #[serde(default)]
+    pub thumbnail: Option<String>,
+    #[serde(default)]
+    pub caption: Option<String>,
+    #[serde(default)]
+    pub mimetype: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AlbumMeta {
+    #[serde(default)]
+    pub expected_image_count: usize,
+    #[serde(default)]
+    pub expected_video_count: usize,
+    #[serde(default)]
+    pub items: Vec<AlbumItemMeta>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct InteractiveRowMeta {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub description: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct InteractiveSectionMeta {
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub rows: Vec<InteractiveRowMeta>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct InteractiveButtonMeta {
+    #[serde(default, alias = "type")]
+    pub name: String,
+    #[serde(default)]
+    pub id: Option<String>,
+    #[serde(default, alias = "text")]
+    pub display_text: String,
+    #[serde(default)]
+    pub url: Option<String>,
+    #[serde(default)]
+    pub copy_code: Option<String>,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub sections: Vec<InteractiveSectionMeta>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct InteractiveCardMeta {
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub body: Option<String>,
+    #[serde(default)]
+    pub footer: Option<String>,
+    #[serde(default, alias = "headerMediaType")]
+    pub header_type: Option<String>,
+    #[serde(default, alias = "headerMediaUrl")]
+    pub media_url: Option<String>,
+    #[serde(default)]
+    pub buttons: Vec<InteractiveButtonMeta>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct InteractiveMeta {
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default, alias = "headerTitle")]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub body: String,
+    #[serde(default)]
+    pub footer: Option<String>,
+    #[serde(default, alias = "headerMediaType")]
+    pub header_type: Option<String>,
+    #[serde(default, alias = "headerMediaUrl")]
+    pub media_url: Option<String>,
+    #[serde(default)]
+    pub buttons: Vec<InteractiveButtonMeta>,
+    #[serde(default)]
+    pub cards: Vec<InteractiveCardMeta>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

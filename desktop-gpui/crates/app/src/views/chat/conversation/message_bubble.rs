@@ -152,6 +152,14 @@ impl ChatView {
                 ("contact", Some(extra)) => extra.contact.as_ref().map(|contact| {
                     Self::render_contact_card(&r_msg.msg.id, contact, primary_color, cx)
                 }),
+                ("album", Some(extra)) => extra.album.as_ref().map(|album| {
+                    let chat_id = this.selected_chat_id.clone().unwrap_or_default();
+                    Self::render_album_card(&chat_id, &r_msg.msg.id, album, &content, &base_url, primary_color, bubble_text, cx)
+                }),
+                ("interactive", Some(extra)) => extra.interactive.as_ref().map(|interactive| {
+                    let chat_id = this.selected_chat_id.clone().unwrap_or_default();
+                    Self::render_interactive_card(&chat_id, &r_msg.msg.id, interactive, &base_url, primary_color, bubble_text, cx)
+                }),
                 _ => None,
             };
             let has_rich_card = rich_card.is_some();
@@ -219,6 +227,9 @@ impl ChatView {
             });
 
             let is_highlighted = this.highlighted_message_id.as_deref() == Some(&r_msg.msg.id);
+            let fresh_glow_key = (!is_sticker && !is_highlighted)
+                .then(|| this.fresh_arrival_key(&r_msg.msg.id))
+                .flatten();
             let base_bubble_bg: Hsla = bubble_bg.into();
             let final_bubble_bg = if is_highlighted { theme.primary.opacity(0.35) } else { base_bubble_bg };
             // Like WhatsApp: fit the picture inside the bounded frame keeping its
@@ -290,6 +301,10 @@ impl ChatView {
                 .gap_1();
             if is_highlighted {
                 bubble = bubble.border_2().border_color(primary_color);
+            } else if !is_sticker {
+                // Keep a 1px transparent border reserved so the arrival glow pulse
+                // animates only border color (zero layout shift).
+                bubble = bubble.border_1().border_color(rgba(0x00000000));
             }
             let bubble = bubble
                 // Right-click opens Context Menu popover!
@@ -310,6 +325,31 @@ impl ChatView {
                         }
                     }),
                 )
+                // Forwarded indicator matching Web
+                .children((r_msg.msg.forwarded == Some(true)).then(|| {
+                    let fwd_color = if is_sticker {
+                        muted_text
+                    } else {
+                        Hsla::from(bubble_text).opacity(0.65)
+                    };
+                    h_flex()
+                        .items_center()
+                        .gap_1()
+                        .when(is_image || is_video, |el| el.px_2p5().pt_1())
+                        .child(
+                            svg()
+                                .data(FORWARD_SVG)
+                                .size(px(12.0))
+                                .text_color(fwd_color),
+                        )
+                        .child(
+                            div()
+                                .chat_text(0.70, 1.0, chat_scale)
+                                .italic()
+                                .text_color(fwd_color)
+                                .child("Forwarded"),
+                        )
+                }))
                 // Quoted reply box matching Web
                 .children(if let Some((q_sender, q_line, q_spans)) = quoted {
                     let quote_hover_bg = theme.muted.opacity(0.6);
@@ -578,6 +618,7 @@ impl ChatView {
                     if !content.is_empty() && !is_media_placeholder {
                         Some(
                             div()
+                                .when(is_image || is_video, |el| el.px_2p5().pt_1())
                                 .chat_text(0.875, 1.25, chat_scale)
                                 .text_color(bubble_text)
                                 .child({
@@ -644,6 +685,7 @@ impl ChatView {
                 .children((!show_image_timestamp).then(||
                     h_flex()
                         .w_full()
+                        .when(is_image || is_video, |el| el.px_2p5().pb_1())
                         .justify_end()
                         .items_center()
                         .gap_1()
@@ -706,6 +748,29 @@ impl ChatView {
                             None
                         }),
                 ));
+
+            let bubble: AnyElement = match fresh_glow_key {
+                Some(anim_key) => {
+                    let glow_bg = crate::components::motion::lerp_color(
+                        final_bubble_bg,
+                        primary_color,
+                        if is_dark_bg { 0.24 } else { 0.16 },
+                    );
+                    let base_border: Hsla = rgba(0x00000000).into();
+                    let glow_border = primary_color.opacity(if is_dark_bg { 0.72 } else { 0.55 });
+                    crate::components::motion::arrival_glow(
+                        bubble,
+                        (ElementId::from("msg-glow"), anim_key),
+                        MSG_GLOW_MS,
+                        final_bubble_bg,
+                        glow_bg,
+                        base_border,
+                        glow_border,
+                    )
+                    .into_any_element()
+                }
+                None => bubble.into_any_element(),
+            };
 
             // Reaction chips row (like web's ReactionChips):
             // floats above the bubble, tap toggles own reaction.

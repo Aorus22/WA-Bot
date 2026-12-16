@@ -12,6 +12,7 @@ impl ChatView {
         }
         self.preview_image_url = Some(url);
         self.preview_msg = msg;
+        self.preview_album_items = None;
         self.preview_zoom = 1.0;
         self.preview_pan = (0.0, 0.0);
         self.preview_drag = None;
@@ -26,8 +27,47 @@ impl ChatView {
             release_picture(&url, None, cx);
         }
         self.preview_msg = None;
+        self.preview_album_items = None;
         self.preview_drag = None;
         cx.notify();
+    }
+
+    pub fn open_album_item(
+        &mut self,
+        chat_id: String,
+        items: Vec<wabot_backend_client::dto::AlbumItemMeta>,
+        index: usize,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(item) = items.get(index) else { return };
+        if item.media_url.is_empty() {
+            toast::error("Media belum selesai diunduh", cx);
+            return;
+        }
+        let url = resolve_media_url(&item.media_url, &Self::compose_base_url(cx));
+        let is_video = item.media_type == "video";
+        self.preview_album_items = Some((chat_id, items, index));
+        self.preview_msg = None;
+        if is_video {
+            if let Some(prev) = self.preview_image_url.take() {
+                release_picture(&prev, None, cx);
+            }
+            self.preview_drag = None;
+            self.open_video(url, None, cx);
+        } else {
+            self.close_video_preserving_album(None, cx);
+            if let Some(prev) = self.preview_image_url.as_ref() {
+                if prev != &url {
+                    release_picture(prev, None, cx);
+                }
+            }
+            self.preview_image_url = Some(url);
+            self.preview_zoom = 1.0;
+            self.preview_pan = (0.0, 0.0);
+            self.preview_drag = None;
+            self.preview_needs_focus = true;
+            cx.notify();
+        }
     }
 
     pub fn reset_preview_zoom(&mut self, cx: &mut Context<Self>) {
@@ -83,6 +123,13 @@ impl ChatView {
 
     /// Step to the previous (`-1`) or next (`1`) image of the chat.
     pub fn step_preview(&mut self, step: i32, cx: &mut Context<Self>) {
+        if let Some((chat_id, items, index)) = self.preview_album_items.clone() {
+            let next = index as i32 + step;
+            if next >= 0 && (next as usize) < items.len() {
+                self.open_album_item(chat_id, items, next as usize, cx);
+            }
+            return;
+        }
         let gallery = self.preview_gallery(cx);
         let Some((chat_id, current)) = self.preview_msg.clone() else { return };
         let Some(pos) = gallery.iter().position(|m| m.id == current.id) else { return };
@@ -121,11 +168,16 @@ impl ChatView {
                 _ => (area_w * zoom, area_h * zoom),
             };
             let (left, top) = (ox + pan_x - box_w / 2.0, oy + pan_y - box_h / 2.0);
-            let gallery = self.preview_gallery(cx);
-            let position = self
-                .preview_msg
-                .as_ref()
-                .and_then(|(_, m)| gallery.iter().position(|g| g.id == m.id));
+            let (position, total_count) = if let Some((_, ref items, idx)) = self.preview_album_items {
+                (Some(idx), items.len())
+            } else {
+                let gallery = self.preview_gallery(cx);
+                let pos = self
+                    .preview_msg
+                    .as_ref()
+                    .and_then(|(_, m)| gallery.iter().position(|g| g.id == m.id));
+                (pos, gallery.len())
+            };
             let has_msg = self.preview_msg.is_some();
             let icon: Hsla = rgb(0xe9edef).into();
             let btn_hover: Hsla = rgba(0xffffff1f).into();
@@ -165,7 +217,7 @@ impl ChatView {
                         .text_sm()
                         .text_color(icon)
                         .child(match position {
-                            Some(i) if gallery.len() > 1 => format!("{} / {}", i + 1, gallery.len()),
+                            Some(i) if total_count > 1 => format!("{} / {}", i + 1, total_count),
                             _ => String::new(),
                         }),
                 )
@@ -279,14 +331,20 @@ impl ChatView {
                     }
                 }))
                 .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                    cx.stop_propagation();
                     if this.preview_drag.take().is_some() {
                         cx.notify();
                     }
                 }))
+                .on_mouse_up(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+                .on_mouse_up(MouseButton::Middle, |_, _, cx| cx.stop_propagation())
                 // Click on the empty backdrop closes the viewer.
                 .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                    cx.stop_propagation();
                     this.close_preview(cx);
                 }))
+                .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+                .on_mouse_down(MouseButton::Middle, |_, _, cx| cx.stop_propagation())
                 .child({
                     // Measures the overlay so wheel zoom can anchor on the cursor.
                     let cell = bounds_cell.clone();
@@ -418,7 +476,7 @@ impl ChatView {
                         }),
                     ));
                 }
-                if i + 1 < gallery.len() {
+                if i + 1 < total_count {
                     overlay = overlay.child(side("pv-next", CHEVRON_RIGHT_SVG, false).on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|this, _, _, cx| {
@@ -428,10 +486,9 @@ impl ChatView {
                     ));
                 }
             }
-            Some(
-                crate::components::motion::fade_in(overlay, "image-viewer-in", 180)
-                    .into_any_element(),
-            )
+            Some(crate::components::overlay::modal_layer(
+                crate::components::motion::fade_in(overlay, "image-viewer-in", 180),
+            ))
         } else {
             None
         }

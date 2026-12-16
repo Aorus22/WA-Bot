@@ -4,6 +4,7 @@ pub mod dialogs;
 pub mod emoji_picker;
 pub mod message_bubble;
 pub mod motion;
+pub mod overlay;
 pub mod shell;
 pub mod titlebar;
 pub mod toast;

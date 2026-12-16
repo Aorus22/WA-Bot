@@ -43,6 +43,7 @@ pub enum ComposeDialog {
     Poll,
     Location,
     Contact,
+    Interactive,
 }
 
 /// Attachment flavours offered by the menu, mapped onto the `/send-media`
@@ -407,6 +408,98 @@ impl StickerPickerState {
     pub fn failed(&mut self) {
         self.is_loading = false;
         self.loaded = true;
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum InteractiveTab {
+    #[default]
+    Buttons,
+    List,
+    Carousel,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum InteractiveButtonMode {
+    #[default]
+    QuickReply,
+    Cta,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct InteractiveCtaItemDraft {
+    /// `"cta_url"` or `"cta_copy"`
+    pub kind: String,
+    pub display_text: String,
+    pub value: String,
+}
+
+impl Default for InteractiveCtaItemDraft {
+    fn default() -> Self {
+        Self {
+            kind: "cta_url".to_string(),
+            display_text: String::new(),
+            value: String::new(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct InteractiveListRowDraft {
+    pub title: String,
+    pub description: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct InteractiveCarouselCardDraft {
+    pub title: String,
+    pub body: String,
+    pub media_url: String,
+    pub local_path: Option<std::path::PathBuf>,
+    pub btn_text: String,
+    pub btn_url: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct InteractiveDraft {
+    pub tab: InteractiveTab,
+    pub button_mode: InteractiveButtonMode,
+    pub body: String,
+    pub footer: String,
+    pub quick_replies: Vec<String>,
+    pub cta_buttons: Vec<InteractiveCtaItemDraft>,
+    pub list_title: String,
+    pub list_button_text: String,
+    pub list_section_title: String,
+    pub list_rows: Vec<InteractiveListRowDraft>,
+    pub cards: Vec<InteractiveCarouselCardDraft>,
+}
+
+impl Default for InteractiveDraft {
+    fn default() -> Self {
+        Self {
+            tab: InteractiveTab::Buttons,
+            button_mode: InteractiveButtonMode::QuickReply,
+            body: String::new(),
+            footer: String::new(),
+            quick_replies: vec![String::new(), String::new()],
+            cta_buttons: vec![InteractiveCtaItemDraft::default()],
+            list_title: String::new(),
+            list_button_text: "Lihat Menu".to_string(),
+            list_section_title: "Pilihan".to_string(),
+            list_rows: vec![InteractiveListRowDraft::default(), InteractiveListRowDraft::default()],
+            cards: vec![InteractiveCarouselCardDraft::default(), InteractiveCarouselCardDraft::default()],
+        }
+    }
+}
+
+impl InteractiveDraft {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn reset(&mut self) {
+        *self = Self::default();
     }
 }
 

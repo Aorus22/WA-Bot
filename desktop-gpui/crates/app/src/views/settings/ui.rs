@@ -142,7 +142,6 @@ impl Render for SettingsView {
         let theme = *cx.app_theme();
         let framed = !crate::popover::is_popover(cx)
             && window_material::is_framed_window(window);
-        let card_bg = theme.card;
         let border_color = theme.border;
         let text_color = theme.foreground;
         let muted_text = theme.muted_foreground;
@@ -174,7 +173,6 @@ impl Render for SettingsView {
         let notifications_now = crate::notifications::enabled(cx);
         let format_now = crate::text_format::enabled(cx);
         let theme_mgr = ThemeManager::global(cx);
-        let active_preset_name = theme_mgr.active_preset.name.clone();
         let window_transparency = theme_mgr.window_transparency;
         let ui_font_scale = theme_mgr.ui_font_scale;
         let chat_font_scale = theme_mgr.chat_font_scale;
@@ -182,28 +180,6 @@ impl Render for SettingsView {
         let gtk_style = theme_mgr.gtk_style;
         let winui_style = theme_mgr.winui_style;
 
-        // Filter theme presets
-        let mode_filter = self.theme_mode_filter.clone();
-        // "Desktop (GTK)" comes first and ignores the dark/light filter: it
-        // follows whatever the desktop is currently using.
-        let mut filtered_presets: Vec<Cow<'static, ThemePreset>> = theme_mgr
-            .gtk_preset
-            .iter()
-            .cloned()
-            .map(Cow::Owned)
-            .collect();
-        filtered_presets.extend(
-            all_presets()
-                .iter()
-                .filter(|p| match mode_filter.as_str() {
-                    "dark" => p.is_dark(),
-                    "light" => !p.is_dark(),
-                    _ => true,
-                })
-                .map(Cow::Borrowed),
-        );
-
-        let theme_count = filtered_presets.len();
         let (active_theme_label, active_swatch) = {
             let active = &theme_mgr.active_preset;
             (
@@ -233,211 +209,6 @@ impl Render for SettingsView {
             "fish" => "Fish Audio",
             "edge" => "Edge TTS",
             _ => "Disabled",
-        };
-
-        let theme_modal = if self.show_theme_modal {
-            let grid = div()
-                .flex()
-                .flex_row()
-                .flex_wrap()
-                .gap(px(12.0))
-                                                    .children(filtered_presets.into_iter().map(|preset| {
-                                                        let is_active = preset.name == active_preset_name;
-                                                        let preset_name = preset.name.clone();
-                                                        let p_bg = parse_hex_hsla(&preset.colors.background);
-                                                        let p_primary = parse_hex_hsla(&preset.colors.primary);
-                                                        let p_accent = parse_hex_hsla(&preset.colors.accent);
-                                                        let p_destructive = parse_hex_hsla(&preset.colors.destructive);
-                                                        let p_fg = parse_hex_hsla(&preset.colors.foreground);
-                                                        let p_muted_fg = parse_hex_hsla(&preset.colors.muted_foreground);
-                                                        let clean_label = preset.label.clone();
-
-                                                        div()
-                                                            .relative()
-                                                            .w(px(204.0))
-                                                            .p_2()
-                                                            .rounded(px(cx.shape().radius_group))
-                                                            .border_2()
-                                                            .border_color(if is_active {
-                                                                primary_color
-                                                            } else {
-                                                                border_color
-                                                            })
-                                                            .bg(if is_active {
-                                                                tag_bg
-                                                            } else {
-                                                                secondary_bg
-                                                            })
-                                                            .cursor_pointer()
-                                                            .hover(|s| s.border_color(theme.muted_foreground))
-                                                            // Mini preview box
-                                                            .child(
-                                                                div()
-                                                                    .h(px(56.0))
-                                                                    .w_full()
-                                                                    .rounded(px(cx.shape().radius_control))
-                                                                    .p_2()
-                                                                    .flex()
-                                                                    .flex_col()
-                                                                    .justify_between()
-                                                                    .bg(p_bg)
-                                                                    // 3 colored dots
-                                                                    .child(
-                                                                        div()
-                                                                            .flex()
-                                                                            .flex_row()
-                                                                            .gap_1()
-                                                                            .child(div().size(px(8.0)).rounded_full().bg(p_primary))
-                                                                            .child(div().size(px(8.0)).rounded_full().bg(p_accent))
-                                                                            .child(div().size(px(8.0)).rounded_full().bg(p_destructive)),
-                                                                    )
-                                                                    // 2 preview bars
-                                                                    .child(
-                                                                        div()
-                                                                            .flex()
-                                                                            .flex_row()
-                                                                            .items_end()
-                                                                            .gap_1()
-                                                                            .child(div().w(px(110.0)).h(px(4.0)).rounded_sm().bg(p_fg))
-                                                                            .child(div().w(px(40.0)).h(px(4.0)).rounded_sm().bg(p_muted_fg)),
-                                                                    ),
-                                                            )
-                                                            // Label
-                                                            .child(
-                                                                div()
-                                                                    .mt_1p5()
-                                                                    .px_1()
-                                                                    .flex()
-                                                                    .flex_row()
-                                                                    .items_center()
-                                                                    .justify_between()
-                                                                    .child(
-                                                                        div()
-                                                                            .text_xs()
-                                                                            .font_weight(FontWeight::MEDIUM)
-                                                                            .text_color(if is_active { text_color } else { muted_text })
-                                                                            .child(clean_label),
-                                                                    ),
-                                                            )
-                                                            // Active Checkmark icon
-                                                            .children(if is_active {
-                                                                Some(
-                                                                    div()
-                                                                        .absolute()
-                                                                        .top(px(8.0))
-                                                                        .right(px(8.0))
-                                                                        .child(Icon::new(IconName::Check).text_color(primary_color)),
-                                                                )
-                                                            } else {
-                                                                None
-                                                            })
-                                                            .on_mouse_down(MouseButton::Left, cx.listener(move |_this, _, window, cx| {
-                                                                ThemeManager::apply_preset(&preset_name, Some(window), cx);
-                                                            }))
-                                                    }))
-                ;
-            let chips = ["all", "dark", "light"].into_iter().map(|m| {
-                let selected = mode_filter == m;
-                div()
-                    .px_2p5()
-                    .py_1()
-                    .rounded(px(cx.shape().radius_control))
-                    .border_1()
-                    .border_color(if selected { primary_color } else { border_color })
-                    .bg(if selected { tag_bg } else { gpui::transparent_black() })
-                    .text_xs()
-                    .text_color(if selected { primary_color } else { text_color })
-                    .cursor_pointer()
-                    .hover(|s| s.bg(secondary_bg))
-                    .child(match m {
-                        "dark" => "Dark",
-                        "light" => "Light",
-                        _ => "All",
-                    })
-                    .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, window, cx| {
-                        this.set_theme_mode_filter(m, window, cx);
-                    }))
-            });
-            Some(crate::components::motion::modal_in(
-                div()
-                    .absolute()
-                    .occlude()
-                    .inset_0()
-                    .bg(if cx.shape().adwaita { cx.surface().scrim } else { cx.surface().scrim_default })
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
-                        this.show_theme_modal = false;
-                        cx.notify();
-                    }))
-                    .child(
-                        div()
-                            .w(px(720.0))
-                            .max_h(px(600.0))
-                            .rounded(px(cx.shape().radius_card))
-                            .border_1()
-                            .border_color(border_color)
-                            .bg(card_bg)
-                            .p_6()
-                            .shadow_2xl()
-                            .flex()
-                            .flex_col()
-                            .gap_4()
-                            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
-                                if ev.keystroke.key.as_str() == "escape" {
-                                    this.show_theme_modal = false;
-                                    cx.notify();
-                                }
-                            }))
-                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_row()
-                                    .items_center()
-                                    .justify_between()
-                                    .gap_3()
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .flex_col()
-                                            .child(div().text_lg().font_weight(FontWeight::BOLD).text_color(text_color).child("Choose a theme"))
-                                            .child(div().text_xs().text_color(muted_text).child(format!("{theme_count} themes"))),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .flex_row()
-                                            .items_center()
-                                            .gap_3()
-                                            .child(div().flex().flex_row().gap_1p5().children(chips))
-                                            .child(
-                                                div()
-                                                    .cursor_pointer()
-                                                    .text_sm()
-                                                    .text_color(muted_text)
-                                                    .child("✕")
-                                                    .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
-                                                        this.show_theme_modal = false;
-                                                        cx.notify();
-                                                    })),
-                                            ),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .id("theme-modal-scroll")
-                                    .flex_1()
-                                    .min_h_0()
-                                    .overflow_y_scroll()
-                                    .child(grid),
-                            ),
-                    ),
-                "theme-modal",
-            ))
-        } else {
-            None
         };
 
         div()
@@ -1177,14 +948,7 @@ impl Render for SettingsView {
                                             ),
                                     )
                                     .divider(border_color)
-                                    // Row 2: Chat History Sync
-                                    .child(history_card)
-                                    .divider(border_color)
-                                    .child(media_section)
-                                    .divider(border_color)
-                                    .child(backup_section)
-                                    .divider(border_color)
-                                    // Row 3: restart the local backend
+                                    // Row 2: restart the local backend
                                     .child(
                                         div()
                                             .px_4()
@@ -1241,6 +1005,21 @@ impl Render for SettingsView {
                                             ),
                                     ),
                             ),
+                    )
+                    // ====================================================
+                    // HISTORY & BACKUP SECTION
+                    // ====================================================
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(12.0))
+                            .child(
+                                settings_section_heading(cx.shape(), "HISTORY & BACKUP", "History & backup", text_color, muted_text),
+                            )
+                            .child(history_card)
+                            .child(media_section)
+                            .child(backup_section),
                     )
                     .child(ai_section)
                     // ====================================================
@@ -1711,30 +1490,276 @@ impl Render for SettingsView {
                             .thumb_active(|th| th.bg(theme.primary.opacity(0.8)).radius(px(4.0)).width(px(8.0)))
                     }),
             )
-            .children(theme_modal)
-            // ====================================================
-            // 7. EDIT MODAL DIALOG
-            // ====================================================
-            .children(if let Some(modal) = &self.edit_modal {
-                let title = modal.title.clone();
-                let desc = modal.description.clone();
-                let presets = modal.presets.clone();
+    }
+}
 
-                Some(crate::components::motion::modal_in(
+impl SettingsView {
+    pub(crate) fn render_global_overlays(
+        &mut self,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let mut overlays = Vec::new();
+        if !self.show_theme_modal && self.edit_modal.is_none() {
+            return overlays;
+        }
+        let theme = *cx.app_theme();
+        let card_bg = theme.card;
+        let border_color = theme.border;
+        let text_color = theme.foreground;
+        let muted_text = theme.muted_foreground;
+        let primary_color = theme.primary;
+        let secondary_bg = theme.secondary;
+        let tag_bg = theme.muted;
+
+        if self.show_theme_modal {
+            let theme_mgr = ThemeManager::global(cx);
+            let active_preset_name = theme_mgr.active_preset.name.clone();
+            let mode_filter = self.theme_mode_filter.clone();
+            let mut filtered_presets: Vec<Cow<'static, ThemePreset>> = theme_mgr
+                .gtk_preset
+                .iter()
+                .cloned()
+                .map(Cow::Owned)
+                .collect();
+            filtered_presets.extend(
+                all_presets()
+                    .iter()
+                    .filter(|p| match mode_filter.as_str() {
+                        "dark" => p.is_dark(),
+                        "light" => !p.is_dark(),
+                        _ => true,
+                    })
+                    .map(Cow::Borrowed),
+            );
+            let theme_count = filtered_presets.len();
+
+            let grid = div()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .gap(px(12.0))
+                .children(filtered_presets.into_iter().map(|preset| {
+                    let is_active = preset.name == active_preset_name;
+                    let preset_name = preset.name.clone();
+                    let p_bg = parse_hex_hsla(&preset.colors.background);
+                    let p_primary = parse_hex_hsla(&preset.colors.primary);
+                    let p_accent = parse_hex_hsla(&preset.colors.accent);
+                    let p_destructive = parse_hex_hsla(&preset.colors.destructive);
+                    let p_fg = parse_hex_hsla(&preset.colors.foreground);
+                    let p_muted_fg = parse_hex_hsla(&preset.colors.muted_foreground);
+                    let clean_label = preset.label.clone();
+
                     div()
-                        .absolute()
-                        .occlude()
-                        .inset_0()
-                        .bg(if cx.shape().adwaita { cx.surface().scrim } else { cx.surface().scrim_default })
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
-                            this.edit_modal = None;
-                            cx.notify();
+                        .relative()
+                        .w(px(204.0))
+                        .p_2()
+                        .rounded(px(cx.shape().radius_group))
+                        .border_2()
+                        .border_color(if is_active { primary_color } else { border_color })
+                        .bg(if is_active { tag_bg } else { secondary_bg })
+                        .cursor_pointer()
+                        .hover(|s| s.border_color(theme.muted_foreground))
+                        .child(
+                            div()
+                                .h(px(56.0))
+                                .w_full()
+                                .rounded(px(cx.shape().radius_control))
+                                .p_2()
+                                .flex()
+                                .flex_col()
+                                .justify_between()
+                                .bg(p_bg)
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_row()
+                                        .gap_1()
+                                        .child(div().size(px(8.0)).rounded_full().bg(p_primary))
+                                        .child(div().size(px(8.0)).rounded_full().bg(p_accent))
+                                        .child(div().size(px(8.0)).rounded_full().bg(p_destructive)),
+                                )
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_row()
+                                        .items_end()
+                                        .gap_1()
+                                        .child(div().w(px(110.0)).h(px(4.0)).rounded_sm().bg(p_fg))
+                                        .child(div().w(px(40.0)).h(px(4.0)).rounded_sm().bg(p_muted_fg)),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .mt_1p5()
+                                .px_1()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .justify_between()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(if is_active { text_color } else { muted_text })
+                                        .child(clean_label),
+                                ),
+                        )
+                        .children(if is_active {
+                            Some(
+                                div()
+                                    .absolute()
+                                    .top(px(8.0))
+                                    .right(px(8.0))
+                                    .child(Icon::new(IconName::Check).text_color(primary_color)),
+                            )
+                        } else {
+                            None
+                        })
+                        .on_mouse_down(MouseButton::Left, cx.listener(move |_this, _, window, cx| {
+                            cx.stop_propagation();
+                            ThemeManager::apply_preset(&preset_name, Some(window), cx);
+                        }))
+                }));
+
+            let chips = ["all", "dark", "light"].into_iter().map(|m| {
+                let selected = mode_filter == m;
+                div()
+                    .px_2p5()
+                    .py_1()
+                    .rounded(px(cx.shape().radius_control))
+                    .border_1()
+                    .border_color(if selected { primary_color } else { border_color })
+                    .bg(if selected { tag_bg } else { gpui::transparent_black() })
+                    .text_xs()
+                    .text_color(if selected { primary_color } else { text_color })
+                    .cursor_pointer()
+                    .hover(|s| s.bg(secondary_bg))
+                    .child(match m {
+                        "dark" => "Dark",
+                        "light" => "Light",
+                        _ => "All",
+                    })
+                    .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
+                        this.set_theme_mode_filter(m, window, cx);
+                    }))
+            });
+
+            overlays.push(crate::components::overlay::modal_layer(
+                crate::components::motion::modal_in(
+                    crate::components::overlay::swallow_backdrop_tail_events(
+                        div()
+                            .id("theme-modal-backdrop")
+                            .absolute()
+                            .inset_0()
+                            .bg(if cx.shape().adwaita { cx.surface().scrim } else { cx.surface().scrim_default })
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .on_any_mouse_down(cx.listener(|this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.show_theme_modal = false;
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        crate::components::overlay::swallow_overlay_events(
+                            div()
+                                .id("theme-modal-card")
+                                .w(px(720.0))
+                                .max_h(px(600.0))
+                                .rounded(px(cx.shape().radius_card))
+                                .border_1()
+                                .border_color(border_color)
+                                .bg(card_bg)
+                                .p_6()
+                                .shadow_2xl()
+                                .flex()
+                                .flex_col()
+                                .gap_4(),
+                        )
+                        .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
+                            if ev.keystroke.key.as_str() == "escape" {
+                                this.show_theme_modal = false;
+                                cx.notify();
+                            }
                         }))
                         .child(
                             div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .justify_between()
+                                .gap_3()
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .child(div().text_lg().font_weight(FontWeight::BOLD).text_color(text_color).child("Choose a theme"))
+                                        .child(div().text_xs().text_color(muted_text).child(format!("{theme_count} themes"))),
+                                )
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_row()
+                                        .items_center()
+                                        .gap_3()
+                                        .child(div().flex().flex_row().gap_1p5().children(chips))
+                                        .child(
+                                            div()
+                                                .cursor_pointer()
+                                                .text_sm()
+                                                .text_color(muted_text)
+                                                .child("✕")
+                                                .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                                                    cx.stop_propagation();
+                                                    this.show_theme_modal = false;
+                                                    cx.notify();
+                                                })),
+                                        ),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .id("theme-modal-scroll")
+                                .flex_1()
+                                .min_h_0()
+                                .overflow_y_scroll()
+                                .child(grid),
+                        ),
+                    ),
+                    "theme-modal",
+                ),
+            ));
+        }
+
+        if let Some(modal) = &self.edit_modal {
+            let title = modal.title.clone();
+            let desc = modal.description.clone();
+            let presets = modal.presets.clone();
+
+            overlays.push(crate::components::overlay::modal_layer(
+                crate::components::motion::modal_in(
+                    crate::components::overlay::swallow_backdrop_tail_events(
+                        div()
+                            .id("settings-edit-backdrop")
+                            .absolute()
+                            .inset_0()
+                            .bg(if cx.shape().adwaita { cx.surface().scrim } else { cx.surface().scrim_default })
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .on_any_mouse_down(cx.listener(|this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.edit_modal = None;
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        crate::components::overlay::swallow_overlay_events(
+                            div()
+                                .id("settings-edit-card")
                                 .w(px(500.0))
                                 .rounded(px(cx.shape().radius_card))
                                 .border_1()
@@ -1744,125 +1769,130 @@ impl Render for SettingsView {
                                 .shadow_2xl()
                                 .flex()
                                 .flex_col()
-                                .gap_4()
-                                .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
-                                    if ev.keystroke.key.as_str() == "escape" {
-                                        this.edit_modal = None;
-                                        cx.notify();
-                                    }
-                                }))
-                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()) // keep clicks inside the card from closing the modal
-                                // Modal Header
+                                .gap_4(),
+                        )
+                        .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
+                            if ev.keystroke.key.as_str() == "escape" {
+                                this.edit_modal = None;
+                                cx.notify();
+                            }
+                        }))
+                        // Modal Header
+                        .child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .justify_between()
                                 .child(
                                     div()
-                                        .flex()
-                                        .flex_row()
-                                        .items_center()
-                                        .justify_between()
-                                        .child(
-                                            div()
-                                                .text_lg()
-                                                .font_weight(FontWeight::BOLD)
-                                                .text_color(text_color)
-                                                .child(title),
-                                        )
-                                        .child(
-                                            div()
-                                                .cursor_pointer()
-                                                .text_sm()
-                                                .text_color(muted_text)
-                                                .child("✕")
-                                                .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
-                                                    this.edit_modal = None;
-                                                    cx.notify();
-                                                })),
-                                        ),
+                                        .text_lg()
+                                        .font_weight(FontWeight::BOLD)
+                                        .text_color(text_color)
+                                        .child(title),
                                 )
                                 .child(
                                     div()
-                                        .text_xs()
+                                        .cursor_pointer()
+                                        .text_sm()
                                         .text_color(muted_text)
-                                        .child(desc),
-                                )
-                                // Value input
-                                .children(self.modal_field.as_ref().map(|field| field.element(&theme, cx.shape(), None)))
-                                // Preset Chips (if any)
-                                .children(if !presets.is_empty() {
-                                    Some(
+                                        .child("✕")
+                                        .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                                            cx.stop_propagation();
+                                            this.edit_modal = None;
+                                            cx.notify();
+                                        })),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(muted_text)
+                                .child(desc),
+                        )
+                        // Value input
+                        .children(self.modal_field.as_ref().map(|field| field.element(&theme, cx.shape(), None)))
+                        // Preset Chips (if any)
+                        .children(if !presets.is_empty() {
+                            Some(
+                                div()
+                                    .flex()
+                                    .flex_row()
+                                    .flex_wrap()
+                                    .gap_1p5()
+                                    .children(presets.into_iter().map(|(lbl, val)| {
                                         div()
-                                            .flex()
-                                            .flex_row()
-                                            .flex_wrap()
-                                            .gap_1p5()
-                                            .children(presets.into_iter().map(|(lbl, val)| {
-                                                div()
-                                                    .px_2p5()
-                                                    .py_1()
-                                                    .rounded(px(cx.shape().radius_control))
-                                                    .border_1()
-                                                    .border_color(border_color)
-                                                    .bg(tag_bg)
-                                                    .text_xs()
-                                                    .text_color(text_color)
-                                                    .cursor_pointer()
-                                                    .hover(|s| s.bg(secondary_bg))
-                                                    .child(lbl)
-                                                    .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, window, cx| {
-                                                        if let Some(field) = this.modal_field.clone() {
-                                                            field.set_value(val, window, cx);
-                                                        }
-                                                    }))
-                                            })),
-                                    )
-                                } else {
-                                    None
-                                })
-                                // Actions
+                                            .px_2p5()
+                                            .py_1()
+                                            .rounded(px(cx.shape().radius_control))
+                                            .border_1()
+                                            .border_color(border_color)
+                                            .bg(tag_bg)
+                                            .text_xs()
+                                            .text_color(text_color)
+                                            .cursor_pointer()
+                                            .hover(|s| s.bg(secondary_bg))
+                                            .child(lbl)
+                                            .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, window, cx| {
+                                                cx.stop_propagation();
+                                                if let Some(field) = this.modal_field.clone() {
+                                                    field.set_value(val, window, cx);
+                                                }
+                                            }))
+                                    })),
+                            )
+                        } else {
+                            None
+                        })
+                        // Actions
+                        .child(
+                            div()
+                                .mt_2()
+                                .flex()
+                                .flex_row()
+                                .justify_end()
+                                .gap_2()
                                 .child(
                                     div()
-                                        .mt_2()
-                                        .flex()
-                                        .flex_row()
-                                        .justify_end()
-                                        .gap_2()
-                                        .child(
-                                            div()
-                                                .px_4()
-                                                .py_1p5()
-                                                .rounded(px(cx.shape().radius_control))
-                                                .bg(tag_bg)
-                                                .border_1()
-                                                .border_color(border_color)
-                                                .cursor_pointer()
-                                                .text_xs()
-                                                .text_color(text_color)
-                                                .child("Cancel")
-                                                .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
-                                                    this.edit_modal = None;
-                                                    cx.notify();
-                                                })),
-                                        )
-                                        .child(
-                                            div()
-                                                .px_4()
-                                                .py_1p5()
-                                                .rounded(px(cx.shape().radius_control))
-                                                .bg(primary_color)
-                                                .cursor_pointer()
-                                                .text_xs()
-                                                .font_weight(FontWeight::SEMIBOLD)
-                                                .text_color(theme.primary_foreground)
-                                                .child("Done")
-                                                .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
-                                                    this.save_modal_value(cx);
-                                                })),
-                                        ),
+                                        .px_4()
+                                        .py_1p5()
+                                        .rounded(px(cx.shape().radius_control))
+                                        .bg(tag_bg)
+                                        .border_1()
+                                        .border_color(border_color)
+                                        .cursor_pointer()
+                                        .text_xs()
+                                        .text_color(text_color)
+                                        .child("Cancel")
+                                        .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                                            cx.stop_propagation();
+                                            this.edit_modal = None;
+                                            cx.notify();
+                                        })),
+                                )
+                                .child(
+                                    div()
+                                        .px_4()
+                                        .py_1p5()
+                                        .rounded(px(cx.shape().radius_control))
+                                        .bg(primary_color)
+                                        .cursor_pointer()
+                                        .text_xs()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(theme.primary_foreground)
+                                        .child("Done")
+                                        .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                                            cx.stop_propagation();
+                                            this.save_modal_value(cx);
+                                        })),
                                 ),
                         ),
-                        "settings-edit-in",
-                    ))
-            } else {
-                None
-            })
+                    ),
+                    "settings-edit-in",
+                ),
+            ));
+        }
+
+        overlays
     }
 }

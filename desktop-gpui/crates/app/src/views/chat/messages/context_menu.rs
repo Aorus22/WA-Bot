@@ -58,6 +58,7 @@ impl ChatView {
                 ($emoji:expr, $cx:expr) => {{
                     let (cid, mid) = (chat_id.clone(), msg_id.clone());
                     $cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
                         this.react_message(cid.clone(), mid.clone(), $emoji.to_string(), cx);
                     })
                 }};
@@ -111,7 +112,10 @@ impl ChatView {
                             .when(secs == DEFAULT_PIN_SECS, |row| row.bg(theme.primary.opacity(0.12)))
                             .on_mouse_down(MouseButton::Left, cx.listener({
                                 let m = msg_obj.clone();
-                                move |this, _, _, cx| this.set_message_pinned(m.clone(), true, secs, cx)
+                                move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    this.set_message_pinned(m.clone(), true, secs, cx);
+                                }
                             })),
                     );
                 }
@@ -157,6 +161,7 @@ impl ChatView {
                             )
                                 .child(svg().data(PLUS_SVG).size(px(16.0)).text_color(text_color))
                                 .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                                    cx.stop_propagation();
                                     if let Some(menu) = this.context_menu.as_mut() {
                                         menu.reaction_picker = true;
                                     }
@@ -170,7 +175,10 @@ impl ChatView {
                     styled_menu_row!(window, cx, "mm-reply", REPLY_SVG, "Reply", muted_text, text_color, hover_bg)
                         .on_mouse_down(MouseButton::Left, cx.listener({
                             let m = msg_obj.clone();
-                            move |this, _, window, cx| this.start_reply(m.clone(), window, cx)
+                            move |this, _, window, cx| {
+                                cx.stop_propagation();
+                                this.start_reply(m.clone(), window, cx);
+                            }
                         })),
                 );
 
@@ -178,6 +186,7 @@ impl ChatView {
                 card = card.child(
                     styled_menu_row!(window, cx, "mm-react", SMILE_SVG, "React", muted_text, text_color, hover_bg)
                         .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                            cx.stop_propagation();
                             if let Some(menu) = this.context_menu.as_mut() {
                                 menu.reaction_picker = true;
                             }
@@ -190,7 +199,10 @@ impl ChatView {
                         styled_menu_row!(window, cx, "mm-viewed-by", EYE_SVG, "Message info", muted_text, text_color, hover_bg)
                             .on_mouse_down(MouseButton::Left, cx.listener({
                                 let message = msg_obj.clone();
-                                move |this, _, _, cx| this.open_viewed_by(message.clone(), cx)
+                                move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    this.open_viewed_by(message.clone(), cx);
+                                }
                             })),
                     );
                 }
@@ -200,7 +212,10 @@ impl ChatView {
                     styled_menu_row!(window, cx, "mm-select", CHECK_SVG, "Select", muted_text, text_color, hover_bg)
                         .on_mouse_down(MouseButton::Left, cx.listener({
                             let mid = msg_obj.id.clone();
-                            move |this, _, _, cx| this.enter_select_mode(Some(mid.clone()), cx)
+                            move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.enter_select_mode(Some(mid.clone()), cx);
+                            }
                         })),
                 );
 
@@ -210,7 +225,10 @@ impl ChatView {
                         .on_mouse_down(MouseButton::Left, cx.listener({
                             let m = msg_obj.clone();
                             let cid = chat_id.clone();
-                            move |this, _, _, cx| this.open_forward(cid.clone(), m.clone(), cx)
+                            move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.open_forward(cid.clone(), m.clone(), cx);
+                            }
                         })),
                 );
 
@@ -220,11 +238,15 @@ impl ChatView {
                         styled_menu_row!(window, cx, "mm-pin", PIN_SVG, "Unpin", muted_text, text_color, hover_bg)
                             .on_mouse_down(MouseButton::Left, cx.listener({
                                 let m = msg_obj.clone();
-                                move |this, _, _, cx| this.set_message_pinned(m.clone(), false, 0, cx)
+                                move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    this.set_message_pinned(m.clone(), false, 0, cx);
+                                }
                             }))
                     } else {
                         styled_menu_row!(window, cx, "mm-pin", PIN_SVG, "Pin", muted_text, text_color, hover_bg)
                             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                                cx.stop_propagation();
                                 if let Some(menu) = this.context_menu.as_mut() {
                                     menu.pin_picker = true;
                                 }
@@ -244,7 +266,10 @@ impl ChatView {
                         )
                         .on_mouse_down(MouseButton::Left, cx.listener({
                             let m = msg_obj.clone();
-                            move |this, _, _, cx| this.toggle_star(m.clone(), cx)
+                            move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.toggle_star(m.clone(), cx);
+                            }
                         })),
                     );
                 }
@@ -255,7 +280,10 @@ impl ChatView {
                         styled_menu_row!(window, cx, "mm-copy", COPY_SVG, "Copy", muted_text, text_color, hover_bg)
                             .on_mouse_down(MouseButton::Left, cx.listener({
                                 let text = msg_content.clone();
-                                move |this, _, _, cx| this.copy_message_text(text.clone(), cx)
+                                move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    this.copy_message_text(text.clone(), cx);
+                                }
                             })),
                     );
                 }
@@ -267,6 +295,7 @@ impl ChatView {
                             .on_mouse_down(MouseButton::Left, cx.listener({
                                 let url = media_full_url.clone();
                                 move |this, _, _, cx| {
+                                    cx.stop_propagation();
                                     this.context_menu = None;
                                     Self::copy_image(url.clone(), cx);
                                     cx.notify();
@@ -281,7 +310,10 @@ impl ChatView {
                         styled_menu_row!(window, cx, "mm-save", DOWNLOAD_SVG, "Save as…", muted_text, text_color, hover_bg)
                             .on_mouse_down(MouseButton::Left, cx.listener({
                                 let m = msg_obj.clone();
-                                move |this, _, _, cx| this.save_message_media(&m, cx)
+                                move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    this.save_message_media(&m, cx);
+                                }
                             })),
                     );
                 }
@@ -290,7 +322,10 @@ impl ChatView {
                         styled_menu_row!(window, cx, "mm-fav", STICKER_SVG, "Add to favourites", muted_text, text_color, hover_bg)
                             .on_mouse_down(MouseButton::Left, cx.listener({
                                 let m = msg_obj.clone();
-                                move |this, _, _, cx| this.favorite_message_sticker(&m, cx)
+                                move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    this.favorite_message_sticker(&m, cx);
+                                }
                             })),
                     );
                 }
@@ -303,7 +338,10 @@ impl ChatView {
                         styled_menu_row!(window, cx, "mm-edit", EDIT_SVG, "Edit", muted_text, text_color, hover_bg)
                             .on_mouse_down(MouseButton::Left, cx.listener({
                                 let m = msg_obj.clone();
-                                move |this, _, window, cx| this.start_edit(m.clone(), window, cx)
+                                move |this, _, window, cx| {
+                                    cx.stop_propagation();
+                                    this.start_edit(m.clone(), window, cx);
+                                }
                             })),
                     );
                 }
@@ -317,7 +355,10 @@ impl ChatView {
                             .on_mouse_down(MouseButton::Left, cx.listener({
                                 let cid = chat_id.clone();
                                 let message = msg_obj.clone();
-                                move |this, _, _, cx| this.open_delete_message_dialog(cid.clone(), vec![message.clone()], cx)
+                                move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    this.open_delete_message_dialog(cid.clone(), vec![message.clone()], cx);
+                                }
                             })),
                     );
                 }
@@ -326,33 +367,29 @@ impl ChatView {
             let menu = v_flex()
                 .gap_2()
                 .items_start()
-                .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                    this.context_menu = None;
-                    cx.notify();
-                }))
                 .children(pill)
                 .child(card);
 
-            Some(
-                deferred(anchored().child(
-                    div()
-                        .id("context-menu-backdrop")
-                        .w(window.bounds().size.width)
-                        .h(window.bounds().size.height)
-                        .child(
-                            gpui_base::Positioner::corner(Anchor::TopLeft, menu_pos)
-                                .margin(px(8.0))
-                                .occlude()
-                                .child(menu.with_animation(
-                                    "message-context-menu-in",
-                                    Animation::new(std::time::Duration::from_millis(140))
-                                        .with_easing(|d| 1.0 - (1.0 - d).powi(5)),
-                                    move |el, delta| el.opacity(delta),
-                                )),
-                        ),
-                ))
-                .with_priority(gpui_base::POPUP_PRIORITY),
-            )
+            let entity = cx.entity().downgrade();
+            Some(crate::components::overlay::positioned_overlay_layer(
+                "context-menu-backdrop",
+                crate::components::overlay::CONTEXT_MENU_PRIORITY,
+                Anchor::TopLeft,
+                menu_pos,
+                px(8.0),
+                move |_, cx| {
+                    let _ = entity.update(cx, |this, cx| {
+                        this.context_menu = None;
+                        cx.notify();
+                    });
+                },
+                menu.with_animation(
+                    "message-context-menu-in",
+                    Animation::new(std::time::Duration::from_millis(140))
+                        .with_easing(|d| 1.0 - (1.0 - d).powi(5)),
+                    move |el, delta| el.opacity(delta),
+                ),
+            ))
         } else {
             None
         }

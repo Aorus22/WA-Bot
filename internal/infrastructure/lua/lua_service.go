@@ -217,6 +217,12 @@ func (s *LuaService) newLuaState(ctx context.Context) *lua.LState {
 	// Inject core functions
 	L.SetGlobal("send_text", L.NewFunction(s.luaSendText))
 	L.SetGlobal("send_buttons", L.NewFunction(s.luaSendButtons))
+	L.SetGlobal("send_cta_url", L.NewFunction(s.luaSendCTAURL))
+	L.SetGlobal("send_cta_copy", L.NewFunction(s.luaSendCTACopy))
+	L.SetGlobal("send_cta", L.NewFunction(s.luaSendCTA))
+	L.SetGlobal("send_list", L.NewFunction(s.luaSendList))
+	L.SetGlobal("send_carousel", L.NewFunction(s.luaSendCarousel))
+	L.SetGlobal("send_album", L.NewFunction(s.luaSendAlbum))
 	L.SetGlobal("send_sticker", L.NewFunction(s.luaSendSticker))
 	L.SetGlobal("send_media", L.NewFunction(s.luaSendMedia))
 	L.SetGlobal("fetch", L.NewFunction(s.luaFetch))
@@ -374,6 +380,274 @@ func (s *LuaService) luaSendButtons(L *lua.LState) int {
 
 	_, err := s.waClient.SendButtons(context.Background(), target, body, footer, buttons, true)
 	if err != nil {
+		L.Push(lua.LString(err.Error()))
+		return 1
+	}
+	return 0
+}
+
+func luaTableStr(t *lua.LTable, keys ...string) string {
+	for _, k := range keys {
+		if v := t.RawGetString(k); v != lua.LNil {
+			if s := strings.TrimSpace(v.String()); s != "" {
+				return s
+			}
+		}
+	}
+	return ""
+}
+
+func (s *LuaService) loadMediaSource(urlOrPath string) ([]byte, string, error) {
+	u := strings.TrimSpace(urlOrPath)
+	if u == "" {
+		return nil, "", fmt.Errorf("empty media source")
+	}
+	if strings.HasPrefix(u, "http://") || strings.HasPrefix(u, "https://") {
+		resp, err := http.Get(u) //nolint:gosec
+		if err != nil {
+			return nil, "", err
+		}
+		defer resp.Body.Close()
+		data, err := io.ReadAll(resp.Body)
+		if err != nil {
+			return nil, "", err
+		}
+		mType := "image"
+		if strings.HasPrefix(resp.Header.Get("Content-Type"), "video/") {
+			mType = "video"
+		}
+		return data, mType, nil
+	}
+	rc, err := s.storage.Get(context.Background(), strings.TrimPrefix(u, "/media/"))
+	if err != nil {
+		return nil, "", err
+	}
+	defer rc.Close()
+	data, err := io.ReadAll(rc)
+	if err != nil {
+		return nil, "", err
+	}
+	mType := "image"
+	low := strings.ToLower(u)
+	if strings.HasSuffix(low, ".mp4") || strings.HasSuffix(low, ".mov") || strings.HasSuffix(low, ".webm") || strings.HasPrefix(http.DetectContentType(data), "video/") {
+		mType = "video"
+	}
+	return data, mType, nil
+}
+
+func (s *LuaService) luaSendCTAURL(L *lua.LState) int {
+	target := L.CheckString(1)
+	body := L.CheckString(2)
+	text := L.CheckString(3)
+	url := L.CheckString(4)
+	footer := L.OptString(5, "")
+	if _, err := s.waClient.SendCTAURL(context.Background(), target, body, footer, text, url, true); err != nil {
+		L.Push(lua.LString(err.Error()))
+		return 1
+	}
+	return 0
+}
+
+func (s *LuaService) luaSendCTACopy(L *lua.LState) int {
+	target := L.CheckString(1)
+	body := L.CheckString(2)
+	text := L.CheckString(3)
+	copyCode := L.CheckString(4)
+	footer := L.OptString(5, "")
+	if _, err := s.waClient.SendCTACopy(context.Background(), target, body, footer, text, copyCode, true); err != nil {
+		L.Push(lua.LString(err.Error()))
+		return 1
+	}
+	return 0
+}
+
+func (s *LuaService) luaSendCTA(L *lua.LState) int {
+	target := L.CheckString(1)
+	body := L.CheckString(2)
+	btnTable := L.CheckTable(3)
+	footer := L.OptString(4, "")
+
+	var buttons []whatsapp.CTAButton
+	btnTable.ForEach(func(_, val lua.LValue) {
+		tbl, ok := val.(*lua.LTable)
+		if !ok {
+			return
+		}
+		bType := luaTableStr(tbl, "type")
+		if bType == "" {
+			if luaTableStr(tbl, "url") != "" {
+				bType = "cta_url"
+			} else if luaTableStr(tbl, "copy_code", "copyCode") != "" {
+				bType = "cta_copy"
+			}
+		}
+		buttons = append(buttons, whatsapp.CTAButton{
+			Type:     bType,
+			Text:     luaTableStr(tbl, "text", "display_text"),
+			URL:      luaTableStr(tbl, "url"),
+			CopyCode: luaTableStr(tbl, "copy_code", "copyCode"),
+		})
+	})
+
+	if _, err := s.waClient.SendCTA(context.Background(), target, body, footer, buttons, true); err != nil {
+		L.Push(lua.LString(err.Error()))
+		return 1
+	}
+	return 0
+}
+
+func (s *LuaService) luaSendList(L *lua.LState) int {
+	target := L.CheckString(1)
+	body := L.CheckString(2)
+	buttonText := L.CheckString(3)
+	secTable := L.CheckTable(4)
+	footer := L.OptString(5, "")
+
+	var sections []whatsapp.InteractiveSectionInput
+	secTable.ForEach(func(_, val lua.LValue) {
+		tbl, ok := val.(*lua.LTable)
+		if !ok {
+			return
+		}
+		sec := whatsapp.InteractiveSectionInput{
+			Title: luaTableStr(tbl, "title"),
+		}
+		if rowsTbl, ok := tbl.RawGetString("rows").(*lua.LTable); ok {
+			rowsTbl.ForEach(func(_, rVal lua.LValue) {
+				if rTbl, ok := rVal.(*lua.LTable); ok {
+					sec.Rows = append(sec.Rows, whatsapp.InteractiveRowInput{
+						ID:          luaTableStr(rTbl, "id"),
+						Title:       luaTableStr(rTbl, "title", "text"),
+						Description: luaTableStr(rTbl, "description", "desc"),
+					})
+				}
+			})
+		}
+		sections = append(sections, sec)
+	})
+
+	if _, err := s.waClient.SendList(context.Background(), target, body, footer, buttonText, sections, true); err != nil {
+		L.Push(lua.LString(err.Error()))
+		return 1
+	}
+	return 0
+}
+
+func (s *LuaService) luaSendCarousel(L *lua.LState) int {
+	target := L.CheckString(1)
+	body := L.CheckString(2)
+	cardsTable := L.CheckTable(3)
+	footer := L.OptString(4, "")
+
+	var cards []whatsapp.InteractiveCardInput
+	var loadErr error
+	cardsTable.ForEach(func(_, val lua.LValue) {
+		if loadErr != nil {
+			return
+		}
+		tbl, ok := val.(*lua.LTable)
+		if !ok {
+			return
+		}
+		card := whatsapp.InteractiveCardInput{
+			Title:    luaTableStr(tbl, "title"),
+			Body:     luaTableStr(tbl, "body"),
+			Footer:   luaTableStr(tbl, "footer"),
+			MediaURL: luaTableStr(tbl, "media", "media_url", "mediaUrl", "image", "video"),
+		}
+		if card.MediaURL != "" {
+			data, detectedType, err := s.loadMediaSource(card.MediaURL)
+			if err != nil {
+				loadErr = err
+				return
+			}
+			card.MediaData = data
+			card.MediaType = luaTableStr(tbl, "media_type", "mediaType", "type")
+			if card.MediaType == "" {
+				card.MediaType = detectedType
+			}
+		}
+		if btnsTbl, ok := tbl.RawGetString("buttons").(*lua.LTable); ok {
+			btnsTbl.ForEach(func(_, bVal lua.LValue) {
+				if bTbl, ok := bVal.(*lua.LTable); ok {
+					bType := luaTableStr(bTbl, "type")
+					if bType == "" {
+						if luaTableStr(bTbl, "url") != "" {
+							bType = "cta_url"
+						} else if luaTableStr(bTbl, "copy_code", "copyCode") != "" {
+							bType = "cta_copy"
+						} else {
+							bType = "quick_reply"
+						}
+					}
+					card.Buttons = append(card.Buttons, whatsapp.InteractiveCardButtonInput{
+						Type:     bType,
+						ID:       luaTableStr(bTbl, "id"),
+						Text:     luaTableStr(bTbl, "text", "display_text"),
+						URL:      luaTableStr(bTbl, "url"),
+						CopyCode: luaTableStr(bTbl, "copy_code", "copyCode"),
+					})
+				}
+			})
+		}
+		cards = append(cards, card)
+	})
+	if loadErr != nil {
+		L.Push(lua.LString(loadErr.Error()))
+		return 1
+	}
+
+	if _, err := s.waClient.SendCarousel(context.Background(), target, body, footer, cards, true); err != nil {
+		L.Push(lua.LString(err.Error()))
+		return 1
+	}
+	return 0
+}
+
+func (s *LuaService) luaSendAlbum(L *lua.LState) int {
+	target := L.CheckString(1)
+	itemsTable := L.CheckTable(2)
+	caption := L.OptString(3, "")
+
+	var items []whatsapp.AlbumMediaInput
+	var loadErr error
+	itemsTable.ForEach(func(_, val lua.LValue) {
+		if loadErr != nil {
+			return
+		}
+		var pathStr, mType, itemCap string
+		switch v := val.(type) {
+		case lua.LString:
+			pathStr = string(v)
+		case *lua.LTable:
+			pathStr = luaTableStr(v, "path", "url", "mediaUrl", "media")
+			mType = luaTableStr(v, "type", "mediaType")
+			itemCap = luaTableStr(v, "caption")
+		}
+		if strings.TrimSpace(pathStr) == "" {
+			return
+		}
+		data, detectedType, err := s.loadMediaSource(pathStr)
+		if err != nil {
+			loadErr = err
+			return
+		}
+		if mType == "" {
+			mType = detectedType
+		}
+		items = append(items, whatsapp.AlbumMediaInput{
+			MediaType: mType,
+			Data:      data,
+			MediaURL:  pathStr,
+			Caption:   itemCap,
+		})
+	})
+	if loadErr != nil {
+		L.Push(lua.LString(loadErr.Error()))
+		return 1
+	}
+
+	if _, _, err := s.waClient.SendAlbum(context.Background(), target, items, caption, true); err != nil {
 		L.Push(lua.LString(err.Error()))
 		return 1
 	}
@@ -711,6 +985,45 @@ func (s *LuaService) TestTrigger(ctx context.Context, pattern, script, message s
 		target := L.CheckString(1)
 		msg := L.CheckString(2)
 		actions = append(actions, fmt.Sprintf("Action: send_buttons(to: %s, msg: %s)", target, msg))
+		return 0
+	}))
+	L.SetGlobal("send_cta_url", L.NewFunction(func(L *lua.LState) int {
+		target := L.CheckString(1)
+		msg := L.CheckString(2)
+		url := L.OptString(4, "")
+		actions = append(actions, fmt.Sprintf("Action: send_cta_url(to: %s, msg: %s, url: %s)", target, msg, url))
+		return 0
+	}))
+	L.SetGlobal("send_cta_copy", L.NewFunction(func(L *lua.LState) int {
+		target := L.CheckString(1)
+		msg := L.CheckString(2)
+		code := L.OptString(4, "")
+		actions = append(actions, fmt.Sprintf("Action: send_cta_copy(to: %s, msg: %s, copy_code: %s)", target, msg, code))
+		return 0
+	}))
+	L.SetGlobal("send_cta", L.NewFunction(func(L *lua.LState) int {
+		target := L.CheckString(1)
+		msg := L.CheckString(2)
+		actions = append(actions, fmt.Sprintf("Action: send_cta(to: %s, msg: %s)", target, msg))
+		return 0
+	}))
+	L.SetGlobal("send_list", L.NewFunction(func(L *lua.LState) int {
+		target := L.CheckString(1)
+		msg := L.CheckString(2)
+		btn := L.OptString(3, "")
+		actions = append(actions, fmt.Sprintf("Action: send_list(to: %s, msg: %s, button: %s)", target, msg, btn))
+		return 0
+	}))
+	L.SetGlobal("send_carousel", L.NewFunction(func(L *lua.LState) int {
+		target := L.CheckString(1)
+		msg := L.CheckString(2)
+		actions = append(actions, fmt.Sprintf("Action: send_carousel(to: %s, msg: %s)", target, msg))
+		return 0
+	}))
+	L.SetGlobal("send_album", L.NewFunction(func(L *lua.LState) int {
+		target := L.CheckString(1)
+		capText := L.OptString(3, "")
+		actions = append(actions, fmt.Sprintf("Action: send_album(to: %s, caption: %s)", target, capText))
 		return 0
 	}))
 	L.SetGlobal("send_sticker", L.NewFunction(func(L *lua.LState) int {

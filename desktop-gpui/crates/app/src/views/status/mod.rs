@@ -368,7 +368,6 @@ impl Render for StatusView {
         } else {
             surface.sidebar_backdrop
         };
-        let dialog_bg = surface.dialog;
         let text_color = theme.foreground;
         let muted_text = theme.muted_foreground;
         let bg_color = theme.background;
@@ -991,22 +990,42 @@ impl Render for StatusView {
                         )
                     }),
             )
-            // --- Status Composer Modal ---
-            .children(if self.composer_open {
-                let current_bg = argb_to_rgb(self.composer_bg);
-                let is_posting = self.is_posting;
+    }
+}
 
-                Some(crate::components::motion::modal_in(
-                    div()
-                        .absolute()
-                        .occlude()
-                        .inset_0()
-                        .bg(surface.scrim)
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(
+impl StatusView {
+    pub(crate) fn render_global_overlays(
+        &mut self,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let mut overlays = Vec::new();
+        if self.composer_open {
+            let theme = cx.app_theme();
+            let shape = cx.shape();
+            let surface = cx.surface();
+            let dialog_bg = surface.dialog;
+            let text_color = theme.foreground;
+            let muted_text = theme.muted_foreground;
+            let current_bg = argb_to_rgb(self.composer_bg);
+            let is_posting = self.is_posting;
+
+            overlays.push(crate::components::overlay::modal_layer(
+                crate::components::motion::modal_in(
+                    crate::components::overlay::swallow_overlay_events(
+                        div()
+                            .id("status-composer-backdrop")
+                            .absolute()
+                            .inset_0()
+                            .bg(surface.scrim)
+                            .flex()
+                            .items_center()
+                            .justify_center(),
+                    )
+                    .child(
+                        crate::components::overlay::swallow_overlay_events(
                             v_flex()
+                                .id("status-composer-card")
                                 .w(px(420.0))
                                 .p_5()
                                 .rounded_2xl()
@@ -1016,128 +1035,131 @@ impl Render for StatusView {
                                 .border_color(surface.border)
                                 .when(!shape.styled, |dialog| dialog.shadow_2xl())
                                 .when(shape.styled && !shape.winui, |dialog| dialog.shadow_md())
-                            .when(shape.winui, |dialog| dialog.shadow(crate::theme::shape::dialog_shadow()))
-                                .gap_4()
-                                // Header
+                                .when(shape.winui, |dialog| dialog.shadow(crate::theme::shape::dialog_shadow()))
+                                .gap_4(),
+                        )
+                        // Header
+                        .child(
+                            h_flex()
+                                .justify_between()
+                                .items_center()
                                 .child(
-                                    h_flex()
-                                        .justify_between()
-                                        .items_center()
-                                        .child(
-                                            div()
-                                                .text_lg()
-                                                .font_weight(FontWeight::BOLD)
-                                                .text_color(text_color)
-                                                .child("New status"),
-                                        )
-                                        .child(
-                                            div()
-                                                .cursor_pointer()
-                                                .p_1()
-                                                .rounded(px(shape.radius_button))
-                                                .hover(|s| s.bg(theme.muted.opacity(0.5)))
-                                                .child(svg().data(X_SVG).size(px(16.0)).text_color(muted_text))
-                                                .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
-                                                    this.composer_open = false;
-                                                    cx.notify();
-                                                })),
-                                        ),
+                                    div()
+                                        .text_lg()
+                                        .font_weight(FontWeight::BOLD)
+                                        .text_color(text_color)
+                                        .child("New status"),
                                 )
-                                // Colored Textarea Preview Box
                                 .child(
-                                    v_flex()
-                                        .h(px(160.0))
-                                        .p_4()
+                                    div()
+                                        .cursor_pointer()
+                                        .p_1()
+                                        .rounded(px(shape.radius_button))
+                                        .hover(|s| s.bg(theme.muted.opacity(0.5)))
+                                        .child(svg().data(X_SVG).size(px(16.0)).text_color(muted_text))
+                                        .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                                            cx.stop_propagation();
+                                            this.composer_open = false;
+                                            cx.notify();
+                                        })),
+                                ),
+                        )
+                        // Colored Textarea Preview Box
+                        .child(
+                            v_flex()
+                                .h(px(160.0))
+                                .p_4()
+                                .rounded_xl()
+                                .bg(current_bg)
+                                .items_center()
+                                .justify_center()
+                                .cursor_text()
+                                .children(self.composer_field.as_ref().map(|field| {
+                                    field
+                                        .element()
+                                        .w_full()
+                                        .h_full()
+                                        .text_lg()
+                                        .text_color(rgb(0xffffff))
+                                })),
+                        )
+                        // Background Color Swatches
+                        .child(
+                            h_flex()
+                                .gap_2()
+                                .items_center()
+                                .children(BACKGROUNDS.iter().map(|&color| {
+                                    let is_selected = self.composer_bg == color;
+                                    div()
+                                        .cursor_pointer()
+                                        .w(px(28.0))
+                                        .h(px(28.0))
+                                        .rounded_full()
+                                        .bg(argb_to_rgb(color))
+                                        .border_2()
+                                        .border_color(if is_selected {
+                                            theme.primary
+                                        } else {
+                                            rgba(0x00000000).into()
+                                        })
+                                        .hover(|s| s.opacity(0.85))
+                                        .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                                            cx.stop_propagation();
+                                            this.composer_bg = color;
+                                            cx.notify();
+                                        }))
+                                })),
+                        )
+                        // Footer Actions
+                        .child(
+                            h_flex()
+                                .justify_end()
+                                .gap_2()
+                                .pt_2()
+                                .child(
+                                    div()
+                                        .cursor_pointer()
+                                        .px_4()
+                                        .py_2()
                                         .rounded_xl()
-                                        .bg(current_bg)
-                                        .items_center()
-                                        .justify_center()
-                                        .cursor_text()
-                                        .children(self.composer_field.as_ref().map(|field| {
-                                            field
-                                                .element()
-                                                .w_full()
-                                                .h_full()
-                                                .text_lg()
-                                                .text_color(rgb(0xffffff))
+                                        .text_sm()
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(text_color)
+                                        .hover(|s| s.bg(theme.muted.opacity(0.5)))
+                                        .child("Cancel")
+                                        .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                                            cx.stop_propagation();
+                                            this.composer_open = false;
+                                            cx.notify();
                                         })),
                                 )
-                                // Background Color Swatches
                                 .child(
-                                    h_flex()
-                                        .gap_2()
-                                        .items_center()
-                                        .children(BACKGROUNDS.iter().map(|&color| {
-                                            let is_selected = self.composer_bg == color;
-                                            div()
-                                                .cursor_pointer()
-                                                .w(px(28.0))
-                                                .h(px(28.0))
-                                                .rounded_full()
-                                                .bg(argb_to_rgb(color))
-                                                .border_2()
-                                                .border_color(if is_selected {
-                                                    theme.primary
-                                                } else {
-                                                    rgba(0x00000000).into()
-                                                })
-                                                .hover(|s| s.opacity(0.85))
-                                                .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
-                                                    this.composer_bg = color;
-                                                    cx.notify();
-                                                }))
+                                    div()
+                                        .cursor_pointer()
+                                        .px_5()
+                                        .py_2()
+                                        .rounded_xl()
+                                        .bg(if is_posting || self.composer_text.trim().is_empty() {
+                                            theme.primary.opacity(0.5)
+                                        } else {
+                                            theme.primary
+                                        })
+                                        .text_color(theme.primary_foreground)
+                                        .text_sm()
+                                        .font_weight(FontWeight::BOLD)
+                                        .hover(|s| s.opacity(0.9))
+                                        .child(if is_posting { "Posting…" } else { "Post" })
+                                        .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                                            cx.stop_propagation();
+                                            this.post_status(cx);
                                         })),
-                                )
-                                // Footer Actions
-                                .child(
-                                    h_flex()
-                                        .justify_end()
-                                        .gap_2()
-                                        .pt_2()
-                                        .child(
-                                            div()
-                                                .cursor_pointer()
-                                                .px_4()
-                                                .py_2()
-                                                .rounded_xl()
-                                                .text_sm()
-                                                .font_weight(FontWeight::MEDIUM)
-                                                .text_color(text_color)
-                                                .hover(|s| s.bg(theme.muted.opacity(0.5)))
-                                                .child("Cancel")
-                                                .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
-                                                    this.composer_open = false;
-                                                    cx.notify();
-                                                })),
-                                        )
-                                        .child(
-                                            div()
-                                                .cursor_pointer()
-                                                .px_5()
-                                                .py_2()
-                                                .rounded_xl()
-                                                .bg(if is_posting || self.composer_text.trim().is_empty() {
-                                                    theme.primary.opacity(0.5)
-                                                } else {
-                                                    theme.primary
-                                                })
-                                                .text_color(theme.primary_foreground)
-                                                .text_sm()
-                                                .font_weight(FontWeight::BOLD)
-                                                .hover(|s| {
-                                                    s.opacity(0.9)
-                                                })
-                                                .child(if is_posting { "Posting…" } else { "Post" })
-                                                .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
-                                                    this.post_status(cx);
-                                                })),
-                                        ),
                                 ),
                         ),
-                        "status-post-in",
-                    ))
-            } else {
-                None
-            })
+                    ),
+                    "status-post-in",
+                ),
+            ));
+        }
+        overlays
     }
 }

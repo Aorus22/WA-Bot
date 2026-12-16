@@ -1,7 +1,8 @@
 use reqwest::multipart::{Form, Part};
 use crate::client::HttpClient;
-use crate::dto::{GroupCache, IdResult};
+use crate::dto::{GroupCache, IdResult, OptIdResult};
 use crate::error::{ClientError, Result};
+use crate::interactive::urlencoding;
 
 #[derive(Debug, Clone, Default)]
 pub struct SendMediaOptions {
@@ -202,6 +203,38 @@ impl HttpClient {
             });
         }
         let parsed = resp.json::<IdResult>().await?;
+        Ok(parsed)
+    }
+
+    pub async fn send_album(
+        &self,
+        chat_id: &str,
+        files: Vec<(String, Vec<u8>, Option<String>)>,
+        caption: Option<&str>,
+    ) -> Result<OptIdResult> {
+        let url = format!("{}/chats/{}/album", self.base_url(), urlencoding(chat_id));
+        let mut form = Form::new();
+        if let Some(c) = caption.filter(|s| !s.trim().is_empty()) {
+            form = form.text("caption", c.to_string());
+        }
+        for (file_name, bytes, mime_type) in files {
+            let part = Part::bytes(bytes).file_name(file_name);
+            let part = if let Some(mime) = mime_type {
+                part.mime_str(&mime).unwrap_or_else(|_| Part::bytes(Vec::new()))
+            } else {
+                part
+            };
+            form = form.part("files", part);
+        }
+        let resp = self.client().post(url).multipart(form).send().await?;
+        if !resp.status().is_success() {
+            let error_text = resp.text().await.unwrap_or_default();
+            return Err(ClientError::Api {
+                status: reqwest::StatusCode::INTERNAL_SERVER_ERROR,
+                message: error_text,
+            });
+        }
+        let parsed = resp.json::<OptIdResult>().await?;
         Ok(parsed)
     }
 }

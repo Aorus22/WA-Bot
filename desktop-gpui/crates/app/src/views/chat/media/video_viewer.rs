@@ -83,7 +83,7 @@ impl ChatView {
         cx.notify();
     }
 
-    pub fn close_video(&mut self, window: Option<&mut Window>, cx: &mut Context<Self>) {
+    pub(crate) fn close_video_preserving_album(&mut self, window: Option<&mut Window>, cx: &mut Context<Self>) {
         if let Some(video) = self.video_view.take() {
             if let Some(frame) = video.frame {
                 cx.drop_image(frame, window);
@@ -94,6 +94,11 @@ impl ChatView {
                 TOKIO_RT.spawn_blocking(move || drop(player));
             }
         }
+    }
+
+    pub fn close_video(&mut self, window: Option<&mut Window>, cx: &mut Context<Self>) {
+        self.close_video_preserving_album(window, cx);
+        self.preview_album_items = None;
         cx.notify();
     }
 
@@ -293,6 +298,12 @@ impl ChatView {
                 cx.stop_propagation();
             }),
         ));
+        let album_nav = self
+            .preview_album_items
+            .as_ref()
+            .filter(|(_, items, _)| items.len() > 1)
+            .map(|(_, items, idx)| (*idx, items.len()));
+
         let toolbar = h_flex()
             .absolute()
             .top_0()
@@ -303,10 +314,19 @@ impl ChatView {
             // The window controls sit over the top right corner.
             .pr(px(crate::components::titlebar::controls_room(cx) + 8.0))
             .items_center()
-            .justify_end()
+            .justify_between()
             .bg(rgba(0x0b141acc))
             .occlude()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(icon)
+                    .child(match album_nav {
+                        Some((i, total)) => format!("{} / {}", i + 1, total),
+                        None => String::new(),
+                    }),
+            )
             .child(crate::components::titlebar::drag_area())
             .child(actions);
 
@@ -391,7 +411,7 @@ impl ChatView {
             _ => None,
         };
 
-        let overlay_el = div()
+        let mut overlay_el = div()
             .id("video-viewer")
             .absolute()
             .occlude()
@@ -412,8 +432,15 @@ impl ChatView {
             }))
             // A click beside the video closes the viewer, like the image viewer.
             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| {
+                cx.stop_propagation();
                 this.close_video(Some(window), cx);
             }))
+            .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+            .on_mouse_down(MouseButton::Middle, |_, _, cx| cx.stop_propagation())
+            .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_mouse_up(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+            .on_mouse_up(MouseButton::Middle, |_, _, cx| cx.stop_propagation())
+            .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
             .child({
                 let cell = overlay_cell.clone();
                 canvas(
@@ -456,6 +483,48 @@ impl ChatView {
             .child(toolbar)
             .child(controls);
 
-        Some(crate::components::motion::fade_in(overlay_el, "video-viewer-in", 180).into_any_element())
+        if let Some((i, total)) = album_nav {
+            let oy = PREVIEW_TOOLBAR_H + 8.0 + area_h / 2.0;
+            let side = |id: &'static str, icon_data: &'static [u8], left_side: bool| {
+                let b = div()
+                    .id(id)
+                    .absolute()
+                    .top(px(oy - 20.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .w(px(40.0))
+                    .h(px(40.0))
+                    .rounded_full()
+                    .bg(rgba(0x0b141acc))
+                    .cursor_pointer()
+                    .occlude()
+                    .hover(move |s| s.bg(btn_hover))
+                    .child(svg().data(icon_data).size(px(20.0)).text_color(icon));
+                if left_side { b.left(px(12.0)) } else { b.right(px(12.0)) }
+            };
+            if i > 0 {
+                overlay_el = overlay_el.child(side("vv-prev", CHEVRON_LEFT_SVG, true).on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| {
+                        this.step_preview(-1, cx);
+                        cx.stop_propagation();
+                    }),
+                ));
+            }
+            if i + 1 < total {
+                overlay_el = overlay_el.child(side("vv-next", CHEVRON_RIGHT_SVG, false).on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| {
+                        this.step_preview(1, cx);
+                        cx.stop_propagation();
+                    }),
+                ));
+            }
+        }
+
+        Some(crate::components::overlay::modal_layer(
+            crate::components::motion::fade_in(overlay_el, "video-viewer-in", 180),
+        ))
     }
 }

@@ -485,6 +485,26 @@ impl ChatStore {
                     None => false,
                 }
             }
+            WsEvent::AlbumUpdate { chat_id, message_id, content, payload } => {
+                let extra = payload
+                    .get("extra")
+                    .and_then(|v| serde_json::from_value::<wabot_backend_client::dto::MessageExtra>(v.clone()).ok());
+                match extra {
+                    Some(extra) => {
+                        let next_content = content.clone();
+                        self.patch_message(chat_id, message_id, move |m| {
+                            m.extra = Some(extra);
+                            if let Some(ref c) = next_content {
+                                if !c.is_empty() {
+                                    m.content = c.clone();
+                                }
+                            }
+                        });
+                        true
+                    }
+                    None => false,
+                }
+            }
             WsEvent::NewMessage(msg) => {
                 let chat_id = msg.chat_id.clone();
                 // Only what others send is unread; the echo of my own message

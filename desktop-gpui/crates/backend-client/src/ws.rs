@@ -62,6 +62,12 @@ pub enum WsEvent {
         message_id: String,
         payload: serde_json::Value,
     },
+    AlbumUpdate {
+        chat_id: String,
+        message_id: String,
+        content: Option<String>,
+        payload: serde_json::Value,
+    },
     ChatState(ChatState),
     ChatNameUpdate {
         chat_id: String,
@@ -268,6 +274,27 @@ impl WsMessage {
                     .and_then(|v| v.as_str())
                     .unwrap_or_default()
                     .to_string(),
+                payload: self.payload.clone(),
+            },
+            "album_update" => WsEvent::AlbumUpdate {
+                chat_id: self
+                    .payload
+                    .get("chatId")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default()
+                    .to_string(),
+                message_id: self
+                    .payload
+                    .get("id")
+                    .or_else(|| self.payload.get("messageId"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default()
+                    .to_string(),
+                content: self
+                    .payload
+                    .get("content")
+                    .and_then(|v| v.as_str())
+                    .map(String::from),
                 payload: self.payload.clone(),
             },
             "chat_state" => {

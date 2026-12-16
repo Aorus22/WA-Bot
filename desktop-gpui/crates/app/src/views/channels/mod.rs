@@ -468,7 +468,6 @@ impl Render for ChannelsView {
         } else {
             surface.sidebar_backdrop
         };
-        let dialog_bg = surface.dialog;
         let text_color = theme.foreground;
         let muted_text = theme.muted_foreground;
         let card_bg = surface.card;
@@ -1147,22 +1146,47 @@ impl Render for ChannelsView {
                         )
                     }),
             )
-            // --- Discover / Find Channel Dialog ---
-            .children(if self.is_discover_open {
-                let is_busy = self.is_discovering;
-                let preview = self.discover_preview.clone();
+    }
+}
 
-                Some(crate::components::motion::modal_in(
-                    div()
-                        .absolute()
-                        .occlude()
-                        .inset_0()
-                        .bg(surface.scrim)
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(
+impl ChannelsView {
+    pub(crate) fn render_global_overlays(
+        &mut self,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let mut overlays = Vec::new();
+        if !self.is_discover_open && !self.confirm_unfollow {
+            return overlays;
+        }
+        let theme = cx.app_theme();
+        let shape = cx.shape();
+        let surface = cx.surface();
+        let border_color = theme.border;
+        let dialog_bg = surface.dialog;
+        let text_color = theme.foreground;
+        let muted_text = theme.muted_foreground;
+
+        if self.is_discover_open {
+            let is_busy = self.is_discovering;
+            let preview = self.discover_preview.clone();
+
+            overlays.push(crate::components::overlay::modal_layer(
+                crate::components::motion::modal_in(
+                    crate::components::overlay::swallow_overlay_events(
+                        div()
+                            .id("channels-discover-backdrop")
+                            .absolute()
+                            .inset_0()
+                            .bg(surface.scrim)
+                            .flex()
+                            .items_center()
+                            .justify_center(),
+                    )
+                    .child(
+                        crate::components::overlay::swallow_overlay_events(
                             v_flex()
+                                .id("channels-discover-card")
                                 .w(px(440.0))
                                 .p_5()
                                 .rounded_2xl()
@@ -1172,156 +1196,165 @@ impl Render for ChannelsView {
                                 .border_color(surface.border)
                                 .when(!shape.styled, |dialog| dialog.shadow_2xl())
                                 .when(shape.styled && !shape.winui, |dialog| dialog.shadow_md())
-                            .when(shape.winui, |dialog| dialog.shadow(crate::theme::shape::dialog_shadow()))
-                                .gap_4()
-                                // Header
+                                .when(shape.winui, |dialog| dialog.shadow(crate::theme::shape::dialog_shadow()))
+                                .gap_4(),
+                        )
+                        // Header
+                        .child(
+                            h_flex()
+                                .justify_between()
+                                .items_center()
                                 .child(
-                                    h_flex()
-                                        .justify_between()
-                                        .items_center()
-                                        .child(
-                                            div()
-                                                .text_lg()
-                                                .font_weight(FontWeight::BOLD)
-                                                .text_color(text_color)
-                                                .child("Find channel"),
-                                        )
-                                        .child(
-                                            div()
-                                                .cursor_pointer()
-                                                .p_1()
-                                                .rounded(px(shape.radius_button))
-                                                .hover(|s| s.bg(theme.muted.opacity(0.5)))
-                                                .child(svg().data(X_SVG).size(px(16.0)).text_color(muted_text))
-                                                .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
-                                                    this.is_discover_open = false;
-                                                    cx.notify();
-                                                })),
-                                        ),
+                                    div()
+                                        .text_lg()
+                                        .font_weight(FontWeight::BOLD)
+                                        .text_color(text_color)
+                                        .child("Find channel"),
                                 )
-                                // Link Input Field
-                                .children(self.discover_field.as_ref().map(|field| field.element(&theme, cx.shape(), Some(LINK_SVG))))
-                                // Preview Action Button
                                 .child(
-                                    h_flex()
-                                        .justify_start()
-                                        .child(
-                                            div()
-                                                .cursor_pointer()
-                                                .px_3()
-                                                .py_1p5()
-                                                .rounded_lg()
-                                                .border_1()
-                                                .border_color(border_color)
-                                                .text_xs()
-                                                .font_weight(FontWeight::MEDIUM)
-                                                .text_color(text_color)
-                                                .hover(|s| s.bg(theme.muted.opacity(0.5)))
-                                                .child(if is_busy { "Previewing…" } else { "Preview" })
-                                                .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
-                                                    this.preview_channel(cx);
-                                                })),
-                                        ),
-                                )
-                                // Channel Preview Card
-                                .children(if let Some(p) = preview {
-                                    Some(
-                                        v_flex()
-                                            .p_3()
-                                            .rounded_xl()
-                                            .bg(theme.muted.opacity(0.4))
-                                            .gap_1()
-                                            .child(
-                                                div()
-                                                    .text_sm()
-                                                    .font_weight(FontWeight::BOLD)
-                                                    .text_color(text_color)
-                                                    .child(p.name),
-                                            )
-                                            .child(
-                                                div()
-                                                    .text_xs()
-                                                    .text_color(muted_text)
-                                                    .child(format!("{} subscribers", p.subscribers)),
-                                            )
-                                            .children(if let Some(desc) = p.description {
-                                                Some(
-                                                    div()
-                                                        .mt_1()
-                                                        .text_xs()
-                                                        .text_color(text_color)
-                                                        .child(desc),
-                                                )
-                                            } else {
-                                                None
-                                            }),
+                                    div()
+                                        .cursor_pointer()
+                                        .p_1()
+                                        .rounded(px(shape.radius_button))
+                                        .hover(|s| s.bg(theme.muted.opacity(0.5)))
+                                        .child(svg().data(X_SVG).size(px(16.0)).text_color(muted_text))
+                                        .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                                            cx.stop_propagation();
+                                            this.is_discover_open = false;
+                                            cx.notify();
+                                        })),
+                                ),
+                        )
+                        // Link Input Field
+                        .children(self.discover_field.as_ref().map(|field| field.element(&theme, cx.shape(), Some(LINK_SVG))))
+                        // Preview Action Button
+                        .child(
+                            h_flex()
+                                .justify_start()
+                                .child(
+                                    div()
+                                        .cursor_pointer()
+                                        .px_3()
+                                        .py_1p5()
+                                        .rounded_lg()
+                                        .border_1()
+                                        .border_color(border_color)
+                                        .text_xs()
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(text_color)
+                                        .hover(|s| s.bg(theme.muted.opacity(0.5)))
+                                        .child(if is_busy { "Previewing…" } else { "Preview" })
+                                        .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                                            cx.stop_propagation();
+                                            this.preview_channel(cx);
+                                        })),
+                                ),
+                        )
+                        // Channel Preview Card
+                        .children(if let Some(p) = preview {
+                            Some(
+                                v_flex()
+                                    .p_3()
+                                    .rounded_xl()
+                                    .bg(theme.muted.opacity(0.4))
+                                    .gap_1()
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .font_weight(FontWeight::BOLD)
+                                            .text_color(text_color)
+                                            .child(p.name),
                                     )
-                                } else {
-                                    None
-                                })
-                                // Footer
-                                .child(
-                                    h_flex()
-                                        .justify_end()
-                                        .gap_2()
-                                        .pt_2()
-                                        .child(
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(muted_text)
+                                            .child(format!("{} subscribers", p.subscribers)),
+                                    )
+                                    .children(if let Some(desc) = p.description {
+                                        Some(
                                             div()
-                                                .cursor_pointer()
-                                                .px_4()
-                                                .py_2()
-                                                .rounded_xl()
-                                                .text_sm()
-                                                .font_weight(FontWeight::MEDIUM)
+                                                .mt_1()
+                                                .text_xs()
                                                 .text_color(text_color)
-                                                .hover(|s| s.bg(theme.muted.opacity(0.5)))
-                                                .child("Cancel")
-                                                .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
-                                                    this.is_discover_open = false;
-                                                    cx.notify();
-                                                })),
+                                                .child(desc),
                                         )
-                                        .child(
-                                            div()
-                                                .cursor_pointer()
-                                                .px_5()
-                                                .py_2()
-                                                .rounded_xl()
-                                                .bg(if is_busy || self.discover_link.trim().is_empty() {
-                                                    theme.primary.opacity(0.5)
-                                                } else {
-                                                    theme.primary
-                                                })
-                                                .text_color(theme.primary_foreground)
-                                                .text_sm()
-                                                .font_weight(FontWeight::BOLD)
-                                                .hover(|s| s.opacity(0.9))
-                                                .child("Follow")
-                                                .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
-                                                    this.follow_channel(cx);
-                                                })),
-                                        ),
+                                    } else {
+                                        None
+                                    }),
+                            )
+                        } else {
+                            None
+                        })
+                        // Footer
+                        .child(
+                            h_flex()
+                                .justify_end()
+                                .gap_2()
+                                .pt_2()
+                                .child(
+                                    div()
+                                        .cursor_pointer()
+                                        .px_4()
+                                        .py_2()
+                                        .rounded_xl()
+                                        .text_sm()
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(text_color)
+                                        .hover(|s| s.bg(theme.muted.opacity(0.5)))
+                                        .child("Cancel")
+                                        .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                                            cx.stop_propagation();
+                                            this.is_discover_open = false;
+                                            cx.notify();
+                                        })),
+                                )
+                                .child(
+                                    div()
+                                        .cursor_pointer()
+                                        .px_5()
+                                        .py_2()
+                                        .rounded_xl()
+                                        .bg(if is_busy || self.discover_link.trim().is_empty() {
+                                            theme.primary.opacity(0.5)
+                                        } else {
+                                            theme.primary
+                                        })
+                                        .text_color(theme.primary_foreground)
+                                        .text_sm()
+                                        .font_weight(FontWeight::BOLD)
+                                        .hover(|s| s.opacity(0.9))
+                                        .child("Follow")
+                                        .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                                            cx.stop_propagation();
+                                            this.follow_channel(cx);
+                                        })),
                                 ),
                         ),
-                        "channels-discover-in",
-                    ))
-            } else {
-                None
-            })
-            // --- Unfollow Confirmation Dialog ---
-            .children(if self.confirm_unfollow {
-                let channel_name = self.selected_channel.as_ref().map(|c| c.name.clone()).unwrap_or_default();
-                Some(crate::components::motion::modal_in(
-                    div()
-                        .absolute()
-                        .occlude()
-                        .inset_0()
-                        .bg(surface.scrim)
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(
+                    ),
+                    "channels-discover-in",
+                ),
+            ));
+        }
+
+        if self.confirm_unfollow {
+            let channel_name = self.selected_channel.as_ref().map(|c| c.name.clone()).unwrap_or_default();
+            overlays.push(crate::components::overlay::modal_layer(
+                crate::components::motion::modal_in(
+                    crate::components::overlay::swallow_overlay_events(
+                        div()
+                            .id("channels-unfollow-backdrop")
+                            .absolute()
+                            .inset_0()
+                            .bg(surface.scrim)
+                            .flex()
+                            .items_center()
+                            .justify_center(),
+                    )
+                    .child(
+                        crate::components::overlay::swallow_overlay_events(
                             v_flex()
+                                .id("channels-unfollow-card")
                                 .w(px(380.0))
                                 .p_5()
                                 .rounded_2xl()
@@ -1331,57 +1364,61 @@ impl Render for ChannelsView {
                                 .border_color(surface.border)
                                 .when(!shape.styled, |dialog| dialog.shadow_2xl())
                                 .when(shape.styled && !shape.winui, |dialog| dialog.shadow_md())
-                            .when(shape.winui, |dialog| dialog.shadow(crate::theme::shape::dialog_shadow()))
-                                .gap_4()
+                                .when(shape.winui, |dialog| dialog.shadow(crate::theme::shape::dialog_shadow()))
+                                .gap_4(),
+                        )
+                        .child(
+                            div()
+                                .text_base()
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(text_color)
+                                .child(format!("Unfollow {}?", channel_name)),
+                        )
+                        .child(
+                            h_flex()
+                                .justify_end()
+                                .gap_2()
                                 .child(
                                     div()
-                                        .text_base()
-                                        .font_weight(FontWeight::BOLD)
+                                        .cursor_pointer()
+                                        .px_4()
+                                        .py_2()
+                                        .rounded_xl()
+                                        .text_sm()
+                                        .font_weight(FontWeight::MEDIUM)
                                         .text_color(text_color)
-                                        .child(format!("Unfollow {}?", channel_name)),
+                                        .hover(|s| s.bg(theme.muted.opacity(0.5)))
+                                        .child("Cancel")
+                                        .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                                            cx.stop_propagation();
+                                            this.confirm_unfollow = false;
+                                            cx.notify();
+                                        })),
                                 )
                                 .child(
-                                    h_flex()
-                                        .justify_end()
-                                        .gap_2()
-                                        .child(
-                                            div()
-                                                .cursor_pointer()
-                                                .px_4()
-                                                .py_2()
-                                                .rounded_xl()
-                                                .text_sm()
-                                                .font_weight(FontWeight::MEDIUM)
-                                                .text_color(text_color)
-                                                .hover(|s| s.bg(theme.muted.opacity(0.5)))
-                                                .child("Cancel")
-                                                .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
-                                                    this.confirm_unfollow = false;
-                                                    cx.notify();
-                                                })),
-                                        )
-                                        .child(
-                                            div()
-                                                .cursor_pointer()
-                                                .px_4()
-                                                .py_2()
-                                                .rounded_xl()
-                                                .bg(theme.destructive)
-                                                .text_color(theme.destructive_foreground)
-                                                .text_sm()
-                                                .font_weight(FontWeight::BOLD)
-                                                .hover(|s| s.opacity(0.9))
-                                                .child("Unfollow")
-                                                .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
-                                                    this.unfollow_channel(cx);
-                                                })),
-                                        ),
+                                    div()
+                                        .cursor_pointer()
+                                        .px_4()
+                                        .py_2()
+                                        .rounded_xl()
+                                        .bg(theme.destructive)
+                                        .text_color(theme.destructive_foreground)
+                                        .text_sm()
+                                        .font_weight(FontWeight::BOLD)
+                                        .hover(|s| s.opacity(0.9))
+                                        .child("Unfollow")
+                                        .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                                            cx.stop_propagation();
+                                            this.unfollow_channel(cx);
+                                        })),
                                 ),
                         ),
-                        "channels-unfollow-in",
-                    ))
-            } else {
-                None
-            })
+                    ),
+                    "channels-unfollow-in",
+                ),
+            ));
+        }
+
+        overlays
     }
 }

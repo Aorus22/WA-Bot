@@ -1,13 +1,15 @@
 //! Navigation sidebar 1:1 with web client NavigationSidebar.tsx.
 
+use std::time::Duration;
+
 use gpui::{
-    div, prelude::FluentBuilder as _, px, AnimationExt as _, AnyElement, App, ElementId, InteractiveElement,
-    IntoElement, ParentElement, RenderOnce, StatefulInteractiveElement, Styled, Window,
+    div, prelude::FluentBuilder as _, px, Animation, AnimationExt as _, AnyElement, App, ElementId,
+    InteractiveElement, IntoElement, ParentElement, RenderOnce, StatefulInteractiveElement, Styled,
+    Window,
 };
 use crate::components::ui::{v_flex, Icon, IconName, Tooltip};
 use crate::components::motion;
 use crate::router::{AppRoute, Router};
-use crate::state::auth::{AuthState, AuthStatus};
 use crate::theme::manager::AppThemeExt;
 use crate::theme::shape::ShapeExt;
 use crate::theme::surface::SurfaceExt;
@@ -41,9 +43,6 @@ impl RenderOnce for NavigationSidebar {
         } else {
             "/chat"
         };
-        let unlinked = cx.has_global::<AuthState>()
-            && AuthState::global(cx).status == AuthStatus::Unauthenticated;
-        let chat_chrome = current_prefix == "/chat" && !unlinked && !crate::popover::is_popover(cx);
 
         v_flex()
             .id("nav-sidebar")
@@ -55,12 +54,12 @@ impl RenderOnce for NavigationSidebar {
             .items_center()
             .py_6()
             .flex_shrink_0()
+            // The navigation rail always spans full window height so switching
+            // between Chat and titlebar pages never shifts it vertically.
             .when(framed, |s| {
-                s.rounded_bl(px(shape.radius_window))
+                s.rounded_tl(px(shape.radius_window))
+                    .rounded_bl(px(shape.radius_window))
             })
-            // Chat uses the pane header as its titlebar, so it needs to own the
-            // window's top-left corner when the standalone titlebar is hidden.
-            .when(framed && chat_chrome, |s| s.rounded_tl(px(shape.radius_window)))
             .justify_between()
             .child(
                 // Top nav items
@@ -114,7 +113,7 @@ impl NavigationSidebar {
                 .when(!shape.winui, |s| s.rounded_r_full())
                 .with_animation(
                     (ElementId::from("nav-indicator"), label),
-                    motion::enter(motion::BASE_MS),
+                    Animation::new(Duration::from_millis(180)).with_easing(motion::ease_out_cubic),
                     move |el, d| el.h(px(height * d)).opacity(d),
                 )
                 .into_any_element()
@@ -141,26 +140,37 @@ impl NavigationSidebar {
             .child(Icon::new(icon));
 
         let button: AnyElement = if is_active {
-            if shape.styled {
-                button
-                    .bg(surface.navigation_selected)
-                    .text_color(theme.foreground)
-                    .hover(|h| h.bg(surface.navigation_selected_hover))
-                    .into_any_element()
+            let (bg, from_fg, to_fg, hover_bg) = if shape.styled {
+                (
+                    surface.navigation_selected,
+                    theme.muted_foreground,
+                    theme.foreground,
+                    surface.navigation_selected_hover,
+                )
             } else {
-                let (bg, from_fg, to_fg) = (surface.navigation_selected, theme.muted_foreground, theme.primary_foreground);
-                button
-                    .hover(|h| h.bg(theme.primary.opacity(0.85)))
-                    .with_animation(
-                        (ElementId::from("nav-active"), label),
-                        motion::enter(motion::BASE_MS),
-                        move |el, d| {
-                            el.bg(motion::lerp_color(bg.opacity(0.), bg, d))
-                                .text_color(motion::lerp_color(from_fg, to_fg, d))
-                        },
-                    )
-                    .into_any_element()
-            }
+                (
+                    surface.navigation_selected,
+                    theme.muted_foreground,
+                    theme.primary_foreground,
+                    theme.primary.opacity(0.85),
+                )
+            };
+            let from_bg = if shape.styled {
+                surface.navigation_hover
+            } else {
+                bg.opacity(0.)
+            };
+            button
+                .hover(move |h| h.bg(hover_bg))
+                .with_animation(
+                    (ElementId::from("nav-active"), label),
+                    Animation::new(Duration::from_millis(160)).with_easing(motion::ease_out_cubic),
+                    move |el, d| {
+                        el.bg(motion::lerp_color(from_bg, bg, d))
+                            .text_color(motion::lerp_color(from_fg, to_fg, d))
+                    },
+                )
+                .into_any_element()
         } else {
             button.into_any_element()
         };

@@ -66,6 +66,7 @@ impl ChatView {
         self.attach_panel = AttachPanel::None;
         self.dialog_fields.clear();
         self.compose_dialog = Some(dialog);
+        self.compose_dialog_scroll.set_offset(point(px(0.0), px(0.0)));
         cx.notify();
     }
 

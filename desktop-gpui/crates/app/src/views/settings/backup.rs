@@ -161,19 +161,28 @@ impl SettingsView {
                 div()
                     .flex()
                     .flex_col()
-                    .gap_0p5()
+                    .gap_2()
+                    .pt_3()
+                    .border_t_1()
+                    .border_color(p.border)
                     .child(
                         div()
-                            .text_size(rems(p.typography.caption_size))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(p.text)
-                            .child(format!("{} backups in this folder", self.backups.len())),
-                    )
-                    .child(
-                        div()
-                            .text_size(rems(p.typography.caption_size))
-                            .text_color(p.muted)
-                            .child("Merges missing items without overwriting current data"),
+                            .flex()
+                            .flex_col()
+                            .gap_0p5()
+                            .child(
+                                div()
+                                    .text_size(rems(p.typography.caption_size))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(p.text)
+                                    .child(format!("{} backups in this folder", self.backups.len())),
+                            )
+                            .child(
+                                div()
+                                    .text_size(rems(p.typography.caption_size))
+                                    .text_color(p.muted)
+                                    .child("Merges missing items without overwriting current data"),
+                            ),
                     )
                     .child(backup_rows),
             );

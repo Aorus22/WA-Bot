@@ -516,6 +516,8 @@ pub(crate) fn quote_media_label(msg: &Message) -> String {
         "location" => "📍 Location".to_string(),
         "contact" => "👤 Contact".to_string(),
         "poll" => "📊 Poll".to_string(),
+        "album" => "🖼️ Album".to_string(),
+        "interactive" => "✨ Interactive".to_string(),
         _ => "Message".to_string(),
     }
 }

@@ -19,6 +19,8 @@ use crate::components::ui::Icon;
 
 /// Hover-adjacent feedback: menus, popovers, small chips.
 pub const FAST_MS: u64 = 140;
+/// Fast route cross-fade: quick enough to feel instant, soft enough to hide mount cut.
+pub const ROUTE_FADE_MS: u64 = 120;
 /// Default entrance: overlays, cards, route changes.
 pub const BASE_MS: u64 = 220;
 
@@ -64,8 +66,23 @@ pub fn fade_in<E: Styled + IntoElement + 'static>(
     el.with_animation(id, enter(ms), |el, d| el.opacity(d))
 }
 
+/// Subtle opacity-only fade from `from_opacity` to 1.0 (no layout/offset shift).
+pub fn soft_fade_in<E: Styled + IntoElement + 'static>(
+    el: E,
+    id: impl Into<ElementId>,
+    ms: u64,
+    from_opacity: f32,
+) -> AnimationElement<E> {
+    el.with_animation(
+        id,
+        Animation::new(Duration::from_millis(ms)).with_easing(ease_out_cubic),
+        move |el, d| el.opacity(lerp(from_opacity, 1.0, d)),
+    )
+}
+
 /// Fade in while rising `distance` px into place. The element must be
 /// `relative()` for the offset to apply.
+#[allow(dead_code)]
 pub fn rise_in<E: Styled + IntoElement + 'static>(
     el: E,
     id: impl Into<ElementId>,
@@ -90,6 +107,56 @@ pub fn bubble_in<E: Styled + IntoElement + 'static>(
         id,
         Animation::new(Duration::from_millis(ms)).with_easing(ease_out_cubic),
         move |el, d| el.opacity(d).top(px(rise * (1.0 - d))),
+    )
+}
+
+/// Two-stage arrival glow envelope inspired by OpenCode Rune (`arrivals.rs`):
+/// fast ~70ms rise to peak, followed by a two-component exponential decay
+/// (fast τ=110ms + slow tail τ=200ms) normalized to hit 0 cleanly at `d = 1.0`.
+pub fn arrival_glow_intensity(d: f32) -> f32 {
+    const TOTAL_MS: f32 = 900.0;
+    const RISE_MS: f32 = 70.0;
+    const FAST_TAU_MS: f32 = 110.0;
+    const SLOW_TAU_MS: f32 = 200.0;
+    const FAST_WEIGHT: f32 = 0.55;
+    const SLOW_WEIGHT: f32 = 0.45;
+
+    let d = d.clamp(0.0, 1.0);
+    if d <= 0.0 || d >= 1.0 {
+        return 0.0;
+    }
+    let t = d * TOTAL_MS;
+    if t <= RISE_MS {
+        return ease_out_cubic(t / RISE_MS);
+    }
+    let dt = t - RISE_MS;
+    let max_dt = TOTAL_MS - RISE_MS;
+    let raw = FAST_WEIGHT * (-dt / FAST_TAU_MS).exp()
+        + SLOW_WEIGHT * (-dt / SLOW_TAU_MS).exp();
+    let end = FAST_WEIGHT * (-max_dt / FAST_TAU_MS).exp()
+        + SLOW_WEIGHT * (-max_dt / SLOW_TAU_MS).exp();
+    ((raw - end) / (1.0 - end)).clamp(0.0, 1.0)
+}
+
+/// Soft surface + border glow pulse for a newly landed message bubble.
+/// Pure color interpolation via [`lerp_color`] — zero layout recalculation.
+pub fn arrival_glow<E: Styled + IntoElement + 'static>(
+    el: E,
+    id: impl Into<ElementId>,
+    ms: u64,
+    base_bg: Hsla,
+    glow_bg: Hsla,
+    base_border: Hsla,
+    glow_border: Hsla,
+) -> AnimationElement<E> {
+    el.with_animation(
+        id,
+        Animation::new(Duration::from_millis(ms)),
+        move |el, d| {
+            let k = arrival_glow_intensity(d);
+            el.bg(lerp_color(base_bg, glow_bg, k))
+                .border_color(lerp_color(base_border, glow_border, k))
+        },
     )
 }
 
@@ -150,5 +217,20 @@ mod tests {
         let b = Hsla { h: 0.5, s: 1.0, l: 0.5, a: 1.0 };
         assert_eq!(lerp_color(a, b, 1.0).a, 1.0);
         assert_eq!(lerp_color(a, b, 0.0).a, 0.0);
+    }
+
+    #[test]
+    fn arrival_glow_rises_fast_then_decays_to_zero() {
+        assert_eq!(arrival_glow_intensity(0.0), 0.0);
+        assert_eq!(arrival_glow_intensity(1.0), 0.0);
+        let peak_d = 70.0 / 900.0;
+        assert!((arrival_glow_intensity(peak_d) - 1.0).abs() < 1e-4);
+        let mut prev = arrival_glow_intensity(peak_d);
+        for step in 1..=20 {
+            let d = peak_d + (1.0 - peak_d) * (step as f32 / 20.0);
+            let v = arrival_glow_intensity(d);
+            assert!(v <= prev + 1e-5);
+            prev = v;
+        }
     }
 }

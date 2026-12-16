@@ -26,7 +26,10 @@ impl ChatView {
         )
             .child(svg().data(icon).size(px(16.0)).flex_shrink_0().text_color(accent))
             .child(div().text_sm().text_color(text_color).child(label))
-            .on_mouse_down(MouseButton::Left, handler)
+            .on_mouse_down(MouseButton::Left, move |ev, window, cx| {
+                cx.stop_propagation();
+                handler(ev, window, cx);
+            })
             .into_any_element()
     }
 
@@ -51,27 +54,28 @@ impl ChatView {
         // Eases up from the compose bar; keyed per panel so switching between
         // the menu, emoji and sticker panels replays it.
         let panel_shell = |id: &'static str, width: f32, children: Vec<AnyElement>| {
-            v_flex()
-                .absolute()
-                .occlude()
-                .left(px(12.0))
-                .bottom_full()
-                .mb(px(8.0))
-                .w(px(width))
-                .p_2()
-                .gap_1()
-                .rounded_2xl()
-                .bg(card_bg)
-                .border_1()
-                .border_color(border_color)
-                .shadow_2xl()
-                .children(children)
-                .with_animation(
-                    id,
-                    crate::components::motion::enter(crate::components::motion::FAST_MS + 40),
-                    |el, d| el.opacity(d).mb(px(8.0 * d)),
-                )
-                .into_any_element()
+            crate::components::overlay::swallow_overlay_events(
+                v_flex()
+                    .absolute()
+                    .left(px(12.0))
+                    .bottom_full()
+                    .mb(px(8.0))
+                    .w(px(width))
+                    .p_2()
+                    .gap_1()
+                    .rounded_2xl()
+                    .bg(card_bg)
+                    .border_1()
+                    .border_color(border_color)
+                    .shadow_2xl(),
+            )
+            .children(children)
+            .with_animation(
+                id,
+                crate::components::motion::enter(crate::components::motion::FAST_MS + 40),
+                |el, d| el.opacity(d).mb(px(8.0 * d)),
+            )
+            .into_any_element()
         };
 
         // Emoji / sticker switch at the bottom of both pickers, as in WhatsApp Web.
@@ -217,6 +221,19 @@ impl ChatView {
                         cx,
                     ),
                     Self::attach_menu_row(
+                        "Interactive".to_string(),
+                        MESSAGE_SQUARE_SVG,
+                        rgb(0x14b8a6).into(),
+                        text_color,
+                        hover_bg,
+                        cx.listener(|this, _, window, cx| {
+                            this.open_compose_dialog(ComposeDialog::Interactive, cx);
+                            this.compose_field_focus.focus(window, cx);
+                        }),
+                        window,
+                        cx,
+                    ),
+                    Self::attach_menu_row(
                         format!("Markdown {}", if self.is_md_mode { "(on)" } else { "(off)" }),
                         FILE_TEXT_SVG,
                         if self.is_md_mode { primary_color } else { muted_text },
@@ -228,27 +245,28 @@ impl ChatView {
                     ),
                 ];
                 Some(
-                    v_flex()
-                        .absolute()
-                        .occlude()
-                        .left(px(12.0))
-                        .bottom_full()
-                        .mb(px(8.0))
-                        .w(px(216.0))
-                        .p_1()
-                        .gap_1()
-                        .rounded_2xl()
-                        .bg(card_bg)
-                        .border_1()
-                        .border_color(border_color)
-                        .shadow_2xl()
-                        .children(rows)
-                        .with_animation(
-                            "attach-menu-in",
-                            crate::components::motion::enter(crate::components::motion::FAST_MS + 40),
-                            |el, d| el.opacity(d).mb(px(8.0 * d)),
-                        )
-                        .into_any_element(),
+                    crate::components::overlay::swallow_overlay_events(
+                        v_flex()
+                            .absolute()
+                            .left(px(12.0))
+                            .bottom_full()
+                            .mb(px(8.0))
+                            .w(px(216.0))
+                            .p_1()
+                            .gap_1()
+                            .rounded_2xl()
+                            .bg(card_bg)
+                            .border_1()
+                            .border_color(border_color)
+                            .shadow_2xl(),
+                    )
+                    .children(rows)
+                    .with_animation(
+                        "attach-menu-in",
+                        crate::components::motion::enter(crate::components::motion::FAST_MS + 40),
+                        |el, d| el.opacity(d).mb(px(8.0 * d)),
+                    )
+                    .into_any_element(),
                 )
             }
             AttachPanel::Emoji => {

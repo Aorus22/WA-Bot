@@ -1,5 +1,14 @@
 use crate::views::chat::*;
 
+/// Arrival metadata for a newly landed message so both its settle and glow
+/// animations keep a stable GPUI animation key even if an optimistic `temp-*`
+/// id is later reconciled with the server's real message id.
+#[derive(Clone, Debug)]
+pub(crate) struct FreshMessageArrival {
+    pub(crate) arrived_at: std::time::Instant,
+    pub(crate) anim_key: SharedString,
+}
+
 pub struct ChatView {
     // Text inputs (created on first render, when a window is available). Each
     // mirrors its edits into the matching `String` model below.
@@ -67,8 +76,8 @@ pub struct ChatView {
     /// Keeps bubble heights stable even after GPUI assets are evicted from RAM.
     pub(crate) image_dims_cache: std::collections::HashMap<String, (f32, f32)>,
     /// Messages that just arrived live (id -> arrival). They play a short
-    /// entrance; history, scroll-back and chat switches never do.
-    pub(crate) fresh_msgs: std::collections::HashMap<String, std::time::Instant>,
+    /// settle + glow pulse; history, scroll-back and chat switches never do.
+    pub(crate) fresh_msgs: std::collections::HashMap<String, FreshMessageArrival>,
     /// Typing bubble: (chat id, typist JID, name) shown last, kept for the exit animation.
     pub(crate) typing_shown: Option<(String, String, String)>,
     /// When the typing bubble started leaving (nobody is typing any more).
@@ -197,9 +206,12 @@ pub struct ChatView {
     pub emoji_picker: EmojiPickerState,
     pub is_md_mode: bool,
     pub compose_dialog: Option<ComposeDialog>,
+    pub compose_dialog_scroll: ScrollHandle,
     pub poll_draft: PollDraft,
     pub location_draft: LocationDraft,
     pub contact_draft: ContactDraft,
+    pub interactive_draft: InteractiveDraft,
+    pub interactive_list_modal: Option<(String, String, Vec<wabot_backend_client::dto::InteractiveSectionMeta>)>,
     pub sticker_picker: StickerPickerState,
     // Focus handle shared by every dialog input; `active_compose_field` selects
     // which field receives the keystrokes.
@@ -214,6 +226,7 @@ pub struct ChatView {
     /// Message behind the open preview: (chat id, message). Enables Forward
     /// and prev/next from the viewer; `None` for images opened from the info panel.
     pub preview_msg: Option<(String, Message)>,
+    pub preview_album_items: Option<(String, Vec<wabot_backend_client::dto::AlbumItemMeta>, usize)>,
     /// Viewer zoom (1.0 = fit to the window) and pan offset from the centre.
     pub preview_zoom: f32,
     pub preview_pan: (f32, f32),
@@ -383,6 +396,7 @@ impl ChatView {
 
             preview_image_url: None,
             preview_msg: None,
+            preview_album_items: None,
             preview_zoom: 1.0,
             preview_pan: (0.0, 0.0),
             preview_drag: None,
@@ -399,9 +413,12 @@ impl ChatView {
             emoji_picker: EmojiPickerState::new(),
             is_md_mode: false,
             compose_dialog: None,
+            compose_dialog_scroll: ScrollHandle::new(),
             poll_draft: PollDraft::new(),
             location_draft: LocationDraft::new(),
             contact_draft: ContactDraft::new(),
+            interactive_draft: InteractiveDraft::new(),
+            interactive_list_modal: None,
             sticker_picker: StickerPickerState::new(),
             compose_field_focus: cx.focus_handle(),
             active_compose_field: 0,
@@ -628,8 +645,14 @@ impl Render for ChatView {
 
                 // The pages layout has no column to spare: the info page covers the window.
                 if pages {
-                    // `occlude`: without it a click on the sheet's close button also reached the header's buttons underneath.
-                    Some(div().absolute().inset_0().occlude().child(self.render_info_sheet(window, cx, &chat, true)).into_any_element())
+                    // `occlude` + event swallowing: without it clicks on the sheet reached buttons underneath.
+                    Some(
+                        crate::components::overlay::swallow_overlay_events(
+                            div().absolute().inset_0(),
+                        )
+                        .child(self.render_info_sheet(window, cx, &chat, true))
+                        .into_any_element(),
+                    )
                 } else {
                     Some(self.render_info_sheet(window, cx, &chat, false))
                 }
@@ -642,14 +665,11 @@ impl Render for ChatView {
                     // beside a drawer. Keep the conversation full-size and layer
                     // message info over its right edge, as the web layout does.
                     Some(
-                        div()
-                            .absolute()
-                            .inset_0()
-                            .occlude()
-                            .flex()
-                            .justify_end()
-                            .child(sheet)
-                            .into_any_element(),
+                        crate::components::overlay::swallow_overlay_events(
+                            div().absolute().inset_0().flex().justify_end(),
+                        )
+                        .child(sheet)
+                        .into_any_element(),
                     )
                 } else {
                     Some(Self::animated_sheet(
@@ -675,43 +695,9 @@ impl Render for ChatView {
             // The chat list page has no column to spare for a drawer, so the
             // starred messages cover it instead.
             .children((starred_overlay && (self.is_starred_sheet_open || self.starred_sheet_closing)).then(|| {
-                div().absolute().inset_0().occlude().child(self.render_starred_sheet(true, cx))
+                crate::components::overlay::swallow_overlay_events(div().absolute().inset_0())
+                    .child(self.render_starred_sheet(true, cx))
             }))
-            // ====================================================
-            // CONTEXT MENU POPOVER (RIGHT-CLICK ON BUBBLE)
-            // ====================================================
-            .children(self.render_message_context_menu(window, cx))
-            .children(self.render_text_menu(window, cx))
-            .children(self.render_edit_history(window, cx))
-            .children(self.render_image_menu(window, cx))
-            // ====================================================
-            // CHAT SIDEBAR CONTEXT MENU POPOVER (RIGHT-CLICK ON CHAT)
-            // ====================================================
-            .children(self.render_chat_context_menu(window, cx))
-            .children(self.render_header_menu(window, cx))
-            // ====================================================
-            // MODAL: NEW GROUP DIALOG
-            // ====================================================
-            // ====================================================
-            // MODAL: POLL / LOCATION / CONTACT COMPOSE DIALOGS
-            // ====================================================
-            .children(self.render_compose_dialog(
-                window,
-                theme,
-                primary_color,
-                text_color,
-                muted_text,
-                cx,
-            ))
-            .children(self.render_new_group_dialog(cx))
-            // ====================================================
-            // MODAL: FORWARD MESSAGE
-            // ====================================================
-            .children(self.render_forward_dialog(window, cx))
-            // ====================================================
-            // MODAL: JOIN GROUP DIALOG
-            // ====================================================
-            .children(self.render_join_group_dialog(cx))
             // ====================================================
             // CONVERSATION SIDEBAR RESIZE HANDLE (web parity)
             // ====================================================
@@ -719,10 +705,82 @@ impl Render for ChatView {
             // While dragging, a full-screen catcher keeps the pointer glued to
             // the divider however fast it moves (and off the chat underneath).
             .children(self.render_sidebar_resize_overlay(cx))
-            // Full-screen image viewer: fit-to-window, wheel zoom around the
-            // cursor, drag to pan, double-click to zoom, Esc / click outside to close.
-            .children(self.render_image_viewer(window, cx))
-            .children(self.render_video_viewer(window, cx))
-            .children(self.render_delete_message_dialog(window, cx))
+    }
+}
+
+impl ChatView {
+    /// Render all chat-owned popovers, context menus, and modals into the
+    /// root-level `GlobalOverlayHost` so they always paint above split-pane
+    /// dividers and shell chrome with strict priority ordering.
+    pub(crate) fn render_global_overlays(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let theme = *cx.app_theme();
+        let primary_color = theme.primary;
+        let text_color = theme.foreground;
+        let muted_text = theme.muted_foreground;
+
+        let mut overlays: Vec<AnyElement> = Vec::new();
+        // Popovers & Context Menus
+        if let Some(el) = self.render_edit_history(window, cx) {
+            overlays.push(el.into_any_element());
+        }
+        if let Some(el) = self.render_message_context_menu(window, cx) {
+            overlays.push(el.into_any_element());
+        }
+        if let Some(el) = self.render_text_menu(window, cx) {
+            overlays.push(el.into_any_element());
+        }
+        if let Some(el) = self.render_chat_context_menu(window, cx) {
+            overlays.push(el.into_any_element());
+        }
+        if let Some(el) = self.render_header_menu(window, cx) {
+            overlays.push(el.into_any_element());
+        }
+        // Modals & Full-screen Media Viewers
+        if let Some(el) = self.render_compose_dialog(
+            window,
+            theme,
+            primary_color,
+            text_color,
+            muted_text,
+            cx,
+        ) {
+            overlays.push(el.into_any_element());
+        }
+        if let Some(el) = self.render_interactive_list_modal(
+            theme,
+            primary_color,
+            text_color,
+            muted_text,
+            cx,
+        ) {
+            overlays.push(el.into_any_element());
+        }
+        if let Some(el) = self.render_new_group_dialog(cx) {
+            overlays.push(el.into_any_element());
+        }
+        if let Some(el) = self.render_forward_dialog(window, cx) {
+            overlays.push(el.into_any_element());
+        }
+        if let Some(el) = self.render_join_group_dialog(cx) {
+            overlays.push(el.into_any_element());
+        }
+        if let Some(el) = self.render_image_viewer(window, cx) {
+            overlays.push(el.into_any_element());
+        }
+        if let Some(el) = self.render_video_viewer(window, cx) {
+            overlays.push(el.into_any_element());
+        }
+        if let Some(el) = self.render_delete_message_dialog(window, cx) {
+            overlays.push(el.into_any_element());
+        }
+        // Image context menu (uses MODAL_CONTEXT_MENU_PRIORITY when image_viewer is open)
+        if let Some(el) = self.render_image_menu(window, cx) {
+            overlays.push(el.into_any_element());
+        }
+        overlays
     }
 }

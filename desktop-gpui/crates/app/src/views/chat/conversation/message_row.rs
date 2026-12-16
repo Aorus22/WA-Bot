@@ -140,21 +140,16 @@ impl ChatView {
             None => row,
         };
 
-        let fresh_id = index
+        let fresh_key = index
             .checked_sub(1)
             .and_then(|i| this.cached_render_messages.get(i))
-            .map(|m| m.msg.id.as_str())
-            .filter(|id| {
-                this.fresh_msgs.get(*id).is_some_and(|at| {
-                    at.elapsed() < FRESH_MSG_TTL
-                })
-            });
-        match fresh_id {
-            Some(id) => crate::components::motion::bubble_in(
+            .and_then(|m| this.fresh_arrival_key(&m.msg.id));
+        match fresh_key {
+            Some(anim_key) => crate::components::motion::bubble_in(
                 row,
-                SharedString::from(format!("msg-in-{id}")),
+                (ElementId::from("msg-in"), anim_key),
                 MSG_ENTER_MS,
-                8.0,
+                MSG_ENTER_RISE_PX,
             )
             .into_any_element(),
             None => row.into_any_element(),

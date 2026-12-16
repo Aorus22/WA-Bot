@@ -63,6 +63,14 @@ impl ChatView {
         let attachments = std::mem::take(&mut self.pending_attachments);
         let caption = self.compose_text.trim().to_string();
         self.set_compose_text(String::new(), window, cx);
+        if attachments.len() >= 2
+            && attachments
+                .iter()
+                .all(|a| a.media_type == "image" || a.media_type == "video")
+        {
+            self.send_album_attachments(chat_id, attachments, caption, cx);
+            return;
+        }
         for attachment in attachments {
             if let Some(path) = attachment.path {
                 self.send_attachment_path(

@@ -37,15 +37,16 @@ pub fn dropdown_list(
     items: impl IntoIterator<Item = Div>,
 ) -> impl IntoElement {
     let solid = Hsla { a: 1.0, ..style.background };
-    let mut surface = div()
-        .w(px(width))
-        .rounded(px(style.radius))
-        .border_1()
-        .border_color(style.border)
-        .bg(solid)
-        .py_1()
-        .occlude()
-        .children(items);
+    let mut surface = crate::components::overlay::swallow_overlay_events(
+        div()
+            .w(px(width))
+            .rounded(px(style.radius))
+            .border_1()
+            .border_color(style.border)
+            .bg(solid)
+            .py_1(),
+    )
+    .children(items);
     if style.shadow {
         surface = surface.shadow_lg();
     }
@@ -56,5 +57,5 @@ pub fn dropdown_list(
             .offset(point(px(width), px(OFFSET_BELOW_TRIGGER)))
             .child(surface),
     )
-    .with_priority(gpui_base::POPUP_PRIORITY)
+    .with_priority(crate::components::overlay::POPOVER_PRIORITY)
 }

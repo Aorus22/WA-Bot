@@ -67,6 +67,10 @@ impl ChatView {
         let preview_height = (f32::from(viewport.height) - 144.0).clamp(180.0, 760.0);
         let attachments = self.pending_attachments.clone();
         let count = attachments.len();
+        let is_album = count >= 2
+            && attachments
+                .iter()
+                .all(|a| a.media_type == "image" || a.media_type == "video");
         let preview_area: AnyElement = if count == 1 {
             let attachment = &attachments[0];
             v_flex()
@@ -163,14 +167,15 @@ impl ChatView {
 
         Some(
             crate::components::motion::modal_in(
-                div()
-                    .id("attachment-preview-overlay")
-                    .absolute()
-                    .occlude()
-                    .inset_0()
-                    .bg(surface.conversation_background)
-                    .flex()
-                    .flex_col()
+                crate::components::overlay::swallow_overlay_events(
+                    div()
+                        .id("attachment-preview-overlay")
+                        .absolute()
+                        .inset_0()
+                        .bg(surface.conversation_background)
+                        .flex()
+                        .flex_col(),
+                )
                     .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                         if event.keystroke.key.as_str() == "escape" {
                             this.clear_pending_attachment(cx);
@@ -229,10 +234,11 @@ impl ChatView {
                                 div()
                                     .text_xs()
                                     .text_color(theme.muted_foreground)
-                                    .child(format!(
-                                        "{count} file{}",
-                                        if count == 1 { "" } else { "s" }
-                                    )),
+                                    .child(if is_album {
+                                        format!("{count} media · Album")
+                                    } else {
+                                        format!("{count} file{}", if count == 1 { "" } else { "s" })
+                                    }),
                             ),
                     )
                     .child(

@@ -156,21 +156,22 @@ impl ChatView {
                 let members = self.mention_candidates();
                 let selected = self.mention_index.min(members.len().saturating_sub(1));
                 (!members.is_empty()).then(|| {
-                    v_flex()
-                        .id("mention-list")
-                        .occlude()
-                        .mx_3()
-                        .mb_2()
-                        .max_h(px(240.0))
-                        .overflow_y_scroll()
-                        .track_scroll(&self.mention_scroll)
-                        .p_1()
-                        .rounded_xl()
-                        .bg(card_bg)
-                        .border_1()
-                        .border_color(border_color)
-                        .shadow_xl()
-                        .children(members.into_iter().enumerate().map(|(index, (jid, name, is_admin))| {
+                    crate::components::overlay::swallow_overlay_events(
+                        v_flex()
+                            .id("mention-list")
+                            .mx_3()
+                            .mb_2()
+                            .max_h(px(240.0))
+                            .overflow_y_scroll()
+                            .track_scroll(&self.mention_scroll)
+                            .p_1()
+                            .rounded_xl()
+                            .bg(card_bg)
+                            .border_1()
+                            .border_color(border_color)
+                            .shadow_xl(),
+                    )
+                    .children(members.into_iter().enumerate().map(|(index, (jid, name, is_admin))| {
                             let key = SharedString::from(format!("mention-{jid}"));
                             with_hover_fade(
                                 h_flex().id(key.clone()).w_full().cursor_pointer().items_center().gap_3().px_3().py_2().rounded_lg(),
@@ -192,6 +193,7 @@ impl ChatView {
                                 .on_mouse_down(MouseButton::Left, cx.listener({
                                     let target_jid = jid.clone();
                                     move |this, _, window, cx| {
+                                        cx.stop_propagation();
                                         this.insert_group_mention(&target_jid, window, cx);
                                     }
                                 }))
@@ -214,7 +216,7 @@ impl ChatView {
                 let has_text = !self.compose_text.trim().is_empty();
                 let emoji_open = matches!(self.attach_panel, AttachPanel::Emoji | AttachPanel::Sticker);
                 let attach_open = self.attach_panel == AttachPanel::Menu;
-                let icon_button = |id: &'static str, active: bool| {
+                let icon_button_base = |id: &'static str| {
                     div()
                         .id(id)
                         .p_2()
@@ -224,6 +226,9 @@ impl ChatView {
                         .justify_center()
                         .flex_shrink_0()
                         .cursor_pointer()
+                };
+                let icon_button = |id: &'static str, active: bool| {
+                    icon_button_base(id)
                         .bg(if active { surface.composer_action_active } else { rgba(0x00000000).into() })
                         .hover(|s| s.bg(surface.composer_action_hover))
                 };
@@ -305,7 +310,7 @@ impl ChatView {
                             })
                             // Send once there is something to send, mic otherwise.
                             .child(if has_text {
-                                icon_button("btn-send", false)
+                                icon_button_base("btn-send")
                                     .bg(primary_color)
                                     .hover(|h| h.opacity(0.85))
                                     .tooltip(move |window, cx| Tooltip::new("Send message").build(window, cx))

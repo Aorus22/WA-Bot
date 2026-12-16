@@ -17,18 +17,20 @@ impl ChatView {
         });
         let danger: Hsla = rgb(0xef4444).into();
 
-        Some(
+        Some(crate::components::overlay::modal_layer(
             crate::components::motion::modal_in(
-                div()
-                    .id("delete-message-backdrop")
-                    .absolute()
-                    .occlude()
-                    .inset_0()
-                    .bg(surface.scrim)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(
+                crate::components::overlay::swallow_overlay_events(
+                    div()
+                        .id("delete-message-backdrop")
+                        .absolute()
+                        .inset_0()
+                        .bg(surface.scrim)
+                        .flex()
+                        .items_center()
+                        .justify_center(),
+                )
+                .child(
+                    crate::components::overlay::swallow_overlay_events(
                         v_flex()
                             .w(px(420.0))
                             .max_w(px((f32::from(window.bounds().size.width) - 32.0).max(280.0)))
@@ -41,7 +43,8 @@ impl ChatView {
                             .border_color(surface.border)
                             .when(!shape.styled, |el| el.shadow_2xl())
                             .when(shape.styled && !shape.winui, |el| el.shadow_md())
-                            .when(shape.winui, |el| el.shadow(crate::theme::shape::dialog_shadow()))
+                            .when(shape.winui, |el| el.shadow(crate::theme::shape::dialog_shadow())),
+                    )
                             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                                 if event.keystroke.key.as_str() == "escape" {
                                     this.delete_message_dialog = None;
@@ -144,8 +147,7 @@ impl ChatView {
                             ),
                     ),
                 "delete-message-in",
-            )
-            .into_any_element(),
-        )
+            ),
+        ))
     }
 }

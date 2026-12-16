@@ -141,14 +141,17 @@ impl WindowState {
         };
 
         Some(
-            div()
-                .absolute()
-                .inset_0()
-                .when_some(mt, |this, offset| this.mt(offset))
-                .when_some(mr, |this, offset| this.mr(offset))
-                .when_some(mb, |this, offset| this.mb(offset))
-                .when_some(ml, |this, offset| this.ml(offset))
-                .child(root.read(cx).notification.clone()),
+            gpui::deferred(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .when_some(mt, |this, offset| this.mt(offset))
+                    .when_some(mr, |this, offset| this.mr(offset))
+                    .when_some(mb, |this, offset| this.mb(offset))
+                    .when_some(ml, |this, offset| this.ml(offset))
+                    .child(root.read(cx).notification.clone()),
+            )
+            .with_priority(gpui_base::POPUP_PRIORITY + 30),
         )
     }
 
@@ -225,9 +228,12 @@ impl WindowState {
         // dialog that opens into a root which never renders this layer looks
         // exactly like one that does not open.
         Some(
-            div()
-                .debug_selector(|| "dialog-layer".to_string())
-                .children(dialogs),
+            gpui::deferred(
+                div()
+                    .debug_selector(|| "dialog-layer".to_string())
+                    .children(dialogs),
+            )
+            .with_priority(gpui_base::POPUP_PRIORITY + 25),
         )
     }
 

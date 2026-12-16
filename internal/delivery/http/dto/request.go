@@ -79,6 +79,91 @@ type SendButtonsRequest struct {
 	Buttons []QuickReplyButtonDTO `json:"buttons" validate:"required,min=1"`
 }
 
+type SendCTAURLRequest struct {
+	Secret string `json:"secret"`
+	Body   string `json:"body" validate:"required"`
+	Footer string `json:"footer"`
+	Text   string `json:"text" validate:"required"`
+	URL    string `json:"url" validate:"required"`
+}
+
+type SendCTACopyRequest struct {
+	Secret   string `json:"secret"`
+	Body     string `json:"body" validate:"required"`
+	Footer   string `json:"footer"`
+	Text     string `json:"text" validate:"required"`
+	CopyCode string `json:"copyCode" validate:"required"`
+}
+
+type CTAButtonDTO struct {
+	Type     string `json:"type" validate:"required"` // "cta_url" | "cta_copy"
+	Text     string `json:"text" validate:"required"`
+	URL      string `json:"url,omitempty"`
+	CopyCode string `json:"copyCode,omitempty"`
+}
+
+type SendCTARequest struct {
+	Secret  string         `json:"secret"`
+	Body    string         `json:"body" validate:"required"`
+	Footer  string         `json:"footer"`
+	Buttons []CTAButtonDTO `json:"buttons" validate:"required,min=1,max=3"`
+}
+
+type InteractiveRowDTO struct {
+	ID          string `json:"id"`
+	Title       string `json:"title" validate:"required"`
+	Description string `json:"description,omitempty"`
+}
+
+type InteractiveSectionDTO struct {
+	Title string              `json:"title,omitempty"`
+	Rows  []InteractiveRowDTO `json:"rows" validate:"required,min=1"`
+}
+
+type SendListRequest struct {
+	Secret     string                  `json:"secret"`
+	Body       string                  `json:"body" validate:"required"`
+	Footer     string                  `json:"footer"`
+	ButtonText string                  `json:"buttonText" validate:"required"`
+	Sections   []InteractiveSectionDTO `json:"sections" validate:"required,min=1"`
+}
+
+type InteractiveCardButtonDTO struct {
+	Type     string `json:"type"` // "quick_reply" | "cta_url" | "cta_copy"
+	ID       string `json:"id,omitempty"`
+	Text     string `json:"text" validate:"required"`
+	URL      string `json:"url,omitempty"`
+	CopyCode string `json:"copyCode,omitempty"`
+}
+
+type InteractiveCardDTO struct {
+	Title     string                     `json:"title,omitempty"`
+	Body      string                     `json:"body,omitempty"`
+	Footer    string                     `json:"footer,omitempty"`
+	MediaURL  string                     `json:"mediaUrl,omitempty"`
+	MediaType string                     `json:"mediaType,omitempty"` // "image" | "video"
+	Buttons   []InteractiveCardButtonDTO `json:"buttons" validate:"required,min=1"`
+}
+
+type SendCarouselRequest struct {
+	Secret string               `json:"secret"`
+	Body   string               `json:"body" validate:"required"`
+	Footer string               `json:"footer"`
+	Cards  []InteractiveCardDTO `json:"cards" validate:"required,min=2,max=10"`
+}
+
+type AlbumItemDTO struct {
+	MediaURL  string `json:"mediaUrl" validate:"required"`
+	MediaType string `json:"mediaType,omitempty"` // "image" | "video"
+	Caption   string `json:"caption,omitempty"`
+}
+
+type SendAlbumRequest struct {
+	Secret  string         `json:"secret"`
+	Caption string         `json:"caption"`
+	Items   []AlbumItemDTO `json:"items" validate:"required,min=1"`
+}
+
 type PollVoteRequest struct {
 	Options []string `json:"options" validate:"required"`
 }

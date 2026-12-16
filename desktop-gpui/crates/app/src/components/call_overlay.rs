@@ -617,12 +617,13 @@ impl CallOverlayView {
             .absolute()
             .inset_0()
             .child(
-                div()
-                    .id("call-overlay-backdrop")
-                    .absolute()
-                    .inset_0()
-                    .bg(rgb(0x0a0a0a).opacity(0.92))
-                    .on_mouse_down(MouseButton::Left, |_, _, _| {}),
+                crate::components::overlay::swallow_overlay_events(
+                    div()
+                        .id("call-overlay-backdrop")
+                        .absolute()
+                        .inset_0()
+                        .bg(rgb(0x0a0a0a).opacity(0.92)),
+                ),
             )
             .child(
                 v_flex()
@@ -691,12 +692,13 @@ impl CallOverlayView {
             .items_center()
             .justify_center()
             .child(
-                div()
-                    .id("incoming-call-backdrop")
-                    .absolute()
-                    .inset_0()
-                    .bg(surface.modal_scrim)
-                    .on_mouse_down(MouseButton::Left, |_, _, _| {}),
+                crate::components::overlay::swallow_overlay_events(
+                    div()
+                        .id("incoming-call-backdrop")
+                        .absolute()
+                        .inset_0()
+                        .bg(surface.modal_scrim),
+                ),
             )
             .child(
                 v_flex()

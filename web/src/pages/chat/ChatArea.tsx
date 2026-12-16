@@ -11,7 +11,7 @@ import { useTypingStore, typistsOf } from "@/stores/typingStore"
 import { renderFormattedContent, encodeMarkdown } from "./renderMd"
 import { toast } from "sonner"
 import { ChatInfoSheetModal } from "./ChatInfoSheetModal"
-import { ChatImageViewerModal } from "./ChatImageViewerModal"
+import { ChatImageViewerModal, type AlbumViewerItem } from "./ChatImageViewerModal"
 import { ChatEmojiPickerPopover } from "./ChatEmojiPickerPopover"
 import { ChatStickerPickerPopover } from "./ChatStickerPickerPopover"
 import { ChatSearchSheet } from "./ChatSearchSheet"
@@ -22,10 +22,10 @@ import { ComposerLinkPreview } from "./ComposerLinkPreview"
 import { RecordingWaveform } from "./RecordingWaveform"
 import { disappearingTimerLabel } from "./disappearing"
 import { WAAudioPlayer } from "./WAAudioPlayer"
-import { PollDialog, LocationDialog, ContactDialog, ForwardDialog } from "./ChatComposeDialogs"
+import { PollDialog, LocationDialog, ContactDialog, ForwardDialog, InteractiveDialog } from "./ChatComposeDialogs"
 import { useChatStore } from "@/stores/chatStore"
 import { subscribeWS } from "@/lib/ws-bus"
-import { MapPin, User, BarChart3, ImagePlay } from "lucide-react"
+import { MapPin, User, BarChart3, ImagePlay, Sparkles } from "lucide-react"
 
 interface ChatAreaProps {
     chat: Chat | null
@@ -176,6 +176,10 @@ const buildMentionPayload = (text: string, members: GroupParticipantInfo[]) => {
 	const [pollOpen, setPollOpen] = useState(false)
 	const [locationOpen, setLocationOpen] = useState(false)
 	const [contactOpen, setContactOpen] = useState(false)
+	const [interactiveOpen, setInteractiveOpen] = useState(false)
+	const [pendingAlbumFiles, setPendingAlbumFiles] = useState<Array<{ file: File; previewUrl: string; isVideo: boolean }>>([])
+	const [albumCaption, setAlbumCaption] = useState("")
+	const [albumLightbox, setAlbumLightbox] = useState<{ items: AlbumViewerItem[]; index: number } | null>(null)
 	const [forwardingMessage, setForwardingMessage] = useState<Message | null>(null)
 	const [showScrollBottom, setShowScrollBottom] = useState(false)
 	const gifInputRef = useRef<HTMLInputElement>(null)
@@ -859,9 +863,41 @@ const buildMentionPayload = (text: string, members: GroupParticipantInfo[]) => {
         }
     }
 
+    const stageAlbumFiles = (fileList: File[]) => {
+        const mediaFiles = fileList.filter((f) => f.type.startsWith("image/") || f.type.startsWith("video/"))
+        if (mediaFiles.length === 0) return
+        const next = mediaFiles.map((file) => ({
+            file,
+            previewUrl: URL.createObjectURL(file),
+            isVideo: file.type.startsWith("video/"),
+        }))
+        setPendingAlbumFiles((prev) => [...prev, ...next])
+    }
+
+    const sendPendingAlbum = async () => {
+        if (!chat || pendingAlbumFiles.length === 0) return
+        setSending(true)
+        try {
+            await api.sendAlbum(chat.id, pendingAlbumFiles.map((it) => it.file), albumCaption.trim())
+            pendingAlbumFiles.forEach((it) => URL.revokeObjectURL(it.previewUrl))
+            setPendingAlbumFiles([])
+            setAlbumCaption("")
+        } catch (err: any) {
+            toast.error(err?.message || "Failed to send album")
+        } finally {
+            setSending(false)
+        }
+    }
+
     const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>, type: "image" | "video" | "document" | "audio") => {
-        const file = e.target.files?.[0]
-        if (!file || !chat) return
+        const files = Array.from(e.target.files || [])
+        if (files.length === 0 || !chat) return
+        if (type === "image" && (files.length >= 2 || pendingAlbumFiles.length > 0)) {
+            stageAlbumFiles(files)
+            e.target.value = ""
+            return
+        }
+        const file = files[0]
 
         // Detect audio files by extension/mime so audio attachments route to the audio path
         const effectiveType = isAudioFile(file) ? "audio" : type
@@ -1038,7 +1074,20 @@ const handleReplyMessage = (message: Message) => {
     }
 
     return (
-        <div className={cn("flex-1 flex flex-col bg-background relative overflow-x-hidden", className)}>
+        <div
+            className={cn("flex-1 flex flex-col bg-background relative overflow-x-hidden", className)}
+            onDragOver={(e) => {
+                if (e.dataTransfer?.types?.includes("Files")) e.preventDefault()
+            }}
+            onDrop={(e) => {
+                const files = Array.from(e.dataTransfer?.files || [])
+                const mediaFiles = files.filter((f) => f.type.startsWith("image/") || f.type.startsWith("video/"))
+                if (mediaFiles.length >= 2 || (mediaFiles.length >= 1 && pendingAlbumFiles.length > 0)) {
+                    e.preventDefault()
+                    stageAlbumFiles(mediaFiles)
+                }
+            }}
+        >
             <header data-chat-header className="h-[var(--header-h)] flex items-center justify-between px-4 border-b border-border/40 bg-background/80 backdrop-blur-xl z-20 sticky top-0">
                 <div className="flex items-center gap-3">
                     {onBack && (
@@ -1213,6 +1262,17 @@ const handleReplyMessage = (message: Message) => {
                                                     onStar={() => handleStar(message)}
                                                     onPin={(duration: number | null) => handlePin(message, duration)}
                                                     isPinned={pinnedIds.has(message.id)}
+                                                    onQuickReply={(text: string) => {
+                                                        if (chat && text) api.sendMessage(chat.id, text).catch(() => toast.error("Failed to send reply"))
+                                                    }}
+                                                    onOpenAlbum={(album: any, idx: number) => {
+                                                        const items: AlbumViewerItem[] = (album?.items || []).map((it: any) => ({
+                                                            url: getMediaUrl(it.mediaUrl) || it.mediaUrl,
+                                                            mediaType: it.mediaType === "video" ? "video" : "image",
+                                                            caption: it.caption,
+                                                        }))
+                                                        if (items.length > 0) setAlbumLightbox({ items, index: idx })
+                                                    }}
                                                 />
                                             </div>
                                         )
@@ -1292,6 +1352,68 @@ const handleReplyMessage = (message: Message) => {
                         />
                     </div>
                 )}
+{pendingAlbumFiles.length > 0 && (
+                    <div className="max-w-4xl mx-auto mb-3 p-2.5 rounded-xl bg-muted/50 border border-border/60 flex flex-col gap-2">
+                        <div className="flex items-center gap-2 overflow-x-auto pb-1">
+                            {pendingAlbumFiles.map((item, idx) => (
+                                <div key={idx} className="relative shrink-0 w-16 h-16 rounded-lg overflow-hidden bg-black/20 border border-border">
+                                    {item.isVideo ? (
+                                        <video src={item.previewUrl} className="w-full h-full object-cover" muted />
+                                    ) : (
+                                        <img src={item.previewUrl} alt="" className="w-full h-full object-cover" />
+                                    )}
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            URL.revokeObjectURL(item.previewUrl)
+                                            setPendingAlbumFiles((prev) => prev.filter((_, i) => i !== idx))
+                                        }}
+                                        className="absolute top-0.5 right-0.5 w-5 h-5 rounded-full bg-black/70 text-white flex items-center justify-center hover:bg-destructive"
+                                    >
+                                        <X className="h-3 w-3" />
+                                    </button>
+                                </div>
+                            ))}
+                            <button
+                                type="button"
+                                onClick={() => mediaInputRef.current?.click()}
+                                className="shrink-0 w-16 h-16 rounded-lg border border-dashed border-border hover:border-primary flex items-center justify-center text-muted-foreground hover:text-primary transition-colors"
+                                title="Add more media"
+                            >
+                                <Plus className="h-5 w-5" />
+                            </button>
+                        </div>
+                        <div className="flex items-center gap-2">
+                            <input
+                                type="text"
+                                placeholder="Album caption (optional)..."
+                                value={albumCaption}
+                                onChange={(e) => setAlbumCaption(e.target.value)}
+                                onKeyDown={(e) => {
+                                    if (e.key === "Enter" && !e.shiftKey) {
+                                        e.preventDefault()
+                                        sendPendingAlbum()
+                                    }
+                                }}
+                                className="flex-1 h-9 px-3 rounded-lg bg-background border border-border text-sm focus:outline-none focus:ring-1 focus:ring-primary"
+                            />
+                            <Button
+                                size="sm"
+                                variant="ghost"
+                                onClick={() => {
+                                    pendingAlbumFiles.forEach((it) => URL.revokeObjectURL(it.previewUrl))
+                                    setPendingAlbumFiles([])
+                                    setAlbumCaption("")
+                                }}
+                            >
+                                Cancel
+                            </Button>
+                            <Button size="sm" onClick={sendPendingAlbum} disabled={sending}>
+                                <Send className="h-3.5 w-3.5 mr-1" /> Send ({pendingAlbumFiles.length})
+                            </Button>
+                        </div>
+                    </div>
+                )}
 <div className="max-w-4xl mx-auto flex items-end gap-3 px-2">
                     <div className="flex items-center mb-1 relative">
                         <div className="absolute invisible">
@@ -1348,6 +1470,10 @@ const handleReplyMessage = (message: Message) => {
                                     <button onClick={() => { setContactOpen(true); setPlusOpen(false) }} className="flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm hover:bg-muted transition-colors text-left w-full">
                                         <User className="h-4 w-4 text-indigo-500" />
                                         <span>Contact</span>
+                                    </button>
+                                    <button onClick={() => { setInteractiveOpen(true); setPlusOpen(false) }} className="flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm hover:bg-muted transition-colors text-left w-full">
+                                        <Sparkles className="h-4 w-4 text-amber-500" />
+                                        <span>Interactive</span>
                                     </button>
                                     <button onClick={() => { setIsMdMode(v => !v); setPlusOpen(false) }} className={cn("flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm hover:bg-muted transition-colors text-left w-full", isMdMode && "text-primary")}>
                                         <FileText className="h-4 w-4" />
@@ -1483,6 +1609,7 @@ const handleReplyMessage = (message: Message) => {
                 ref={mediaInputRef}
                 onChange={e => handleFileUpload(e, "image")}
                 accept="image/*,video/*,audio/*"
+                multiple
                 className="hidden"
             />
             <input
@@ -1511,6 +1638,7 @@ const handleReplyMessage = (message: Message) => {
                     <PollDialog open={pollOpen} onOpenChange={setPollOpen} chatId={chat.id} />
                     <LocationDialog open={locationOpen} onOpenChange={setLocationOpen} chatId={chat.id} />
                     <ContactDialog open={contactOpen} onOpenChange={setContactOpen} chatId={chat.id} />
+                    <InteractiveDialog open={interactiveOpen} onOpenChange={setInteractiveOpen} chatId={chat.id} />
                     <ForwardDialog
                         open={forwardingMessage !== null}
                         onOpenChange={(v) => { if (!v) setForwardingMessage(null) }}
@@ -1532,11 +1660,18 @@ const handleReplyMessage = (message: Message) => {
             />
 
             <ChatImageViewerModal
-                open={!!selectedImageUrl}
-                onOpenChange={(open) => !open && setSelectedImageUrl(null)}
+                open={!!selectedImageUrl || !!albumLightbox}
+                onOpenChange={(open) => {
+                    if (!open) {
+                        setSelectedImageUrl(null)
+                        setAlbumLightbox(null)
+                    }
+                }}
                 imageUrl={selectedImageUrl}
                 sourceRect={imageSourceRect}
-                onClose={() => { setSelectedImageUrl(null); setImageSourceRect(null) }}
+                albumItems={albumLightbox?.items ?? null}
+                initialIndex={albumLightbox?.index ?? 0}
+                onClose={() => { setSelectedImageUrl(null); setImageSourceRect(null); setAlbumLightbox(null) }}
                 onFavorite={(url) => handleFavoriteSticker(lastStickerMsgRef.current.id, url, false)}
             />
 

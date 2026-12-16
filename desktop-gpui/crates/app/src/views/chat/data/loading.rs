@@ -184,6 +184,8 @@ impl ChatView {
 
     /// Rebuild cached render messages for 60fps smooth scrolling
     pub(crate) fn rebuild_message_cache(&mut self, chat_id: &str, msgs: &[Message]) {
+        // First load, chat switch, or search jump: never play arrival animations.
+        self.fresh_msgs.clear();
         let mut lookup = std::collections::HashMap::new();
         for m in msgs {
             let sender = if m.from == "me" {
@@ -222,6 +224,38 @@ impl ChatView {
         self.messages_list_state.scroll_to_end();
     }
 
+    /// Record a freshly landed (sent or received) message for settle + glow animations.
+    pub(crate) fn record_fresh_message(&mut self, msg_id: &str) {
+        let now = std::time::Instant::now();
+        self.fresh_msgs
+            .retain(|_, a| now.duration_since(a.arrived_at) < FRESH_MSG_TTL);
+        self.fresh_msgs
+            .entry(msg_id.to_string())
+            .or_insert_with(|| FreshMessageArrival {
+                arrived_at: now,
+                anim_key: SharedString::from(msg_id.to_string()),
+            });
+    }
+
+    /// Preserve an active arrival animation when an optimistic `temp-*` message
+    /// id is reconciled with its authoritative server id.
+    pub(crate) fn migrate_fresh_message_id(&mut self, old_id: &str, new_id: &str) {
+        if old_id == new_id {
+            return;
+        }
+        if let Some(arrival) = self.fresh_msgs.remove(old_id) {
+            self.fresh_msgs.insert(new_id.to_string(), arrival);
+        }
+    }
+
+    /// Return the stable animation key for a message still within its arrival window.
+    pub(crate) fn fresh_arrival_key(&self, msg_id: &str) -> Option<SharedString> {
+        self.fresh_msgs
+            .get(msg_id)
+            .filter(|a| a.arrived_at.elapsed() < FRESH_MSG_TTL)
+            .map(|a| a.anim_key.clone())
+    }
+
     /// Flag messages appended to the open conversation since the last build so
     /// their rows can ease in. Only a small tail append counts: a prepended
     /// history page, a swapped optimistic bubble (an id disappears) or a
@@ -230,7 +264,7 @@ impl ChatView {
         const MAX_FRESH: usize = 3;
         let now = std::time::Instant::now();
         self.fresh_msgs
-            .retain(|_, at| now.duration_since(*at) < FRESH_MSG_TTL);
+            .retain(|_, a| now.duration_since(a.arrived_at) < FRESH_MSG_TTL);
         if self.cached_chat_id.as_deref() != Some(chat_id) || self.cached_render_messages.is_empty() {
             return;
         }
@@ -240,7 +274,26 @@ impl ChatView {
             .map(|m| m.msg.id.as_str())
             .collect();
         let new_ids: HashSet<&str> = msgs.iter().map(|m| m.id.as_str()).collect();
-        if old_ids.iter().any(|id| !new_ids.contains(id)) {
+        let removed: Vec<&str> = old_ids
+            .iter()
+            .copied()
+            .filter(|id| !new_ids.contains(id))
+            .collect();
+        if !removed.is_empty() {
+            // If a single optimistic message was swapped by a WS echo, keep its
+            // in-flight glow/settle animation running seamlessly without replay.
+            if removed.len() == 1 {
+                let added_ids: Vec<&str> = msgs
+                    .iter()
+                    .map(|m| m.id.as_str())
+                    .filter(|id| !old_ids.contains(id))
+                    .collect();
+                if added_ids.len() == 1 && self.fresh_msgs.contains_key(removed[0]) {
+                    let old_id = removed[0].to_string();
+                    let new_id = added_ids[0].to_string();
+                    self.migrate_fresh_message_id(&old_id, &new_id);
+                }
+            }
             return;
         }
         let added = msgs.iter().filter(|m| !old_ids.contains(m.id.as_str())).count();
@@ -253,7 +306,7 @@ impl ChatView {
             return;
         }
         for m in &msgs[tail_start..] {
-            self.fresh_msgs.insert(m.id.clone(), now);
+            self.record_fresh_message(&m.id);
         }
     }
 

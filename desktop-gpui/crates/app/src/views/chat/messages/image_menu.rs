@@ -132,6 +132,7 @@ impl ChatView {
                     .on_mouse_down(MouseButton::Left, cx.listener({
                         let url = menu.url.clone();
                         move |this, _, _, cx| {
+                            cx.stop_propagation();
                             Self::copy_image(url.clone(), cx);
                             this.image_menu = None;
                             cx.notify();
@@ -143,6 +144,7 @@ impl ChatView {
                     .on_mouse_down(MouseButton::Left, cx.listener({
                         let (url, name) = (menu.url.clone(), menu.file_name.clone());
                         move |this, _, _, cx| {
+                            cx.stop_propagation();
                             Self::save_file(url.clone(), name.clone(), "Gambar", cx);
                             this.image_menu = None;
                             cx.notify();
@@ -150,34 +152,33 @@ impl ChatView {
                     })),
             );
 
-        Some(
-            deferred(anchored().child(
-                div()
-                    .id("image-menu-backdrop")
-                    .w(window.bounds().size.width)
-                    .h(window.bounds().size.height)
-                    .child(
-                        gpui_base::Positioner::corner(Anchor::TopLeft, menu.position)
-                            .margin(px(8.0))
-                            .occlude()
-                            .child(
-                                v_flex()
-                                    .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                                        this.image_menu = None;
-                                        cx.notify();
-                                    }))
-                                    .child(card)
-                                    .with_animation(
-                                        "image-menu-in",
-                                        Animation::new(std::time::Duration::from_millis(140))
-                                            .with_easing(|d| 1.0 - (1.0 - d).powi(5)),
-                                        move |el, delta| el.opacity(delta),
-                                    ),
-                            ),
-                    ),
-            ))
-            .with_priority(gpui_base::POPUP_PRIORITY),
-        )
+        let priority = if self.preview_image_url.is_some() {
+            crate::components::overlay::MODAL_CONTEXT_MENU_PRIORITY
+        } else {
+            crate::components::overlay::CONTEXT_MENU_PRIORITY
+        };
+        let entity = cx.entity().downgrade();
+        Some(crate::components::overlay::positioned_overlay_layer(
+            "image-menu-backdrop",
+            priority,
+            Anchor::TopLeft,
+            menu.position,
+            px(8.0),
+            move |_, cx| {
+                let _ = entity.update(cx, |this, cx| {
+                    this.image_menu = None;
+                    cx.notify();
+                });
+            },
+            v_flex()
+                .child(card)
+                .with_animation(
+                    "image-menu-in",
+                    Animation::new(std::time::Duration::from_millis(140))
+                        .with_easing(|d| 1.0 - (1.0 - d).powi(5)),
+                    move |el, delta| el.opacity(delta),
+                ),
+        ))
     }
 }
 

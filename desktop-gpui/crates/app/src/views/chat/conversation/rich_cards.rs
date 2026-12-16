@@ -1,6 +1,10 @@
 use super::rich_bubbles::{ContactHelper, LocationHelper, PollHelper};
+use crate::theme::surface::SurfaceExt;
 use crate::views::chat::*;
-use wabot_backend_client::dto::{ContactMeta, LinkPreviewMeta, LocationMeta, PollMeta, StatusReplyMeta};
+use wabot_backend_client::dto::{
+    AlbumItemMeta, AlbumMeta, ContactMeta, InteractiveButtonMeta, InteractiveCardMeta,
+    InteractiveMeta, LinkPreviewMeta, LocationMeta, PollMeta, StatusReplyMeta,
+};
 
 const CARD_WIDTH: f32 = 260.0;
 
@@ -402,5 +406,515 @@ impl ChatView {
                     ),
             )
             .into_any_element()
+    }
+
+    pub(crate) fn render_album_card(
+        chat_id: &str,
+        msg_id: &str,
+        album: &AlbumMeta,
+        caption: &str,
+        base_url: &str,
+        primary_color: Hsla,
+        bubble_text: Rgba,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let items = &album.items;
+        let total = items.len();
+        let display_count = total.min(4);
+        let extra_count = total.saturating_sub(4);
+        let expected_total = album.expected_image_count + album.expected_video_count;
+
+        let render_tile = |idx: usize, w_px: f32, h_px: f32, show_more: usize| -> AnyElement {
+            let item: &AlbumItemMeta = &items[idx];
+            let is_video = item.media_type == "video";
+            let thumb_src = item
+                .thumbnail
+                .as_deref()
+                .filter(|t| !t.is_empty())
+                .or_else(|| (!item.media_url.is_empty()).then_some(item.media_url.as_str()))
+                .map(|u| resolve_media_url(u, base_url));
+            let chat_id = chat_id.to_string();
+            let all_items = items.clone();
+
+            div()
+                .id(format!("album-{msg_id}-tile-{idx}"))
+                .relative()
+                .w(px(w_px))
+                .h(px(h_px))
+                .rounded_lg()
+                .overflow_hidden()
+                .cursor_pointer()
+                .bg(rgba(0x00000033))
+                .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                    this.open_album_item(chat_id.clone(), all_items.clone(), idx, cx);
+                }))
+                .children(thumb_src.map(|url| {
+                    img(url)
+                        .id(format!("album-{msg_id}-img-{idx}"))
+                        .w_full()
+                        .h_full()
+                        .object_fit(ObjectFit::Cover)
+                }))
+                .when(is_video, |el| {
+                    el.child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .bg(rgba(0x00000044))
+                            .child(
+                                div()
+                                    .px_2()
+                                    .py_1()
+                                    .rounded_full()
+                                    .bg(rgba(0x00000099))
+                                    .text_size(px(11.0))
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(rgb(0xffffff))
+                                    .child("▶ Video"),
+                            ),
+                    )
+                })
+                .when(show_more > 0, |el| {
+                    el.child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .bg(rgba(0x00000088))
+                            .text_size(px(20.0))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(rgb(0xffffff))
+                            .child(format!("+{show_more}")),
+                    )
+                })
+                .into_any_element()
+        };
+
+        let grid: AnyElement = if total == 0 {
+            h_flex()
+                .w(px(CARD_WIDTH))
+                .py_3()
+                .px_2()
+                .rounded_lg()
+                .bg(primary_color.opacity(0.1))
+                .items_center()
+                .justify_center()
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(Hsla::from(bubble_text).opacity(0.75))
+                        .child(if expected_total > 0 {
+                            format!("🖼️ Album ({expected_total} media)...")
+                        } else {
+                            "🖼️ Album".to_string()
+                        }),
+                )
+                .into_any_element()
+        } else if display_count == 1 {
+            render_tile(0, CARD_WIDTH, 180.0, 0)
+        } else if display_count == 2 {
+            h_flex()
+                .w(px(CARD_WIDTH))
+                .gap_1()
+                .child(render_tile(0, 128.0, 150.0, 0))
+                .child(render_tile(1, 128.0, 150.0, 0))
+                .into_any_element()
+        } else if display_count == 3 {
+            v_flex()
+                .w(px(CARD_WIDTH))
+                .gap_1()
+                .child(
+                    h_flex()
+                        .gap_1()
+                        .child(render_tile(0, 128.0, 110.0, 0))
+                        .child(render_tile(1, 128.0, 110.0, 0)),
+                )
+                .child(render_tile(2, CARD_WIDTH, 110.0, 0))
+                .into_any_element()
+        } else {
+            v_flex()
+                .w(px(CARD_WIDTH))
+                .gap_1()
+                .child(
+                    h_flex()
+                        .gap_1()
+                        .child(render_tile(0, 128.0, 110.0, 0))
+                        .child(render_tile(1, 128.0, 110.0, 0)),
+                )
+                .child(
+                    h_flex()
+                        .gap_1()
+                        .child(render_tile(2, 128.0, 110.0, 0))
+                        .child(render_tile(3, 128.0, 110.0, extra_count)),
+                )
+                .into_any_element()
+        };
+
+        let clean_caption = caption.trim();
+        let has_caption = !clean_caption.is_empty() && clean_caption != "[Album]";
+
+        v_flex()
+            .w(px(CARD_WIDTH))
+            .max_w_full()
+            .gap_1p5()
+            .child(grid)
+            .when(has_caption, |el| {
+                el.child(
+                    div()
+                        .text_size(px(13.0))
+                        .text_color(bubble_text)
+                        .child(clean_caption.to_string()),
+                )
+            })
+            .into_any_element()
+    }
+
+    fn render_interactive_button_row(
+        chat_id: &str,
+        btn_id_prefix: &str,
+        idx: usize,
+        btn: &InteractiveButtonMeta,
+        primary_color: Hsla,
+        bubble_text: Rgba,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let label = if !btn.display_text.is_empty() {
+            btn.display_text.clone()
+        } else if let Some(t) = btn.title.as_deref().filter(|s| !s.is_empty()) {
+            t.to_string()
+        } else {
+            "Action".to_string()
+        };
+
+        let icon = match btn.name.as_str() {
+            "cta_url" => EXTERNAL_LINK_SVG,
+            "cta_copy" => COPY_SVG,
+            "single_select" => MESSAGE_SQUARE_SVG,
+            _ => REPLY_SVG,
+        };
+
+        let chat_id = chat_id.to_string();
+        let btn_clone = btn.clone();
+        let modal_title = label.clone();
+
+        h_flex()
+            .id(format!("{btn_id_prefix}-{idx}"))
+            .w_full()
+            .justify_center()
+            .items_center()
+            .gap_1p5()
+            .px_2p5()
+            .py_1p5()
+            .rounded_lg()
+            .cursor_pointer()
+            .border_1()
+            .border_color(Hsla::from(bubble_text).opacity(0.15))
+            .bg(primary_color.opacity(0.10))
+            .hover(move |s| s.bg(primary_color.opacity(0.20)))
+            .child(svg().data(icon).size(px(13.0)).text_color(primary_color))
+            .child(
+                div()
+                    .text_size(px(12.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(primary_color)
+                    .child(label),
+            )
+            .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                match btn_clone.name.as_str() {
+                    "cta_url" => {
+                        if let Some(ref url) = btn_clone.url {
+                            cx.open_url(url);
+                        }
+                    }
+                    "cta_copy" => {
+                        if let Some(ref code) = btn_clone.copy_code {
+                            cx.write_to_clipboard(ClipboardItem::new_string(code.clone()));
+                            toast::success("Disalin ke clipboard", cx);
+                        }
+                    }
+                    "single_select" => {
+                        this.interactive_list_modal = Some((
+                            chat_id.clone(),
+                            modal_title.clone(),
+                            btn_clone.sections.clone(),
+                        ));
+                        cx.notify();
+                    }
+                    _ => {
+                        let reply_text = if !btn_clone.display_text.is_empty() {
+                            btn_clone.display_text.clone()
+                        } else {
+                            btn_clone.id.clone().unwrap_or_default()
+                        };
+                        if !reply_text.is_empty() {
+                            this.send_quick_reply_text(chat_id.clone(), reply_text, cx);
+                        }
+                    }
+                }
+            }))
+            .into_any_element()
+    }
+
+    pub(crate) fn render_interactive_card(
+        chat_id: &str,
+        msg_id: &str,
+        interactive: &InteractiveMeta,
+        base_url: &str,
+        primary_color: Hsla,
+        bubble_text: Rgba,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let header_media = interactive
+            .media_url
+            .as_deref()
+            .filter(|u| !u.is_empty())
+            .map(|u| resolve_media_url(u, base_url));
+        let title = interactive.title.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        let footer = interactive.footer.as_deref().map(str::trim).filter(|s| !s.is_empty());
+
+        let is_carousel = interactive.kind == "carousel" && !interactive.cards.is_empty();
+
+        v_flex()
+            .w(px(if is_carousel { 340.0 } else { CARD_WIDTH }))
+            .max_w_full()
+            .gap_1p5()
+            .children(header_media.map(|url| {
+                img(url)
+                    .id(format!("interactive-hdr-{msg_id}"))
+                    .w_full()
+                    .h(px(140.0))
+                    .rounded_lg()
+                    .object_fit(ObjectFit::Cover)
+            }))
+            .children(title.map(|t| {
+                div()
+                    .text_size(px(14.0))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(bubble_text)
+                    .child(t.to_string())
+            }))
+            .when(!interactive.body.trim().is_empty(), |el| {
+                el.child(
+                    div()
+                        .text_size(px(13.0))
+                        .text_color(bubble_text)
+                        .child(interactive.body.clone()),
+                )
+            })
+            .children(footer.map(|f| {
+                div()
+                    .text_size(px(11.0))
+                    .text_color(Hsla::from(bubble_text).opacity(0.6))
+                    .child(f.to_string())
+            }))
+            .when(!interactive.buttons.is_empty(), |el| {
+                let btns = interactive.buttons.iter().enumerate().map(|(i, btn)| {
+                    Self::render_interactive_button_row(
+                        chat_id,
+                        &format!("int-btn-{msg_id}"),
+                        i,
+                        btn,
+                        primary_color,
+                        bubble_text,
+                        cx,
+                    )
+                });
+                el.child(v_flex().pt_1().gap_1().children(btns))
+            })
+            .when(is_carousel, |el| {
+                let cards = interactive.cards.iter().enumerate().map(|(ci, card): (usize, &InteractiveCardMeta)| {
+                    let card_media = card
+                        .media_url
+                        .as_deref()
+                        .filter(|u| !u.is_empty())
+                        .map(|u| resolve_media_url(u, base_url));
+                    let card_title = card.title.as_deref().map(str::trim).filter(|s| !s.is_empty());
+                    let card_body = card.body.as_deref().map(str::trim).filter(|s| !s.is_empty());
+                    let card_footer = card.footer.as_deref().map(str::trim).filter(|s| !s.is_empty());
+                    let card_btns = card.buttons.iter().enumerate().map(|(bi, btn)| {
+                        Self::render_interactive_button_row(
+                            chat_id,
+                            &format!("int-card-{msg_id}-{ci}"),
+                            bi,
+                            btn,
+                            primary_color,
+                            bubble_text,
+                            cx,
+                        )
+                    });
+
+                    v_flex()
+                        .w(px(200.0))
+                        .flex_shrink_0()
+                        .rounded_xl()
+                        .overflow_hidden()
+                        .border_1()
+                        .border_color(Hsla::from(bubble_text).opacity(0.15))
+                        .bg(Hsla::from(bubble_text).opacity(0.05))
+                        .children(card_media.map(|url| {
+                            img(url)
+                                .id(format!("int-card-img-{msg_id}-{ci}"))
+                                .w_full()
+                                .h(px(110.0))
+                                .object_fit(ObjectFit::Cover)
+                        }))
+                        .child(
+                            v_flex()
+                                .p_2()
+                                .gap_1()
+                                .children(card_title.map(|t| {
+                                    div()
+                                        .text_size(px(12.5))
+                                        .font_weight(FontWeight::BOLD)
+                                        .text_color(bubble_text)
+                                        .child(t.to_string())
+                                }))
+                                .children(card_body.map(|b| {
+                                    div()
+                                        .text_size(px(11.5))
+                                        .text_color(Hsla::from(bubble_text).opacity(0.85))
+                                        .child(b.to_string())
+                                }))
+                                .children(card_footer.map(|f| {
+                                    div()
+                                        .text_size(px(10.5))
+                                        .text_color(Hsla::from(bubble_text).opacity(0.55))
+                                        .child(f.to_string())
+                                }))
+                                .child(v_flex().pt_1().gap_1().children(card_btns)),
+                        )
+                });
+                el.child(
+                    h_flex()
+                        .id(format!("int-carousel-{msg_id}"))
+                        .w_full()
+                        .gap_2()
+                        .pt_1()
+                        .overflow_x_scroll()
+                        .children(cards),
+                )
+            })
+            .into_any_element()
+    }
+
+    pub(crate) fn render_interactive_list_modal(
+        &mut self,
+        theme: ActiveTokens,
+        primary_color: Hsla,
+        text_color: Hsla,
+        muted_text: Hsla,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let (chat_id, title, sections) = self.interactive_list_modal.clone()?;
+        let surface = cx.surface();
+        let scrim = surface.scrim;
+        let dialog_bg = surface.dialog;
+        let dialog_border = surface.border;
+
+        let section_els = sections.into_iter().enumerate().map(|(si, sec)| {
+            let sec_title = sec.title.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+            let rows = sec.rows.into_iter().enumerate().map(|(ri, row)| {
+                let row_title = row.title.clone();
+                let row_desc = row.description.clone().filter(|d| !d.trim().is_empty());
+                let cid = chat_id.clone();
+                let reply = if !row.title.is_empty() { row.title.clone() } else { row.id.clone() };
+                v_flex()
+                    .id(format!("int-list-row-{si}-{ri}"))
+                    .w_full()
+                    .px_3()
+                    .py_2()
+                    .rounded_lg()
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(theme.muted.opacity(0.45)))
+                    .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                        this.interactive_list_modal = None;
+                        if !reply.is_empty() {
+                            this.send_quick_reply_text(cid.clone(), reply.clone(), cx);
+                        }
+                        cx.notify();
+                    }))
+                    .child(div().text_sm().font_weight(FontWeight::MEDIUM).text_color(text_color).child(row_title))
+                    .children(row_desc.map(|d| div().text_xs().text_color(muted_text).child(d)))
+            });
+
+            v_flex()
+                .w_full()
+                .gap_1()
+                .children(sec_title.map(|t| {
+                    div()
+                        .px_3()
+                        .pt_1()
+                        .text_xs()
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(primary_color)
+                        .child(t)
+                }))
+                .children(rows)
+        });
+
+        Some(crate::components::overlay::modal_layer(
+            crate::components::overlay::swallow_backdrop_tail_events(
+                div()
+                    .id("interactive-list-modal-scrim")
+                    .absolute()
+                    .inset_0()
+                    .bg(scrim)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .on_any_mouse_down(cx.listener(|this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.interactive_list_modal = None;
+                        cx.notify();
+                    })),
+            )
+            .child(
+                crate::components::overlay::swallow_overlay_events(
+                    v_flex()
+                        .w(px(360.0))
+                        .max_h(px(460.0))
+                        .rounded_2xl()
+                        .bg(dialog_bg)
+                        .border_1()
+                        .border_color(dialog_border)
+                        .shadow_2xl()
+                        .p_4()
+                        .gap_3(),
+                )
+                .child(
+                    h_flex()
+                        .justify_between()
+                        .items_center()
+                        .child(div().text_base().font_weight(FontWeight::BOLD).text_color(text_color).child(title))
+                        .child(
+                            div()
+                                .id("close-int-list-modal")
+                                .cursor_pointer()
+                                .p_1()
+                                .rounded_md()
+                                .hover(|s| s.bg(theme.muted.opacity(0.4)))
+                                .child(svg().data(X_SVG).size(px(16.0)).text_color(muted_text))
+                                .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    this.interactive_list_modal = None;
+                                    cx.notify();
+                                })),
+                        ),
+                )
+                .child(
+                    v_flex()
+                        .id("int-list-scroll")
+                        .flex_1()
+                        .overflow_y_scroll()
+                        .gap_2()
+                        .children(section_els),
+                ),
+            ),
+        ))
     }
 }

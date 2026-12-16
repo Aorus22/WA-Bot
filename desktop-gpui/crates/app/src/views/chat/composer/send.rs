@@ -89,15 +89,15 @@ impl ChatView {
                 let options = PathPromptOptions {
                     files: true,
                     directories: false,
-                    multiple: false,
+                    multiple: matches!(kind, MediaKind::Media),
                     prompt: Some(kind.prompt().into()),
                 };
                 let receiver = cx_handle.update(|cx: &mut App| cx.prompt_for_paths(options));
                 let picked = match receiver.await {
-                    Ok(Ok(Some(paths))) => paths.into_iter().next(),
-                    _ => None,
+                    Ok(Ok(Some(paths))) if !paths.is_empty() => paths,
+                    _ => Vec::new(),
                 };
-                let Some(path) = picked else {
+                if picked.is_empty() {
                     // Cancelled: nothing to send.
                     let _ = cx_handle.update(|cx: &mut App| {
                         if let Some(view) = this.upgrade() {
@@ -108,7 +108,7 @@ impl ChatView {
                         }
                     });
                     return;
-                };
+                }
                 let _ = cx_handle.update(|cx: &mut App| {
                     if let Some(view) = this.upgrade() {
                         view.update(cx, |this, cx| {
@@ -118,7 +118,9 @@ impl ChatView {
                                 return;
                             }
                             this.is_sending_attachment = false;
-                            this.stage_attachment_path(path, kind, cx);
+                            for path in picked {
+                                this.stage_attachment_path(path, kind, cx);
+                            }
                         });
                     }
                 });
@@ -376,6 +378,7 @@ impl ChatView {
             ticks: MessageTicks::Sent,
             quoted: None,
         });
+        self.record_fresh_message(&temp_id);
         let total_items = self.cached_render_messages.len() + 1;
         self.messages_list_state.splice(old_items..old_items, total_items.saturating_sub(old_items));
         self.messages_list_state.scroll_to_end();
@@ -415,11 +418,13 @@ impl ChatView {
                 .unwrap_or(false);
 
         if already_arrived {
+            self.migrate_fresh_message_id(temp_id, &real_id);
             if cx.has_global::<ChatStore>() {
                 ChatStore::global_mut(cx).delete_message(chat_id, temp_id);
             }
             self.cached_render_messages.retain(|m| m.msg.id != temp_id);
         } else {
+            self.migrate_fresh_message_id(temp_id, &real_id);
             let rid = real_id.clone();
             if cx.has_global::<ChatStore>() {
                 let store = ChatStore::global_mut(cx);
@@ -573,6 +578,388 @@ impl ChatView {
                                     toast::success("Kontak terkirim", cx);
                                 }
                                 _ => toast::error("Gagal mengirim kontak", cx),
+                            }
+                            cx.notify();
+                        });
+                    }
+                });
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    pub fn send_quick_reply_text(&mut self, chat_id: String, text: String, cx: &mut Context<Self>) {
+        let base_url = Self::compose_base_url(cx);
+        cx.spawn(move |_this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let cx_handle = cx.clone();
+            async move {
+                let client = HttpClient::new(&base_url);
+                let res = TOKIO_RT
+                    .spawn(async move { client.send_message(&chat_id, &text, &[]).await })
+                    .await;
+                if !matches!(res, Ok(Ok(_))) {
+                    let _ = cx_handle.update(|cx: &mut App| {
+                        toast::error("Gagal mengirim balasan cepat", cx);
+                    });
+                }
+            }
+        })
+        .detach();
+    }
+
+    pub(crate) fn send_album_attachments(
+        &mut self,
+        chat_id: String,
+        attachments: Vec<PendingAttachment>,
+        caption: String,
+        cx: &mut Context<Self>,
+    ) {
+        if self.is_sending_attachment {
+            return;
+        }
+        self.is_sending_attachment = true;
+        let base_url = Self::compose_base_url(cx);
+        let opt_content = if caption.is_empty() {
+            "[Album]".to_string()
+        } else {
+            caption.clone()
+        };
+        let temp_id = self.push_optimistic_attachment(cx, &chat_id, opt_content, "album", None);
+
+        cx.spawn(move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let cx_handle = cx.clone();
+            async move {
+                let files_res = TOKIO_RT
+                    .spawn_blocking(move || -> std::io::Result<Vec<(String, Vec<u8>, Option<String>)>> {
+                        let mut files = Vec::with_capacity(attachments.len());
+                        for att in attachments {
+                            let bytes = if let Some(path) = att.path {
+                                std::fs::read(path)?
+                            } else if let Some(img) = att.image {
+                                img.bytes.clone()
+                            } else {
+                                continue;
+                            };
+                            files.push((att.file_name, bytes, att.mime_type));
+                        }
+                        Ok(files)
+                    })
+                    .await;
+
+                let res = match files_res {
+                    Ok(Ok(files)) if files.len() >= 2 => {
+                        let client = HttpClient::new(&base_url);
+                        let target = chat_id.clone();
+                        let cap = caption.clone();
+                        TOKIO_RT
+                            .spawn(async move {
+                                let cap_opt = (!cap.is_empty()).then_some(cap.as_str());
+                                client.send_album(&target, files, cap_opt).await
+                            })
+                            .await
+                            .ok()
+                    }
+                    _ => None,
+                };
+
+                let _ = cx_handle.update(|cx: &mut App| {
+                    if let Some(view) = this.upgrade() {
+                        view.update(cx, |this, cx| {
+                            this.is_sending_attachment = false;
+                            match res {
+                                Some(Ok(id_res)) => {
+                                    this.finish_optimistic_attachment(cx, &chat_id, &temp_id, id_res.id);
+                                }
+                                _ => {
+                                    this.finish_optimistic_attachment(cx, &chat_id, &temp_id, None);
+                                    toast::error("Gagal mengirim album", cx);
+                                }
+                            }
+                            cx.notify();
+                        });
+                    }
+                });
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    pub fn pick_carousel_card_image(&mut self, card_index: usize, cx: &mut Context<Self>) {
+        cx.spawn(move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let cx_handle = cx.clone();
+            async move {
+                let options = PathPromptOptions {
+                    files: true,
+                    directories: false,
+                    multiple: false,
+                    prompt: Some("Pilih gambar atau video kartu carousel".into()),
+                };
+                let receiver = cx_handle.update(|cx: &mut App| cx.prompt_for_paths(options));
+                let picked = match receiver.await {
+                    Ok(Ok(Some(paths))) => paths.into_iter().next(),
+                    _ => None,
+                };
+                if let Some(path) = picked {
+                    let _ = cx_handle.update(|cx: &mut App| {
+                        if let Some(view) = this.upgrade() {
+                            view.update(cx, |this, cx| {
+                                if let Some(card) = this.interactive_draft.cards.get_mut(card_index) {
+                                    card.local_path = Some(path);
+                                    cx.notify();
+                                }
+                            });
+                        }
+                    });
+                }
+            }
+        })
+        .detach();
+    }
+
+    pub fn send_interactive_draft(&mut self, cx: &mut Context<Self>) {
+        let Some(chat_id) = self.selected_chat_id.clone() else {
+            return;
+        };
+        if self.is_sending_attachment {
+            return;
+        }
+        let draft = self.interactive_draft.clone();
+        let body = draft.body.trim().to_string();
+        if body.is_empty() {
+            toast::error("Pesan utama tidak boleh kosong", cx);
+            return;
+        }
+        let footer = draft.footer.trim().to_string();
+
+        struct PendingCarouselCard {
+            title: String,
+            body: String,
+            media_url: String,
+            local_path: Option<std::path::PathBuf>,
+            buttons: Vec<serde_json::Value>,
+        }
+
+        enum PendingInteractive {
+            Buttons(Vec<serde_json::Value>),
+            CtaUrl(String, String),
+            CtaCopy(String, String),
+            Cta(Vec<serde_json::Value>),
+            List(Option<String>, String, Vec<serde_json::Value>),
+            Carousel(Vec<PendingCarouselCard>),
+        }
+
+        let action = match draft.tab {
+            InteractiveTab::Buttons => match draft.button_mode {
+                InteractiveButtonMode::QuickReply => {
+                    let btns: Vec<serde_json::Value> = draft
+                        .quick_replies
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, t)| !t.trim().is_empty())
+                        .map(|(i, t)| serde_json::json!({ "id": format!("btn_{}", i + 1), "text": t.trim() }))
+                        .collect();
+                    if btns.is_empty() || btns.len() > 10 {
+                        toast::error("Isi 1 sampai 10 tombol Quick Reply", cx);
+                        return;
+                    }
+                    PendingInteractive::Buttons(btns)
+                }
+                InteractiveButtonMode::Cta => {
+                    let valid: Vec<_> = draft
+                        .cta_buttons
+                        .iter()
+                        .filter(|b| !b.display_text.trim().is_empty() && !b.value.trim().is_empty())
+                        .collect();
+                    if valid.is_empty() || valid.len() > 3 {
+                        toast::error("Isi 1 sampai 3 tombol CTA", cx);
+                        return;
+                    }
+                    if valid.len() == 1 {
+                        let b = valid[0];
+                        if b.kind == "cta_copy" {
+                            PendingInteractive::CtaCopy(b.display_text.trim().to_string(), b.value.trim().to_string())
+                        } else {
+                            PendingInteractive::CtaUrl(b.display_text.trim().to_string(), b.value.trim().to_string())
+                        }
+                    } else {
+                        let btns: Vec<serde_json::Value> = valid
+                            .into_iter()
+                            .map(|b| {
+                                if b.kind == "cta_copy" {
+                                    serde_json::json!({
+                                        "type": "cta_copy",
+                                        "text": b.display_text.trim(),
+                                        "copyCode": b.value.trim(),
+                                    })
+                                } else {
+                                    serde_json::json!({
+                                        "type": "cta_url",
+                                        "text": b.display_text.trim(),
+                                        "url": b.value.trim(),
+                                    })
+                                }
+                            })
+                            .collect();
+                        PendingInteractive::Cta(btns)
+                    }
+                }
+            },
+            InteractiveTab::List => {
+                let rows: Vec<serde_json::Value> = draft
+                    .list_rows
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, r)| !r.title.trim().is_empty())
+                    .map(|(i, r)| serde_json::json!({
+                        "id": format!("row_{}", i + 1),
+                        "title": r.title.trim(),
+                        "description": r.description.trim(),
+                    }))
+                    .collect();
+                if rows.is_empty() || rows.len() > 10 {
+                    toast::error("Isi 1 sampai 10 baris menu", cx);
+                    return;
+                }
+                let btn_text = if draft.list_button_text.trim().is_empty() {
+                    "Lihat Menu".to_string()
+                } else {
+                    draft.list_button_text.trim().to_string()
+                };
+                let sec_title = if draft.list_section_title.trim().is_empty() {
+                    "Pilihan".to_string()
+                } else {
+                    draft.list_section_title.trim().to_string()
+                };
+                let title_opt = (!draft.list_title.trim().is_empty()).then(|| draft.list_title.trim().to_string());
+                PendingInteractive::List(
+                    title_opt,
+                    btn_text,
+                    vec![serde_json::json!({ "title": sec_title, "rows": rows })],
+                )
+            }
+            InteractiveTab::Carousel => {
+                let cards: Vec<PendingCarouselCard> = draft
+                    .cards
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, c)| !c.media_url.trim().is_empty() || c.local_path.is_some())
+                    .map(|(i, c)| {
+                        let btn_text = c.btn_text.trim();
+                        let btn_url = c.btn_url.trim();
+                        let buttons = if !btn_text.is_empty() && !btn_url.is_empty() {
+                            vec![serde_json::json!({
+                                "type": "cta_url",
+                                "text": btn_text,
+                                "url": btn_url,
+                            })]
+                        } else if !btn_text.is_empty() {
+                            vec![serde_json::json!({
+                                "type": "quick_reply",
+                                "id": format!("card_{}_btn_1", i + 1),
+                                "text": btn_text,
+                            })]
+                        } else {
+                            vec![serde_json::json!({
+                                "type": "quick_reply",
+                                "id": format!("card_{}_btn_1", i + 1),
+                                "text": "Pilih",
+                            })]
+                        };
+                        PendingCarouselCard {
+                            title: c.title.trim().to_string(),
+                            body: c.body.trim().to_string(),
+                            media_url: c.media_url.trim().to_string(),
+                            local_path: c.local_path.clone(),
+                            buttons,
+                        }
+                    })
+                    .collect();
+                if cards.len() < 2 || cards.len() > 10 {
+                    toast::error("Carousel butuh 2 sampai 10 kartu dengan Media URL atau file lokal", cx);
+                    return;
+                }
+                PendingInteractive::Carousel(cards)
+            }
+        };
+
+        self.is_sending_attachment = true;
+        let base_url = Self::compose_base_url(cx);
+        cx.spawn(move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let cx_handle = cx.clone();
+            async move {
+                let client = HttpClient::new(&base_url);
+                let res = TOKIO_RT
+                    .spawn(async move {
+                        let footer_opt = (!footer.is_empty()).then_some(footer.as_str());
+                        match action {
+                            PendingInteractive::Buttons(btns) => {
+                                client.send_buttons(&chat_id, &body, footer_opt, &btns).await.map_err(|e| e.to_string())
+                            }
+                            PendingInteractive::CtaUrl(label, url) => {
+                                client.send_cta_url(&chat_id, &body, &label, &url, footer_opt).await.map_err(|e| e.to_string())
+                            }
+                            PendingInteractive::CtaCopy(label, code) => {
+                                client.send_cta_copy(&chat_id, &body, &label, &code, footer_opt).await.map_err(|e| e.to_string())
+                            }
+                            PendingInteractive::Cta(btns) => {
+                                client.send_cta(&chat_id, &body, footer_opt, &btns).await.map_err(|e| e.to_string())
+                            }
+                            PendingInteractive::List(title, btn_text, sections) => {
+                                client.send_list(&chat_id, title.as_deref(), &body, footer_opt, &btn_text, &sections).await.map_err(|e| e.to_string())
+                            }
+                            PendingInteractive::Carousel(pending_cards) => {
+                                let mut cards_json = Vec::with_capacity(pending_cards.len());
+                                for card in pending_cards {
+                                    let (media_url, media_type) = if let Some(path) = card.local_path {
+                                        let bytes = std::fs::read(&path)
+                                            .map_err(|e| format!("Gagal membaca file: {e}"))?;
+                                        let file_name = path
+                                            .file_name()
+                                            .and_then(|n| n.to_str())
+                                            .unwrap_or("image.jpg");
+                                        let is_video = is_video_file(file_name);
+                                        let mime = match extension_lower(file_name).as_str() {
+                                            "png" => "image/png",
+                                            "webp" => "image/webp",
+                                            "gif" => "image/gif",
+                                            "mp4" | "m4v" => "video/mp4",
+                                            "mov" => "video/quicktime",
+                                            "webm" => "video/webm",
+                                            _ if is_video => "video/mp4",
+                                            _ => "image/jpeg",
+                                        };
+                                        let data_uri = format!("data:{mime};base64,{}", base64_encode(&bytes));
+                                        (data_uri, if is_video { "video" } else { "image" })
+                                    } else {
+                                        let mtype = if is_video_file(&card.media_url) { "video" } else { "image" };
+                                        (card.media_url, mtype)
+                                    };
+                                    cards_json.push(serde_json::json!({
+                                        "title": card.title,
+                                        "body": card.body,
+                                        "mediaType": media_type,
+                                        "mediaUrl": media_url,
+                                        "buttons": card.buttons,
+                                    }));
+                                }
+                                client.send_carousel(&chat_id, &body, footer_opt, &cards_json).await.map_err(|e| e.to_string())
+                            }
+                        }
+                    })
+                    .await;
+                let _ = cx_handle.update(|cx: &mut App| {
+                    if let Some(view) = this.upgrade() {
+                        view.update(cx, |this, cx| {
+                            this.is_sending_attachment = false;
+                            match res {
+                                Ok(Ok(_)) => {
+                                    this.interactive_draft.reset();
+                                    this.close_compose_dialog(cx);
+                                    toast::success("Pesan interaktif terkirim", cx);
+                                }
+                                _ => toast::error("Gagal mengirim pesan interaktif", cx),
                             }
                             cx.notify();
                         });
@@ -743,6 +1130,7 @@ impl ChatView {
             ticks: MessageTicks::Sent,
             quoted: None,
         });
+        self.record_fresh_message(&temp_id);
         let total_items = self.cached_render_messages.len() + 1;
         if total_items > old_items {
             self.messages_list_state.splice(old_items..old_items, total_items - old_items);
@@ -818,6 +1206,9 @@ impl ChatView {
                                             rm.msg.id = id_res.id.clone();
                                         }
                                         rm.msg.status = "sent".to_string();
+                                    }
+                                    if !is_reply {
+                                        this.migrate_fresh_message_id(&opt_id_clone, &id_res.id);
                                     }
                                 }
                                 _ => {

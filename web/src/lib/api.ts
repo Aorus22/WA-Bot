@@ -64,6 +64,58 @@ export type LinkPreviewMeta = {
 	thumbnailUrl?: string
 }
 
+export type AlbumItemMeta = {
+	msgId: string
+	mediaUrl: string
+	mediaType: "image" | "video"
+	thumbnail?: string
+	caption?: string
+}
+
+export type AlbumMeta = {
+	items: AlbumItemMeta[]
+}
+
+export type InteractiveRowMeta = {
+	id: string
+	title: string
+	description?: string
+}
+
+export type InteractiveSectionMeta = {
+	title?: string
+	rows: InteractiveRowMeta[]
+}
+
+export type InteractiveButtonMeta = {
+	type: "quick_reply" | "cta_url" | "cta_copy" | "single_select"
+	id?: string
+	text: string
+	url?: string
+	copyCode?: string
+	sections?: InteractiveSectionMeta[]
+}
+
+export type InteractiveCardMeta = {
+	headerMediaUrl?: string
+	headerMediaType?: "image" | "video"
+	title?: string
+	body?: string
+	footer?: string
+	buttons: InteractiveButtonMeta[]
+}
+
+export type InteractiveMeta = {
+	kind: "buttons" | "list" | "carousel"
+	headerTitle?: string
+	headerMediaUrl?: string
+	headerMediaType?: string
+	body: string
+	footer?: string
+	buttons?: InteractiveButtonMeta[]
+	cards?: InteractiveCardMeta[]
+}
+
 export type MessageEdit = {
 	content: string
 	/** When this version was written, in milliseconds. */
@@ -88,6 +140,8 @@ export type MessageExtra = {
 	/** Audio clip attached to a WhatsApp sound sticker. */
 	stickerAudioUrl?: string
 	stickerAudioDuration?: number
+	album?: AlbumMeta
+	interactive?: InteractiveMeta
 }
 
 export type DisappearingMeta = {
@@ -967,6 +1021,111 @@ class ApiClient {	private baseUrl: string
 				vcard,
 			}),
 		})
+	}
+
+	async sendButtons(chatId: string, body: string, buttons: Array<{ id?: string; text: string }>, footer = ""): Promise<{ status: string; id?: string }> {
+		return this.request<{ status: string; id?: string }>(`/chats/${chatId}/buttons`, {
+			method: "POST",
+			body: JSON.stringify({
+				secret: import.meta.env.VITE_API_SECRET || "default-secret",
+				body,
+				footer,
+				buttons,
+			}),
+		})
+	}
+
+	async sendCTAURL(chatId: string, body: string, text: string, url: string, footer = ""): Promise<{ status: string; id?: string }> {
+		return this.request<{ status: string; id?: string }>(`/chats/${chatId}/cta-url`, {
+			method: "POST",
+			body: JSON.stringify({
+				secret: import.meta.env.VITE_API_SECRET || "default-secret",
+				body,
+				footer,
+				text,
+				url,
+			}),
+		})
+	}
+
+	async sendCTACopy(chatId: string, body: string, text: string, copyCode: string, footer = ""): Promise<{ status: string; id?: string }> {
+		return this.request<{ status: string; id?: string }>(`/chats/${chatId}/cta-copy`, {
+			method: "POST",
+			body: JSON.stringify({
+				secret: import.meta.env.VITE_API_SECRET || "default-secret",
+				body,
+				footer,
+				text,
+				copyCode,
+			}),
+		})
+	}
+
+	async sendCTA(chatId: string, body: string, buttons: Array<{ type: "cta_url" | "cta_copy"; text: string; url?: string; copyCode?: string }>, footer = ""): Promise<{ status: string; id?: string }> {
+		return this.request<{ status: string; id?: string }>(`/chats/${chatId}/cta`, {
+			method: "POST",
+			body: JSON.stringify({
+				secret: import.meta.env.VITE_API_SECRET || "default-secret",
+				body,
+				footer,
+				buttons,
+			}),
+		})
+	}
+
+	async sendList(chatId: string, body: string, buttonText: string, sections: InteractiveSectionMeta[], footer = ""): Promise<{ status: string; id?: string }> {
+		return this.request<{ status: string; id?: string }>(`/chats/${chatId}/list`, {
+			method: "POST",
+			body: JSON.stringify({
+				secret: import.meta.env.VITE_API_SECRET || "default-secret",
+				body,
+				footer,
+				buttonText,
+				sections,
+			}),
+		})
+	}
+
+	async sendCarousel(
+		chatId: string,
+		body: string,
+		cards: Array<{
+			title?: string
+			body?: string
+			footer?: string
+			mediaUrl?: string
+			mediaType?: "image" | "video"
+			buttons: Array<{ type: "quick_reply" | "cta_url" | "cta_copy"; id?: string; text: string; url?: string; copyCode?: string }>
+		}>,
+		footer = ""
+	): Promise<{ status: string; id?: string }> {
+		return this.request<{ status: string; id?: string }>(`/chats/${chatId}/carousel`, {
+			method: "POST",
+			body: JSON.stringify({
+				secret: import.meta.env.VITE_API_SECRET || "default-secret",
+				body,
+				footer,
+				cards,
+			}),
+		})
+	}
+
+	async sendAlbum(chatId: string, files: File[], caption = ""): Promise<{ status: string; id?: string }> {
+		const formData = new FormData()
+		formData.append("secret", import.meta.env.VITE_API_SECRET || "default-secret")
+		if (caption) formData.append("caption", caption)
+		for (const f of files) {
+			formData.append("files", f)
+		}
+		const res = await fetch(`${this.baseUrl}/chats/${chatId}/album`, {
+			method: "POST",
+			body: formData,
+		})
+		if (!res.ok) {
+			const text = await res.text()
+			throw new Error(text || `Failed to send album (${res.status})`)
+		}
+		return res.json()
 	}
 
 	// --- Group management ---

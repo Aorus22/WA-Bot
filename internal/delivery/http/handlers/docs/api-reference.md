@@ -138,6 +138,190 @@ send_media(sender, storage_path("document.pdf"), "document")
 
 ---
 
+### `send_album(target, items, [caption])`
+
+Sends multiple images and/or videos grouped together as a single WhatsApp Album message. If only 1 item is provided, falls back to sending a standard image or video message.
+```lua
+-- Using a list of URLs or storage keys
+send_album(msg.chat_id, {
+    "https://example.com/photo1.jpg",
+    "https://example.com/photo2.jpg",
+    "clip.mp4"
+}, "Trip highlights")
+
+-- Using item tables with explicit type or per-item caption
+send_album(msg.chat_id, {
+    { url = "https://example.com/photo1.jpg", type = "image", caption = "Cover photo" },
+    { path = "promo.mp4", type = "video" }
+})
+```
+
+**Parameters:**
+- `target` - Recipient JID
+- `items` - Array of media entries (minimum 2 for an album). Each entry can be a string (HTTP/HTTPS URL or storage key) or a table `{ path|url|media, type|mediaType ("image" or "video"), caption }`
+- `caption` - Optional album caption (applied to the first item)
+
+---
+
+### `send_buttons(target, body, buttons, [footer])`
+
+Sends an interactive NativeFlow message with quick-reply buttons (up to 10 buttons). When a user taps a button, its text/ID is received as a regular incoming message.
+```lua
+-- Shorthand string array (IDs auto-generated as btn_1, btn_2, ...)
+send_buttons(msg.chat_id, "Choose an option:", { "Yes", "No" }, "Tap a button")
+
+-- Explicit ID and text tables
+send_buttons(msg.chat_id, "Approve deployment?", {
+    { id = "approve_123", text = "Approve" },
+    { id = "deny_123", text = "Deny" }
+}, "Deployment Gate")
+```
+
+**Parameters:**
+- `target` - Recipient JID
+- `body` - Main message text
+- `buttons` - Array of up to 10 buttons (string or table `{ id, text|display_text }`)
+- `footer` - Optional footer text
+
+> **Note:** WhatsApp does not allow mixing `quick_reply` buttons with CTA buttons (`cta_url`/`cta_copy`) in the same message. Use `send_cta_url`, `send_cta_copy`, or `send_cta` for CTA buttons.
+
+---
+
+### `send_cta_url(target, body, display_text, url, [footer])`
+
+Sends an interactive message with a single Call-to-Action URL button that opens a link when tapped.
+```lua
+send_cta_url(
+    msg.chat_id,
+    "Check out the latest release notes.",
+    "Open Docs",
+    "https://example.com/docs",
+    "WA-Bot"
+)
+```
+
+**Parameters:**
+- `target` - Recipient JID
+- `body` - Main message text
+- `display_text` - Button label
+- `url` - Destination URL to open
+- `footer` - Optional footer text
+
+---
+
+### `send_cta_copy(target, body, display_text, copy_code, [footer])`
+
+Sends an interactive message with a single Call-to-Action Copy button that copies a code or text snippet to the user's clipboard.
+```lua
+send_cta_copy(
+    msg.chat_id,
+    "Use this voucher code at checkout:",
+    "Copy Code",
+    "PROMO2026",
+    "Valid today only"
+)
+```
+
+**Parameters:**
+- `target` - Recipient JID
+- `body` - Main message text
+- `display_text` - Button label
+- `copy_code` - Text or code copied to clipboard
+- `footer` - Optional footer text
+
+---
+
+### `send_cta(target, body, buttons, [footer])`
+
+Sends an interactive message combining up to 3 CTA buttons (`cta_url` and/or `cta_copy`) in a single bubble.
+```lua
+send_cta(msg.chat_id, "Your order is ready!", {
+    { type = "cta_url", text = "Track Order", url = "https://example.com/track/42" },
+    { type = "cta_copy", text = "Copy Tracking ID", copy_code = "TRK-4299" }
+}, "Order #42")
+```
+
+**Parameters:**
+- `target` - Recipient JID
+- `body` - Main message text
+- `buttons` - Array of up to 3 CTA button tables:
+  - `{ type = "cta_url", text = "...", url = "..." }` (`type` is inferred if omitted when `url` is set)
+  - `{ type = "cta_copy", text = "...", copy_code = "..." }` (`copyCode` alias also accepted; `type` is inferred if omitted when `copy_code` is set)
+- `footer` - Optional footer text
+
+---
+
+### `send_list(target, body, button_text, sections, [footer])`
+
+Sends an interactive `single_select` list menu message with grouped sections and rows (up to 10 rows total across all sections).
+```lua
+send_list(msg.chat_id, "Please select a service:", "Open Menu", {
+    {
+        title = "Support",
+        rows = {
+            { id = "ticket_new", title = "Open Ticket", description = "Report a new issue" },
+            { id = "ticket_status", title = "Check Status", description = "View existing tickets" }
+        }
+    },
+    {
+        title = "Billing",
+        rows = {
+            { id = "invoice", title = "Latest Invoice", description = "Download PDF invoice" }
+        }
+    }
+}, "Customer Care")
+```
+
+**Parameters:**
+- `target` - Recipient JID
+- `body` - Main message text
+- `button_text` - Label for the button that opens the list picker
+- `sections` - Array of section tables `{ title, rows = { { id, title|text, description|desc } } }` (max 10 rows total)
+- `footer` - Optional footer text
+
+---
+
+### `send_carousel(target, body, cards, [footer])`
+
+Sends a horizontally scrollable carousel message containing 2 to 10 cards, each with optional header media, text, and action buttons.
+```lua
+send_carousel(msg.chat_id, "Featured items:", {
+    {
+        title = "Starter Pack",
+        body = "Great for getting started.",
+        footer = "Rp 50.000",
+        media = "https://example.com/starter.jpg",
+        buttons = {
+            { type = "cta_url", text = "View Details", url = "https://example.com/starter" },
+            { type = "cta_copy", text = "Copy Promo", copy_code = "START10" }
+        }
+    },
+    {
+        title = "Pro Pack",
+        body = "Full access with priority support.",
+        footer = "Rp 150.000",
+        media = "pro_banner.jpg",
+        buttons = {
+            { type = "quick_reply", id = "buy_pro", text = "Select Pro" }
+        }
+    }
+}, "Swipe to browse")
+```
+
+**Parameters:**
+- `target` - Recipient JID
+- `body` - Main message text shown above the carousel
+- `cards` - Array of 2 to 10 card tables:
+  - `title` - Optional card title
+  - `body` - Optional card body text
+  - `footer` - Optional card footer text
+  - `media` - Optional image/video URL or storage key (aliases: `media_url`, `mediaUrl`, `image`, `video`)
+  - `media_type` - Optional `"image"` or `"video"` (auto-detected if omitted; aliases: `mediaType`, `type`)
+  - `buttons` - Array of button tables (`quick_reply`, `cta_url`, or `cta_copy`)
+- `footer` - Optional footer text
+
+---
+
 ## Utility Functions
 
 ### `fetch(url, [options])`
