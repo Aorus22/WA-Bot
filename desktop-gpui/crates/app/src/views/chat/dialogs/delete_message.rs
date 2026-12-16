@@ -17,41 +17,23 @@ impl ChatView {
         });
         let danger: Hsla = rgb(0xef4444).into();
 
-        Some(crate::components::overlay::modal_layer(
-            crate::components::motion::modal_in(
-                crate::components::overlay::swallow_overlay_events(
-                    div()
-                        .id("delete-message-backdrop")
-                        .absolute()
-                        .inset_0()
-                        .bg(surface.scrim)
-                        .flex()
-                        .items_center()
-                        .justify_center(),
-                )
-                .child(
-                    crate::components::overlay::swallow_overlay_events(
-                        v_flex()
-                            .w(px(420.0))
-                            .max_w(px((f32::from(window.bounds().size.width) - 32.0).max(280.0)))
-                            .p_5()
-                            .gap_4()
-                            .rounded_2xl()
-                            .when(shape.styled, |el| el.rounded(px(shape.radius_popover)))
-                            .bg(surface.dialog)
-                            .border_1()
-                            .border_color(surface.border)
-                            .when(!shape.styled, |el| el.shadow_2xl())
-                            .when(shape.styled && !shape.winui, |el| el.shadow_md())
-                            .when(shape.winui, |el| el.shadow(crate::theme::shape::dialog_shadow())),
-                    )
-                            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                                if event.keystroke.key.as_str() == "escape" {
-                                    this.delete_message_dialog = None;
-                                    cx.notify();
-                                }
-                            }))
-                            .child(
+        let entity = cx.entity().downgrade();
+        Some(
+            crate::components::overlay::Modal::new("delete-message-in")
+                .on_dismiss(move |_, cx| {
+                    let _ = entity.update(cx, |this, cx| {
+                        this.delete_message_dialog = None;
+                        cx.notify();
+                    });
+                })
+                .render(
+                    cx,
+                    crate::components::overlay::modal_surface(cx)
+                        .w(px(420.0))
+                        .max_w(px((f32::from(window.bounds().size.width) - 32.0).max(280.0)))
+                        .p_5()
+                        .gap_4()
+                        .child(
                                 h_flex()
                                     .w_full()
                                     .justify_between()
@@ -146,8 +128,6 @@ impl ChatView {
                                     }),
                             ),
                     ),
-                "delete-message-in",
-            ),
-        ))
+        )
     }
 }

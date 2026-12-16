@@ -167,20 +167,16 @@ impl ChatView {
 
         Some(
             crate::components::motion::modal_in(
-                crate::components::overlay::swallow_overlay_events(
-                    div()
-                        .id("attachment-preview-overlay")
-                        .absolute()
-                        .inset_0()
+                crate::components::overlay::pane_overlay(
+                    "attachment-preview-overlay",
+                    v_flex()
+                        .size_full()
                         .bg(surface.conversation_background)
-                        .flex()
-                        .flex_col(),
-                )
-                    .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                        if event.keystroke.key.as_str() == "escape" {
-                            this.clear_pending_attachment(cx);
-                        }
-                    }))
+                        .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                            if event.keystroke.key.as_str() == "escape" {
+                                this.clear_pending_attachment(cx);
+                            }
+                        }))
                     .child(
                         h_flex()
                             .w_full()
@@ -313,6 +309,7 @@ impl ChatView {
                                     })),
                             ),
                     ),
+                ),
                 "attachment-preview-in",
             )
             .into_any_element(),

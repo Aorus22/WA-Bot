@@ -57,6 +57,26 @@ fn push(note: Notification, cx: &mut App) {
     }
 }
 
+/// Toast severity variant for `push_toast`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(dead_code)]
+pub enum ToastKind {
+    Info,
+    Success,
+    Warning,
+    Error,
+}
+
+/// Show a toast of the given `ToastKind`.
+pub fn push_toast(message: impl Into<SharedString>, kind: ToastKind, cx: &mut App) {
+    match kind {
+        ToastKind::Info => info(message, cx),
+        ToastKind::Success => success(message, cx),
+        ToastKind::Warning => warning(message, cx),
+        ToastKind::Error => error(message, cx),
+    }
+}
+
 /// Show a neutral/info toast.
 pub fn info(message: impl Into<SharedString>, cx: &mut App) {
     push(Notification::info(message), cx);

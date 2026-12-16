@@ -1504,7 +1504,6 @@ impl SettingsView {
             return overlays;
         }
         let theme = *cx.app_theme();
-        let card_bg = theme.card;
         let border_color = theme.border;
         let text_color = theme.foreground;
         let muted_text = theme.muted_foreground;
@@ -1646,45 +1645,24 @@ impl SettingsView {
                     }))
             });
 
-            overlays.push(crate::components::overlay::modal_layer(
-                crate::components::motion::modal_in(
-                    crate::components::overlay::swallow_backdrop_tail_events(
-                        div()
-                            .id("theme-modal-backdrop")
-                            .absolute()
-                            .inset_0()
-                            .bg(if cx.shape().adwaita { cx.surface().scrim } else { cx.surface().scrim_default })
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .on_any_mouse_down(cx.listener(|this, _, _, cx| {
-                                cx.stop_propagation();
-                                this.show_theme_modal = false;
-                                cx.notify();
-                            })),
-                    )
-                    .child(
-                        crate::components::overlay::swallow_overlay_events(
-                            div()
-                                .id("theme-modal-card")
-                                .w(px(720.0))
-                                .max_h(px(600.0))
-                                .rounded(px(cx.shape().radius_card))
-                                .border_1()
-                                .border_color(border_color)
-                                .bg(card_bg)
-                                .p_6()
-                                .shadow_2xl()
-                                .flex()
-                                .flex_col()
-                                .gap_4(),
-                        )
-                        .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
-                            if ev.keystroke.key.as_str() == "escape" {
-                                this.show_theme_modal = false;
-                                cx.notify();
-                            }
-                        }))
+            let entity = cx.entity().downgrade();
+            overlays.push(
+                crate::components::overlay::Modal::new("theme-modal")
+                    .scrim(if cx.shape().adwaita { cx.surface().scrim } else { cx.surface().scrim_default })
+                    .on_dismiss(move |_, cx| {
+                        let _ = entity.update(cx, |this, cx| {
+                            this.show_theme_modal = false;
+                            cx.notify();
+                        });
+                    })
+                    .render(
+                        cx,
+                        crate::components::overlay::modal_surface(cx)
+                            .id("theme-modal-card")
+                            .w(px(720.0))
+                            .max_h(px(600.0))
+                            .p_6()
+                            .gap_4()
                         .child(
                             div()
                                 .flex()
@@ -1729,54 +1707,31 @@ impl SettingsView {
                                 .child(grid),
                         ),
                     ),
-                    "theme-modal",
-                ),
-            ));
+            );
         }
 
         if let Some(modal) = &self.edit_modal {
             let title = modal.title.clone();
             let desc = modal.description.clone();
             let presets = modal.presets.clone();
+            let entity = cx.entity().downgrade();
 
-            overlays.push(crate::components::overlay::modal_layer(
-                crate::components::motion::modal_in(
-                    crate::components::overlay::swallow_backdrop_tail_events(
-                        div()
-                            .id("settings-edit-backdrop")
-                            .absolute()
-                            .inset_0()
-                            .bg(if cx.shape().adwaita { cx.surface().scrim } else { cx.surface().scrim_default })
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .on_any_mouse_down(cx.listener(|this, _, _, cx| {
-                                cx.stop_propagation();
-                                this.edit_modal = None;
-                                cx.notify();
-                            })),
-                    )
-                    .child(
-                        crate::components::overlay::swallow_overlay_events(
-                            div()
-                                .id("settings-edit-card")
-                                .w(px(500.0))
-                                .rounded(px(cx.shape().radius_card))
-                                .border_1()
-                                .border_color(border_color)
-                                .bg(card_bg)
-                                .p_6()
-                                .shadow_2xl()
-                                .flex()
-                                .flex_col()
-                                .gap_4(),
-                        )
-                        .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
-                            if ev.keystroke.key.as_str() == "escape" {
-                                this.edit_modal = None;
-                                cx.notify();
-                            }
-                        }))
+            overlays.push(
+                crate::components::overlay::Modal::new("settings-edit-in")
+                    .scrim(if cx.shape().adwaita { cx.surface().scrim } else { cx.surface().scrim_default })
+                    .on_dismiss(move |_, cx| {
+                        let _ = entity.update(cx, |this, cx| {
+                            this.edit_modal = None;
+                            cx.notify();
+                        });
+                    })
+                    .render(
+                        cx,
+                        crate::components::overlay::modal_surface(cx)
+                            .id("settings-edit-card")
+                            .w(px(500.0))
+                            .p_6()
+                            .gap_4()
                         // Modal Header
                         .child(
                             div()
@@ -1888,9 +1843,7 @@ impl SettingsView {
                                 ),
                         ),
                     ),
-                    "settings-edit-in",
-                ),
-            ));
+            );
         }
 
         overlays

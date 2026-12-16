@@ -156,7 +156,7 @@ impl ChatView {
                 let members = self.mention_candidates();
                 let selected = self.mention_index.min(members.len().saturating_sub(1));
                 (!members.is_empty()).then(|| {
-                    crate::components::overlay::swallow_overlay_events(
+                    crate::components::overlay::floating_surface(
                         v_flex()
                             .id("mention-list")
                             .mx_3()
@@ -166,7 +166,7 @@ impl ChatView {
                             .track_scroll(&self.mention_scroll)
                             .p_1()
                             .rounded_xl()
-                            .bg(card_bg)
+                            .bg(surface.popover)
                             .border_1()
                             .border_color(border_color)
                             .shadow_xl(),

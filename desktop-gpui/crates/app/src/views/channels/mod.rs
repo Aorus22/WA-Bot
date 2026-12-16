@@ -499,9 +499,9 @@ impl Render for ChannelsView {
                     // Header
                     .child(
                         h_flex()
-                            .h(px(64.0))
+                            .h(px(shape.header_height))
+                            .flex_shrink_0()
                             .px_5()
-                            .justify_between()
                             .items_center()
                             .border_b_1()
                             .border_color(border_color)
@@ -512,6 +512,7 @@ impl Render for ChannelsView {
                                     .text_color(text_color)
                                     .child("Channels"),
                             )
+                            .child(crate::components::titlebar::drag_area())
                             .child(
                                 div()
                                     .cursor_pointer()
@@ -754,12 +755,13 @@ impl Render for ChannelsView {
                         Some(
                             v_flex()
                                 .size_full()
-                                // Channel Header (h-16 / 64px)
+                                // Channel Header (integrated into title bar area)
                                 .child(
                                     h_flex()
-                                        .h(px(64.0))
-                                        .px_4()
-                                        .justify_between()
+                                        .h(px(shape.header_height))
+                                        .flex_shrink_0()
+                                        .pl_4()
+                                        .pr(px(crate::components::titlebar::controls_room(cx) + 12.0))
                                         .items_center()
                                         .border_b_1()
                                         .border_color(border_color)
@@ -829,6 +831,7 @@ impl Render for ChannelsView {
                                                         ),
                                                 ),
                                         )
+                                        .child(crate::components::titlebar::drag_area())
                                         .child(
                                             h_flex()
                                                 .items_center()
@@ -1110,37 +1113,50 @@ impl Render for ChannelsView {
                         Some(
                             v_flex()
                                 .size_full()
-                                .items_center()
-                                .justify_center()
-                                .gap_4()
                                 .child(
-                                    div()
-                                        .w(px(80.0))
-                                        .h(px(80.0))
-                                        .rounded_full()
-                                        .bg(theme.primary.opacity(0.1))
-                                        .flex()
+                                    h_flex()
+                                        .w_full()
+                                        .h(px(shape.header_height))
+                                        .flex_shrink_0()
+                                        .pr(px(crate::components::titlebar::controls_room(cx)))
+                                        .child(crate::components::titlebar::drag_area()),
+                                )
+                                .child(
+                                    v_flex()
+                                        .flex_1()
+                                        .w_full()
                                         .items_center()
                                         .justify_center()
+                                        .gap_4()
                                         .child(
-                                            svg()
-                                                .data(MEGAPHONE_SVG)
-                                                .size(px(40.0))
-                                                .text_color(theme.primary.opacity(0.7)),
+                                            div()
+                                                .w(px(80.0))
+                                                .h(px(80.0))
+                                                .rounded_full()
+                                                .bg(theme.primary.opacity(0.1))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .child(
+                                                    svg()
+                                                        .data(MEGAPHONE_SVG)
+                                                        .size(px(40.0))
+                                                        .text_color(theme.primary.opacity(0.7)),
+                                                ),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_2xl()
+                                                .font_weight(FontWeight::BOLD)
+                                                .text_color(text_color)
+                                                .child("Select a channel"),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_sm()
+                                                .text_color(muted_text)
+                                                .child("Follow channels to see their posts here."),
                                         ),
-                                )
-                                .child(
-                                    div()
-                                        .text_2xl()
-                                        .font_weight(FontWeight::BOLD)
-                                        .text_color(text_color)
-                                        .child("Select a channel"),
-                                )
-                                .child(
-                                    div()
-                                        .text_sm()
-                                        .text_color(muted_text)
-                                        .child("Follow channels to see their posts here."),
                                 )
                                 .into_any_element(),
                         )
@@ -1163,42 +1179,29 @@ impl ChannelsView {
         let shape = cx.shape();
         let surface = cx.surface();
         let border_color = theme.border;
-        let dialog_bg = surface.dialog;
         let text_color = theme.foreground;
         let muted_text = theme.muted_foreground;
 
         if self.is_discover_open {
             let is_busy = self.is_discovering;
             let preview = self.discover_preview.clone();
+            let entity = cx.entity().downgrade();
 
-            overlays.push(crate::components::overlay::modal_layer(
-                crate::components::motion::modal_in(
-                    crate::components::overlay::swallow_overlay_events(
-                        div()
-                            .id("channels-discover-backdrop")
-                            .absolute()
-                            .inset_0()
-                            .bg(surface.scrim)
-                            .flex()
-                            .items_center()
-                            .justify_center(),
-                    )
-                    .child(
-                        crate::components::overlay::swallow_overlay_events(
-                            v_flex()
-                                .id("channels-discover-card")
-                                .w(px(440.0))
-                                .p_5()
-                                .rounded_2xl()
-                                .when(shape.styled, |dialog| dialog.rounded(px(shape.radius_popover)))
-                                .bg(dialog_bg)
-                                .border_1()
-                                .border_color(surface.border)
-                                .when(!shape.styled, |dialog| dialog.shadow_2xl())
-                                .when(shape.styled && !shape.winui, |dialog| dialog.shadow_md())
-                                .when(shape.winui, |dialog| dialog.shadow(crate::theme::shape::dialog_shadow()))
-                                .gap_4(),
-                        )
+            overlays.push(
+                crate::components::overlay::Modal::new("channels-discover-in")
+                    .on_dismiss(move |_, cx| {
+                        let _ = entity.update(cx, |this, cx| {
+                            this.is_discover_open = false;
+                            cx.notify();
+                        });
+                    })
+                    .render(
+                        cx,
+                        crate::components::overlay::modal_surface(cx)
+                            .id("channels-discover-card")
+                            .w(px(440.0))
+                            .p_5()
+                            .gap_4()
                         // Header
                         .child(
                             h_flex()
@@ -1332,41 +1335,27 @@ impl ChannelsView {
                                 ),
                         ),
                     ),
-                    "channels-discover-in",
-                ),
-            ));
+            );
         }
 
         if self.confirm_unfollow {
             let channel_name = self.selected_channel.as_ref().map(|c| c.name.clone()).unwrap_or_default();
-            overlays.push(crate::components::overlay::modal_layer(
-                crate::components::motion::modal_in(
-                    crate::components::overlay::swallow_overlay_events(
-                        div()
-                            .id("channels-unfollow-backdrop")
-                            .absolute()
-                            .inset_0()
-                            .bg(surface.scrim)
-                            .flex()
-                            .items_center()
-                            .justify_center(),
-                    )
-                    .child(
-                        crate::components::overlay::swallow_overlay_events(
-                            v_flex()
-                                .id("channels-unfollow-card")
-                                .w(px(380.0))
-                                .p_5()
-                                .rounded_2xl()
-                                .when(shape.styled, |dialog| dialog.rounded(px(shape.radius_popover)))
-                                .bg(dialog_bg)
-                                .border_1()
-                                .border_color(surface.border)
-                                .when(!shape.styled, |dialog| dialog.shadow_2xl())
-                                .when(shape.styled && !shape.winui, |dialog| dialog.shadow_md())
-                                .when(shape.winui, |dialog| dialog.shadow(crate::theme::shape::dialog_shadow()))
-                                .gap_4(),
-                        )
+            let entity = cx.entity().downgrade();
+            overlays.push(
+                crate::components::overlay::Modal::new("channels-unfollow-in")
+                    .on_dismiss(move |_, cx| {
+                        let _ = entity.update(cx, |this, cx| {
+                            this.confirm_unfollow = false;
+                            cx.notify();
+                        });
+                    })
+                    .render(
+                        cx,
+                        crate::components::overlay::modal_surface(cx)
+                            .id("channels-unfollow-card")
+                            .w(px(380.0))
+                            .p_5()
+                            .gap_4()
                         .child(
                             div()
                                 .text_base()
@@ -1414,9 +1403,7 @@ impl ChannelsView {
                                 ),
                         ),
                     ),
-                    "channels-unfollow-in",
-                ),
-            ));
+            );
         }
 
         overlays

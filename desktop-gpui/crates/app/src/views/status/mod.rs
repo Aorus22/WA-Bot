@@ -405,9 +405,9 @@ impl Render for StatusView {
                     // Sidebar Header
                     .child(
                         h_flex()
-                            .h(px(64.0))
+                            .h(px(shape.header_height))
+                            .flex_shrink_0()
                             .px_5()
-                            .justify_between()
                             .items_center()
                             .border_b_1()
                             .border_color(border_color)
@@ -418,6 +418,7 @@ impl Render for StatusView {
                                     .text_color(text_color)
                                     .child("Status"),
                             )
+                            .child(crate::components::titlebar::drag_area())
                             .child(
                                 div()
                                     .cursor_pointer()
@@ -745,7 +746,8 @@ impl Render for StatusView {
                                 .child(
                                     h_flex()
                                         .w_full()
-                                        .px_4()
+                                        .pl_4()
+                                        .pr(px(crate::components::titlebar::controls_room(cx) + 12.0))
                                         .pt_3()
                                         .gap_1p5()
                                         .children((0..total).map(|i| {
@@ -764,9 +766,9 @@ impl Render for StatusView {
                                 .child(
                                     h_flex()
                                         .w_full()
-                                        .px_4()
+                                        .pl_4()
+                                        .pr(px(crate::components::titlebar::controls_room(cx) + 12.0))
                                         .py_3()
-                                        .justify_between()
                                         .items_center()
                                         .child(
                                             h_flex()
@@ -828,6 +830,7 @@ impl Render for StatusView {
                                                         ),
                                                 ),
                                         )
+                                        .child(crate::components::titlebar::drag_area())
                                         .child(
                                             div()
                                                 .cursor_pointer()
@@ -954,37 +957,50 @@ impl Render for StatusView {
                         Some(
                             v_flex()
                                 .size_full()
-                                .items_center()
-                                .justify_center()
-                                .gap_4()
                                 .child(
-                                    div()
-                                        .w(px(80.0))
-                                        .h(px(80.0))
-                                        .rounded_full()
-                                        .bg(theme.muted.opacity(0.3))
-                                        .flex()
+                                    h_flex()
+                                        .w_full()
+                                        .h(px(shape.header_height))
+                                        .flex_shrink_0()
+                                        .pr(px(crate::components::titlebar::controls_room(cx)))
+                                        .child(crate::components::titlebar::drag_area()),
+                                )
+                                .child(
+                                    v_flex()
+                                        .flex_1()
+                                        .w_full()
                                         .items_center()
                                         .justify_center()
+                                        .gap_4()
                                         .child(
-                                            svg()
-                                                .data(CIRCLE_DASHED_SVG)
-                                                .size(px(48.0))
-                                                .text_color(muted_text),
+                                            div()
+                                                .w(px(80.0))
+                                                .h(px(80.0))
+                                                .rounded_full()
+                                                .bg(theme.muted.opacity(0.3))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .child(
+                                                    svg()
+                                                        .data(CIRCLE_DASHED_SVG)
+                                                        .size(px(48.0))
+                                                        .text_color(muted_text),
+                                                ),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_3xl()
+                                                .font_weight(FontWeight::BOLD)
+                                                .text_color(text_color)
+                                                .child("Bagikan status"),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_sm()
+                                                .text_color(muted_text)
+                                                .child("Bagikan foto, video, dan teks yang hilang setelah 24 jam."),
                                         ),
-                                )
-                                .child(
-                                    div()
-                                        .text_3xl()
-                                        .font_weight(FontWeight::BOLD)
-                                        .text_color(text_color)
-                                        .child("Bagikan status"),
-                                )
-                                .child(
-                                    div()
-                                        .text_sm()
-                                        .text_color(muted_text)
-                                        .child("Bagikan foto, video, dan teks yang hilang setelah 24 jam."),
                                 )
                                 .into_any_element(),
                         )
@@ -1003,41 +1019,27 @@ impl StatusView {
         if self.composer_open {
             let theme = cx.app_theme();
             let shape = cx.shape();
-            let surface = cx.surface();
-            let dialog_bg = surface.dialog;
             let text_color = theme.foreground;
             let muted_text = theme.muted_foreground;
             let current_bg = argb_to_rgb(self.composer_bg);
             let is_posting = self.is_posting;
+            let entity = cx.entity().downgrade();
 
-            overlays.push(crate::components::overlay::modal_layer(
-                crate::components::motion::modal_in(
-                    crate::components::overlay::swallow_overlay_events(
-                        div()
-                            .id("status-composer-backdrop")
-                            .absolute()
-                            .inset_0()
-                            .bg(surface.scrim)
-                            .flex()
-                            .items_center()
-                            .justify_center(),
-                    )
-                    .child(
-                        crate::components::overlay::swallow_overlay_events(
-                            v_flex()
-                                .id("status-composer-card")
-                                .w(px(420.0))
-                                .p_5()
-                                .rounded_2xl()
-                                .when(shape.styled, |dialog| dialog.rounded(px(shape.radius_popover)))
-                                .bg(dialog_bg)
-                                .border_1()
-                                .border_color(surface.border)
-                                .when(!shape.styled, |dialog| dialog.shadow_2xl())
-                                .when(shape.styled && !shape.winui, |dialog| dialog.shadow_md())
-                                .when(shape.winui, |dialog| dialog.shadow(crate::theme::shape::dialog_shadow()))
-                                .gap_4(),
-                        )
+            overlays.push(
+                crate::components::overlay::Modal::new("status-post-in")
+                    .on_dismiss(move |_, cx| {
+                        let _ = entity.update(cx, |this, cx| {
+                            this.composer_open = false;
+                            cx.notify();
+                        });
+                    })
+                    .render(
+                        cx,
+                        crate::components::overlay::modal_surface(cx)
+                            .id("status-composer-card")
+                            .w(px(420.0))
+                            .p_5()
+                            .gap_4()
                         // Header
                         .child(
                             h_flex()
@@ -1156,9 +1158,7 @@ impl StatusView {
                                 ),
                         ),
                     ),
-                    "status-post-in",
-                ),
-            ));
+            );
         }
         overlays
     }

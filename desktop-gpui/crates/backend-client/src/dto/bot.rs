@@ -56,8 +56,18 @@ pub struct WebhookLog {
     pub created_at: i64,
 }
 
+fn null_as_empty<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    T: Default + serde::Deserialize<'de>,
+    D: serde::Deserializer<'de>,
+{
+    let opt = Option::deserialize(deserializer)?;
+    Ok(opt.unwrap_or_default())
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct WebhookLogResponse {
+    #[serde(default, deserialize_with = "null_as_empty")]
     pub logs: Vec<WebhookLog>,
     #[serde(default)]
     pub total: usize,

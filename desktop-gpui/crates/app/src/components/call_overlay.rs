@@ -6,7 +6,6 @@
 
 use std::time::Duration;
 
-use gpui::prelude::FluentBuilder as _;
 use gpui::*;
 use crate::components::ui::Spinner;
 use crate::components::ui::{h_flex, v_flex};
@@ -18,7 +17,6 @@ use crate::state::auth::AuthState;
 use crate::state::call::{format_duration, now_millis, CallManager};
 use crate::state::chat::ChatStore;
 use crate::theme::manager::{ActiveTokens, AppThemeExt};
-use crate::theme::shape::ShapeExt;
 use crate::theme::surface::SurfaceExt;
 use crate::TOKIO_RT;
 
@@ -611,57 +609,43 @@ impl CallOverlayView {
                 .into_any_element()
         };
 
-        v_flex()
-            .id("call-overlay")
-            .occlude()
-            .absolute()
-            .inset_0()
-            .child(
-                crate::components::overlay::swallow_overlay_events(
-                    div()
-                        .id("call-overlay-backdrop")
-                        .absolute()
-                        .inset_0()
-                        .bg(rgb(0x0a0a0a).opacity(0.92)),
+        crate::components::overlay::modal_layer(
+            v_flex()
+                .id("call-overlay")
+                .size_full()
+                .bg(rgb(0x0a0a0a).opacity(0.92))
+                .child(
+                    h_flex()
+                        .items_center()
+                        .justify_between()
+                        .p_5()
+                        .child(call_kind_pill(
+                            if is_video { "Video call" } else { "Voice call" },
+                            connected,
+                        )),
+                )
+                .child(column)
+                .child(
+                    v_flex()
+                        .items_center()
+                        .gap_4()
+                        .px_6()
+                        .pb_8()
+                        .child(status_element)
+                        .child(controls)
+                        .children(self.error.as_ref().map(|err| {
+                            div()
+                                .text_xs()
+                                .text_color(rgb(DANGER))
+                                .child(err.clone())
+                        })),
+                )
+                .with_animation(
+                    "call-overlay-in",
+                    crate::components::motion::enter(crate::components::motion::BASE_MS),
+                    |el, d| el.opacity(d),
                 ),
-            )
-            .child(
-                v_flex()
-                    .absolute()
-                    .inset_0()
-                    .child(
-                        h_flex()
-                            .items_center()
-                            .justify_between()
-                            .p_5()
-                            .child(call_kind_pill(
-                                if is_video { "Video call" } else { "Voice call" },
-                                connected,
-                            )),
-                    )
-                    .child(column)
-                    .child(
-                        v_flex()
-                            .items_center()
-                            .gap_4()
-                            .px_6()
-                            .pb_8()
-                            .child(status_element)
-                            .child(controls)
-                            .children(self.error.as_ref().map(|err| {
-                                div()
-                                    .text_xs()
-                                    .text_color(rgb(DANGER))
-                                    .child(err.clone())
-                            })),
-                    ),
-            )
-            .with_animation(
-                "call-overlay-in",
-                crate::components::motion::enter(crate::components::motion::BASE_MS),
-                |el, d| el.opacity(d),
-            )
-            .into_any_element()
+        )
     }
 
     fn render_incoming(
@@ -679,39 +663,17 @@ impl CallOverlayView {
         let is_video = matches!(call.call_type, CallType::Video | CallType::GroupVideo);
         let upgrade = mgr.video_upgrade_requested;
         let busy = self.action.is_some();
-        let shape = cx.shape();
         let surface = cx.surface();
-        let dialog_background = surface.dialog;
-        let dialog_border = surface.border;
 
-        v_flex()
-            .id("incoming-call-overlay")
-            .occlude()
-            .absolute()
-            .inset_0()
-            .items_center()
-            .justify_center()
-            .child(
-                crate::components::overlay::swallow_overlay_events(
-                    div()
-                        .id("incoming-call-backdrop")
-                        .absolute()
-                        .inset_0()
-                        .bg(surface.modal_scrim),
-                ),
-            )
-            .child(
-                v_flex()
+        crate::components::overlay::Modal::new("incoming-call-overlay")
+            .scrim(surface.modal_scrim)
+            .render(
+                cx,
+                crate::components::overlay::modal_surface(cx)
                     .w(px(360.0))
                     .p_6()
                     .gap_4()
                     .items_center()
-                    .rounded_2xl()
-                    .when(shape.styled, |card| card.rounded(px(shape.radius_popover)))
-                    .bg(dialog_background)
-                    .border_1()
-                    .border_color(dialog_border)
-                    .when(!shape.styled, |card| card.shadow_xl())
                     .child(
                         h_flex()
                             .items_center()
@@ -848,12 +810,6 @@ impl CallOverlayView {
                             )),
                     ),
             )
-            .with_animation(
-                "incoming-call-in",
-                crate::components::motion::enter(crate::components::motion::BASE_MS),
-                |el, d| el.opacity(d),
-            )
-            .into_any_element()
     }
 }
 

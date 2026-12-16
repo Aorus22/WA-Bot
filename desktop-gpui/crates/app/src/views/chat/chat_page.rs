@@ -645,12 +645,11 @@ impl Render for ChatView {
 
                 // The pages layout has no column to spare: the info page covers the window.
                 if pages {
-                    // `occlude` + event swallowing: without it clicks on the sheet reached buttons underneath.
                     Some(
-                        crate::components::overlay::swallow_overlay_events(
-                            div().absolute().inset_0(),
+                        crate::components::overlay::pane_overlay(
+                            "info-sheet-overlay",
+                            self.render_info_sheet(window, cx, &chat, true),
                         )
-                        .child(self.render_info_sheet(window, cx, &chat, true))
                         .into_any_element(),
                     )
                 } else {
@@ -665,11 +664,10 @@ impl Render for ChatView {
                     // beside a drawer. Keep the conversation full-size and layer
                     // message info over its right edge, as the web layout does.
                     Some(
-                        crate::components::overlay::swallow_overlay_events(
-                            div().absolute().inset_0().flex().justify_end(),
-                        )
-                        .child(sheet)
-                        .into_any_element(),
+                        crate::components::overlay::pane_overlay("message-info-sheet-overlay", sheet)
+                            .flex()
+                            .justify_end()
+                            .into_any_element(),
                     )
                 } else {
                     Some(Self::animated_sheet(
@@ -695,8 +693,10 @@ impl Render for ChatView {
             // The chat list page has no column to spare for a drawer, so the
             // starred messages cover it instead.
             .children((starred_overlay && (self.is_starred_sheet_open || self.starred_sheet_closing)).then(|| {
-                crate::components::overlay::swallow_overlay_events(div().absolute().inset_0())
-                    .child(self.render_starred_sheet(true, cx))
+                crate::components::overlay::pane_overlay(
+                    "starred-sheet-overlay",
+                    self.render_starred_sheet(true, cx),
+                )
             }))
             // ====================================================
             // CONVERSATION SIDEBAR RESIZE HANDLE (web parity)

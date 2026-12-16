@@ -1,3 +1,4 @@
+use crate::theme::surface::SurfaceExt;
 use crate::views::chat::*;
 
 impl ChatView {
@@ -49,11 +50,10 @@ impl ChatView {
         });
 
         let card = v_flex()
-            .occlude()
             .w(px(320.0))
             .max_h(px(300.0))
             .rounded_2xl()
-            .bg(theme.card)
+            .bg(cx.surface().popover)
             .border_1()
             .border_color(theme.border.opacity(0.35))
             .shadow_xl()

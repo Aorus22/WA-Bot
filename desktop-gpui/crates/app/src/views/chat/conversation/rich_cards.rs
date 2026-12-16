@@ -857,36 +857,24 @@ impl ChatView {
                 .children(rows)
         });
 
-        Some(crate::components::overlay::modal_layer(
-            crate::components::overlay::swallow_backdrop_tail_events(
-                div()
-                    .id("interactive-list-modal-scrim")
-                    .absolute()
-                    .inset_0()
-                    .bg(scrim)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .on_any_mouse_down(cx.listener(|this, _, _, cx| {
-                        cx.stop_propagation();
+        let entity = cx.entity().downgrade();
+        Some(
+            crate::components::overlay::Modal::new("interactive-list-modal")
+                .animated(false)
+                .on_dismiss(move |_, cx| {
+                    let _ = entity.update(cx, |this, cx| {
                         this.interactive_list_modal = None;
                         cx.notify();
-                    })),
-            )
-            .child(
-                crate::components::overlay::swallow_overlay_events(
-                    v_flex()
+                    });
+                })
+                .render(
+                    cx,
+                    crate::components::overlay::modal_surface(cx)
                         .w(px(360.0))
                         .max_h(px(460.0))
-                        .rounded_2xl()
-                        .bg(dialog_bg)
-                        .border_1()
-                        .border_color(dialog_border)
-                        .shadow_2xl()
                         .p_4()
-                        .gap_3(),
-                )
-                .child(
+                        .gap_3()
+                        .child(
                     h_flex()
                         .justify_between()
                         .items_center()
@@ -914,7 +902,7 @@ impl ChatView {
                         .gap_2()
                         .children(section_els),
                 ),
-            ),
-        ))
+                ),
+        )
     }
 }

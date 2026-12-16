@@ -412,14 +412,15 @@ impl Render for CallsView {
                     // Sidebar Header
                     .child(
                         v_flex()
-                            .p_5()
-                            .gap_4()
+                            .px_5()
+                            .pb_4()
+                            .gap_3()
                             .border_b_1()
                             .border_color(border_color)
                             // Top Row: Title, Count, Refresh
                             .child(
                                 h_flex()
-                                    .justify_between()
+                                    .h(px(shape.header_height))
                                     .items_center()
                                     .child(
                                         h_flex()
@@ -434,6 +435,7 @@ impl Render for CallsView {
                                             )
 
                                     )
+                                    .child(crate::components::titlebar::drag_area())
                                     .child(
                                         icon_button(
                                             "calls-refresh",
@@ -761,7 +763,8 @@ impl Render for CallsView {
                                 // Top Close Action
                                 .child(
                                     h_flex()
-                                        .justify_between()
+                                        .h(px(shape.header_height))
+                                        .pr(px(crate::components::titlebar::controls_room(cx)))
                                         .items_center()
                                         .child(
                                             div()
@@ -770,6 +773,7 @@ impl Render for CallsView {
                                                 .text_color(muted_text)
                                                 .child("CALL DETAILS"),
                                         )
+                                        .child(crate::components::titlebar::drag_area())
                                         .child(
                                             div()
                                                 .cursor_pointer()
@@ -908,37 +912,50 @@ impl Render for CallsView {
                             v_flex()
                                 .id("call-empty-state")
                                 .size_full()
-                                .items_center()
-                                .justify_center()
-                                .gap_4()
                                 .child(
-                                    div()
-                                        .w(px(80.0))
-                                        .h(px(80.0))
-                                        .rounded_full()
-                                        .bg(theme.muted.opacity(0.3))
-                                        .flex()
+                                    h_flex()
+                                        .w_full()
+                                        .h(px(shape.header_height))
+                                        .flex_shrink_0()
+                                        .pr(px(crate::components::titlebar::controls_room(cx)))
+                                        .child(crate::components::titlebar::drag_area()),
+                                )
+                                .child(
+                                    v_flex()
+                                        .flex_1()
+                                        .w_full()
                                         .items_center()
                                         .justify_center()
+                                        .gap_4()
                                         .child(
-                                            svg()
-                                                .data(PHONE_SVG)
-                                                .size(px(40.0))
-                                                .text_color(muted_text.opacity(0.5)),
+                                            div()
+                                                .w(px(80.0))
+                                                .h(px(80.0))
+                                                .rounded_full()
+                                                .bg(theme.muted.opacity(0.3))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .child(
+                                                    svg()
+                                                        .data(PHONE_SVG)
+                                                        .size(px(40.0))
+                                                        .text_color(muted_text.opacity(0.5)),
+                                                ),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_2xl()
+                                                .font_weight(FontWeight::BOLD)
+                                                .text_color(text_color)
+                                                .child("Select a call"),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_sm()
+                                                .text_color(muted_text)
+                                                .child("Select a call from history to view details."),
                                         ),
-                                )
-                                .child(
-                                    div()
-                                        .text_2xl()
-                                        .font_weight(FontWeight::BOLD)
-                                        .text_color(text_color)
-                                        .child("Select a call"),
-                                )
-                                .child(
-                                    div()
-                                        .text_sm()
-                                        .text_color(muted_text)
-                                        .child("Select a call from history to view details."),
                                 )
                                 .into_any_element(),
                         )

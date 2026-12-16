@@ -18,9 +18,11 @@ use crate::theme::surface::SurfaceExt;
 use crate::window_material;
 use crate::state::auth::{AuthState, AuthStatus};
 use crate::views::auth::login::LoginView;
+use crate::views::bot::{CronView, TriggersView, WebhooksView};
 use crate::views::calls::CallsView;
 use crate::views::channels::ChannelsView;
 use crate::views::chat::ChatView;
+use crate::views::documentation::DocumentationView;
 use crate::views::settings::SettingsView;
 use crate::views::status::StatusView;
 
@@ -71,6 +73,10 @@ pub struct AppShellView {
     status_view: Entity<StatusView>,
     channels_view: Entity<ChannelsView>,
     calls_view: Entity<CallsView>,
+    triggers_view: Entity<TriggersView>,
+    cron_view: Entity<CronView>,
+    webhooks_view: Entity<WebhooksView>,
+    documentation_view: Entity<DocumentationView>,
     call_overlay: Entity<CallOverlayView>,
     overlay_host: Entity<GlobalOverlayHost>,
 }
@@ -85,6 +91,9 @@ struct GlobalOverlayHost {
     status_view: Entity<StatusView>,
     channels_view: Entity<ChannelsView>,
     settings_view: Entity<SettingsView>,
+    triggers_view: Entity<TriggersView>,
+    cron_view: Entity<CronView>,
+    webhooks_view: Entity<WebhooksView>,
 }
 
 impl GlobalOverlayHost {
@@ -93,6 +102,9 @@ impl GlobalOverlayHost {
         status_view: Entity<StatusView>,
         channels_view: Entity<ChannelsView>,
         settings_view: Entity<SettingsView>,
+        triggers_view: Entity<TriggersView>,
+        cron_view: Entity<CronView>,
+        webhooks_view: Entity<WebhooksView>,
         cx: &mut Context<Self>,
     ) -> Self {
         let subs = vec![
@@ -102,6 +114,9 @@ impl GlobalOverlayHost {
             cx.observe(&status_view, |_, _, cx| cx.notify()),
             cx.observe(&channels_view, |_, _, cx| cx.notify()),
             cx.observe(&settings_view, |_, _, cx| cx.notify()),
+            cx.observe(&triggers_view, |_, _, cx| cx.notify()),
+            cx.observe(&cron_view, |_, _, cx| cx.notify()),
+            cx.observe(&webhooks_view, |_, _, cx| cx.notify()),
         ];
         Self {
             _subs: subs,
@@ -109,6 +124,9 @@ impl GlobalOverlayHost {
             status_view,
             channels_view,
             settings_view,
+            triggers_view,
+            cron_view,
+            webhooks_view,
         }
     }
 }
@@ -138,6 +156,18 @@ impl Render for GlobalOverlayHost {
                 .update(cx, |view, cx| view.render_global_overlays(window, cx)),
             AppRoute::Settings => self
                 .settings_view
+                .update(cx, |view, cx| view.render_global_overlays(window, cx)),
+            AppRoute::Triggers | AppRoute::TriggerDetail(_) | AppRoute::TriggerNew => self
+                .triggers_view
+                .update(cx, |view, cx| view.render_global_overlays(window, cx)),
+            AppRoute::Cron | AppRoute::CronDetail(_) | AppRoute::CronNew => self
+                .cron_view
+                .update(cx, |view, cx| view.render_global_overlays(window, cx)),
+            AppRoute::Webhooks
+            | AppRoute::WebhookDetail(_)
+            | AppRoute::WebhookNew
+            | AppRoute::WebhookLogs => self
+                .webhooks_view
                 .update(cx, |view, cx| view.render_global_overlays(window, cx)),
             _ => Vec::new(),
         };
@@ -172,6 +202,10 @@ impl AppShellView {
         let status_view = cx.new(|cx| StatusView::new(cx));
         let channels_view = cx.new(|cx| ChannelsView::new(cx));
         let calls_view = cx.new(|cx| CallsView::new(cx));
+        let triggers_view = cx.new(|cx| TriggersView::new(cx));
+        let cron_view = cx.new(|cx| CronView::new(cx));
+        let webhooks_view = cx.new(|cx| WebhooksView::new(cx));
+        let documentation_view = cx.new(|cx| DocumentationView::new(cx));
         // Mounted last so an active call paints above every route, like the
         // Web client's `fixed inset-0 z-[90]` overlay.
         let call_overlay = cx.new(|cx| CallOverlayView::new(cx));
@@ -181,6 +215,9 @@ impl AppShellView {
                 status_view.clone(),
                 channels_view.clone(),
                 settings_view.clone(),
+                triggers_view.clone(),
+                cron_view.clone(),
+                webhooks_view.clone(),
                 cx,
             )
         });
@@ -194,6 +231,10 @@ impl AppShellView {
             status_view,
             channels_view,
             calls_view,
+            triggers_view,
+            cron_view,
+            webhooks_view,
+            documentation_view,
             call_overlay,
             overlay_host,
         }
@@ -212,13 +253,28 @@ impl Render for AppShellView {
         // its detail page doesn't replay the transition.
         let route_key = current_route.path_prefix();
 
-        // The chat page puts the window controls into its own headers; every
-        // other page keeps the title bar. Without a linked account the chat page
-        // shows the login, which needs the title bar too.
+        // Pages with integrated headers (Chat, split-pane sidebars, and Bot script
+        // workspaces) put the window controls directly into their own headers; other
+        // pages keep the standard title bar. Without a linked account, WhatsApp
+        // routes show the login view, which keeps the title bar.
         let unlinked = cx.has_global::<AuthState>() && AuthState::global(cx).status == AuthStatus::Unauthenticated;
-        let chat_chrome = matches!(current_route, AppRoute::Chat | AppRoute::ChatDetail(_))
-            && !unlinked
-            && !crate::popover::is_popover(cx);
+        let chat_chrome = !crate::popover::is_popover(cx)
+            && !(unlinked && current_route.needs_whatsapp())
+            && matches!(
+                current_route,
+                AppRoute::Chat
+                    | AppRoute::ChatDetail(_)
+                    | AppRoute::Status
+                    | AppRoute::Channels
+                    | AppRoute::Calls
+                    | AppRoute::Documentation
+                    | AppRoute::TriggerDetail(_)
+                    | AppRoute::TriggerNew
+                    | AppRoute::CronDetail(_)
+                    | AppRoute::CronNew
+                    | AppRoute::WebhookDetail(_)
+                    | AppRoute::WebhookNew
+            );
 
         let surface = cx.surface();
         let framed = !crate::popover::is_popover(cx)
@@ -289,13 +345,7 @@ impl Render for AppShellView {
 }
 
 impl AppShellView {
-    fn render_route_outlet(&self, route: &AppRoute, window: &Window, cx: &App) -> AnyElement {
-        let theme = cx.app_theme();
-        let surface = cx.surface();
-        let framed = !crate::popover::is_popover(cx)
-            && window_material::is_framed_window(window);
-        let page_background = surface.page_background;
-
+    fn render_route_outlet(&self, route: &AppRoute, _window: &Window, cx: &App) -> AnyElement {
         // Without a linked account the pages that show WhatsApp data give way
         // to the login; the navigation and the other pages stay usable.
         let unlinked = cx.has_global::<AuthState>()
@@ -318,56 +368,16 @@ impl AppShellView {
                 self.calls_view.clone().into_any_element()
             }
             AppRoute::Triggers | AppRoute::TriggerDetail(_) | AppRoute::TriggerNew => {
-                v_flex()
-                    .size_full()
-                    .bg(page_background)
-                    .when(framed, |s| s.rounded_br(px(window_material::corner_radius(cx))))
-                    .items_center()
-                    .justify_center()
-                    .gap_3()
-                    .child(div().text_lg().font_weight(gpui::FontWeight::SEMIBOLD).child("Bot Triggers"))
-                    .child(div().text_sm().text_color(theme.muted_foreground).child("Configure automated bot keyword responses"))
-                    .into_any_element()
+                self.triggers_view.clone().into_any_element()
             }
             AppRoute::Cron | AppRoute::CronDetail(_) | AppRoute::CronNew => {
-                v_flex()
-                    .size_full()
-                    .bg(page_background)
-                    .when(framed, |s| s.rounded_br(px(window_material::corner_radius(cx))))
-                    .items_center()
-                    .justify_center()
-                    .gap_3()
-                    .child(div().text_lg().font_weight(gpui::FontWeight::SEMIBOLD).child("Cron Jobs"))
-                    .child(div().text_sm().text_color(theme.muted_foreground).child("Schedule periodic automated messages and actions"))
-                    .into_any_element()
+                self.cron_view.clone().into_any_element()
             }
             AppRoute::Webhooks
             | AppRoute::WebhookDetail(_)
             | AppRoute::WebhookNew
-            | AppRoute::WebhookLogs => {
-                v_flex()
-                    .size_full()
-                    .bg(page_background)
-                    .when(framed, |s| s.rounded_br(px(window_material::corner_radius(cx))))
-                    .items_center()
-                    .justify_center()
-                    .gap_3()
-                    .child(div().text_lg().font_weight(gpui::FontWeight::SEMIBOLD).child("Webhooks"))
-                    .child(div().text_sm().text_color(theme.muted_foreground).child("Forward WhatsApp events to external services"))
-                    .into_any_element()
-            }
-            AppRoute::Documentation => {
-                v_flex()
-                    .size_full()
-                    .bg(page_background)
-                    .when(framed, |s| s.rounded_br(px(window_material::corner_radius(cx))))
-                    .items_center()
-                    .justify_center()
-                    .gap_3()
-                    .child(div().text_lg().font_weight(gpui::FontWeight::SEMIBOLD).child("Documentation"))
-                    .child(div().text_sm().text_color(theme.muted_foreground).child("API documentation and guides from backend"))
-                    .into_any_element()
-            }
+            | AppRoute::WebhookLogs => self.webhooks_view.clone().into_any_element(),
+            AppRoute::Documentation => self.documentation_view.clone().into_any_element(),
             AppRoute::Settings => {
                 self.settings_view.clone().into_any_element()
             }

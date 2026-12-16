@@ -14,8 +14,6 @@ impl ChatView {
         let muted_text = theme.muted_foreground;
         let shape = cx.shape();
         let surface = cx.surface();
-        let scrim = surface.scrim;
-        let dialog_bg = surface.dialog;
         let dialog_border = surface.border;
         if self.is_new_group_open {
             let adding = self.add_members_for.is_some();
@@ -37,33 +35,22 @@ impl ChatView {
             } else {
                 Vec::new()
             };
-            Some(crate::components::overlay::modal_layer(
-                crate::components::motion::modal_in(
-                    crate::components::overlay::swallow_overlay_events(
-                        div()
-                            .id("new-group-backdrop")
-                            .absolute()
-                            .inset_0()
-                            .bg(scrim)
-                            .flex()
-                            .items_center()
-                            .justify_center(),
-                    )
-                    .child(
-                        crate::components::overlay::swallow_overlay_events(
-                            v_flex()
-                                .w(px(400.0))
-                                .p_5()
-                                .rounded_2xl()
-                                .when(shape.styled, |dialog| dialog.rounded(px(shape.radius_popover)))
-                                .bg(dialog_bg)
-                                .border_1()
-                                .border_color(dialog_border)
-                                .when(!shape.styled, |dialog| dialog.shadow_2xl())
-                                .when(shape.styled && !shape.winui, |dialog| dialog.shadow_md())
-                                .when(shape.winui, |dialog| dialog.shadow(crate::theme::shape::dialog_shadow()))
-                                .gap_4(),
-                        )
+            let entity = cx.entity().downgrade();
+            Some(
+                crate::components::overlay::Modal::new("new-group-in")
+                    .on_dismiss(move |_, cx| {
+                        let _ = entity.update(cx, |this, cx| {
+                            this.is_new_group_open = false;
+                            this.add_members_for = None;
+                            cx.notify();
+                        });
+                    })
+                    .render(
+                        cx,
+                        crate::components::overlay::modal_surface(cx)
+                            .w(px(400.0))
+                            .p_5()
+                            .gap_4()
                             // Header
                             .child(
                                 h_flex()
@@ -187,9 +174,7 @@ impl ChatView {
                                     ),
                             ),
                     ),
-                    "new-group-in",
-                ),
-            ))
+            )
         } else {
             None
         }

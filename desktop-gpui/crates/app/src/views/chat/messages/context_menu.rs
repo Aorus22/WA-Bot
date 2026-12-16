@@ -123,7 +123,6 @@ impl ChatView {
                 // Quick reactions float above the menu in their own pill.
                 pill = Some(
                     h_flex()
-                        .occlude()
                         .px_2()
                         .py_1()
                         .gap_0p5()

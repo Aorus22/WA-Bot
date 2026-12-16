@@ -58,38 +58,23 @@ impl ChatView {
         let list_height = ((list_count as f32 * 64.0).max(96.0)).min(max_list_height);
         self.forward_filtered_chats = targets;
 
-        Some(crate::components::overlay::modal_layer(
-            crate::components::motion::modal_in(
-                crate::components::overlay::swallow_overlay_events(
-                    div()
-                        .id("forward-backdrop")
-                        .absolute()
-                        .inset_0()
-                        .bg(scrim)
-                        .flex()
-                        .items_center()
-                        .justify_center(),
-                )
-                .child(
-                    crate::components::overlay::swallow_overlay_events(
-                        v_flex()
-                            .w(px(dialog_width))
-                            .max_h(px((f32::from(viewport.height) - 32.0).max(300.0)))
-                            .p_5()
-                            .rounded_2xl()
-                            .when(shape.styled, |dialog| {
-                                dialog.rounded(px(shape.radius_popover))
-                            })
-                            .bg(dialog_bg)
-                            .border_1()
-                            .border_color(dialog_border)
-                            .when(!shape.styled, |dialog| dialog.shadow_2xl())
-                            .when(shape.styled && !shape.winui, |dialog| dialog.shadow_md())
-                            .when(shape.winui, |dialog| {
-                                dialog.shadow(crate::theme::shape::dialog_shadow())
-                            })
-                            .gap_4(),
-                    )
+        let entity = cx.entity().downgrade();
+        Some(
+            crate::components::overlay::Modal::new("forward-in")
+                .on_dismiss(move |_, cx| {
+                    let _ = entity.update(cx, |this, cx| {
+                        this.forward_msg = None;
+                        this.forward_selected.clear();
+                        cx.notify();
+                    });
+                })
+                .render(
+                    cx,
+                    crate::components::overlay::modal_surface(cx)
+                        .w(px(dialog_width))
+                        .max_h(px((f32::from(viewport.height) - 32.0).max(300.0)))
+                        .p_5()
+                        .gap_4()
                         .child(
                             h_flex()
                                 .justify_between()
@@ -337,8 +322,6 @@ impl ChatView {
                                 ),
                         ),
                 ),
-            "forward-in",
-        ),
-        ))
+        )
     }
 }

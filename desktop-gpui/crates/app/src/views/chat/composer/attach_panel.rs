@@ -39,7 +39,7 @@ impl ChatView {
         &self,
         theme: ActiveTokens,
         border_color: Hsla,
-        card_bg: Hsla,
+        _card_bg: Hsla,
         primary_color: Hsla,
         text_color: Hsla,
         muted_text: Hsla,
@@ -54,7 +54,7 @@ impl ChatView {
         // Eases up from the compose bar; keyed per panel so switching between
         // the menu, emoji and sticker panels replays it.
         let panel_shell = |id: &'static str, width: f32, children: Vec<AnyElement>| {
-            crate::components::overlay::swallow_overlay_events(
+            crate::components::overlay::floating_surface(
                 v_flex()
                     .absolute()
                     .left(px(12.0))
@@ -64,7 +64,7 @@ impl ChatView {
                     .p_2()
                     .gap_1()
                     .rounded_2xl()
-                    .bg(card_bg)
+                    .bg(surface.popover)
                     .border_1()
                     .border_color(border_color)
                     .shadow_2xl(),
@@ -245,7 +245,7 @@ impl ChatView {
                     ),
                 ];
                 Some(
-                    crate::components::overlay::swallow_overlay_events(
+                    crate::components::overlay::floating_surface(
                         v_flex()
                             .absolute()
                             .left(px(12.0))
@@ -255,7 +255,7 @@ impl ChatView {
                             .p_1()
                             .gap_1()
                             .rounded_2xl()
-                            .bg(card_bg)
+                            .bg(surface.popover)
                             .border_1()
                             .border_color(border_color)
                             .shadow_2xl(),

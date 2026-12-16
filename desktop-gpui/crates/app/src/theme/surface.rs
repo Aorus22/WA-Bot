@@ -140,6 +140,10 @@ impl<T> SurfaceExt for gpui::Context<'_, T> {
     }
 }
 
+fn opaque(color: Hsla) -> Hsla {
+    Hsla { a: 1.0, ..color }
+}
+
 impl SurfaceTokens {
     pub fn from_tokens(
         tokens: &ActiveTokens,
@@ -176,20 +180,24 @@ impl SurfaceTokens {
             } else {
                 white
             });
-        let dialog = overrides
-            .and_then(|o| o.dialog)
-            .unwrap_or(if is_dark {
-                sidebar.mix_oklab(white, 0.98)
-            } else {
-                window
-            });
-        let popover = overrides
-            .and_then(|o| o.popover)
-            .unwrap_or(if is_dark {
-                sidebar.mix_oklab(white, 0.98)
-            } else {
-                card
-            });
+        let dialog = opaque(
+            overrides
+                .and_then(|o| o.dialog)
+                .unwrap_or(if is_dark {
+                    sidebar.mix_oklab(white, 0.98)
+                } else {
+                    window
+                }),
+        );
+        let popover = opaque(
+            overrides
+                .and_then(|o| o.popover)
+                .unwrap_or(if is_dark {
+                    sidebar.mix_oklab(white, 0.98)
+                } else {
+                    card
+                }),
+        );
         let pinned_banner = Hsla::from(gpui::rgb(0x7d7d83)).mix_oklab(window, 0.30);
         let sidebar_backdrop = sidebar;
         let secondary_sidebar_backdrop = secondary_sidebar;
@@ -389,6 +397,14 @@ impl SurfaceTokens {
         } else if style == AppearanceStyle::WinUi {
             surface.apply_fluent(tokens, is_dark, window_transparency);
         }
+        // Overlay surfaces (dialogs, popovers, menus) must always be 100% opaque
+        // so underlying text/borders never bleed through regardless of theme or
+        // window transparency settings.
+        surface.dialog = opaque(surface.dialog);
+        surface.dialog_backdrop = opaque(surface.dialog_backdrop);
+        surface.popover = opaque(surface.popover);
+        surface.popover_backdrop = opaque(surface.popover_backdrop);
+        surface.menu_surface = opaque(surface.menu_surface);
         surface
     }
 

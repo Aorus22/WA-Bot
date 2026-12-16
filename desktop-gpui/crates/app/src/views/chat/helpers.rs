@@ -192,7 +192,6 @@ pub(crate) fn menu_surface<T>(width: f32, cx: &Context<T>) -> Div {
         .border_1()
         .border_color(surface.menu_border)
         .when(!shape.styled, |menu| menu.shadow_xl())
-        .occlude()
 }
 
 /// Thin rule between groups of rows.

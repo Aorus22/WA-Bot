@@ -232,8 +232,6 @@ impl ChatView {
         let dialog = self.compose_dialog?;
         let shape = cx.shape();
         let surface = cx.surface();
-        let scrim = surface.scrim;
-        let dialog_bg = surface.dialog;
         let dialog_border = surface.border;
         let busy = self.is_sending_attachment;
 
@@ -1005,38 +1003,20 @@ impl ChatView {
             ComposeDialog::Interactive => this.send_interactive_draft(cx),
         };
 
-        Some(crate::components::overlay::modal_layer(
-            crate::components::motion::modal_in(
-                crate::components::overlay::swallow_overlay_events(
-                    div()
-                        .id("compose-dialog-backdrop")
-                        .absolute()
-                        .inset_0()
-                        .bg(scrim)
-                        .flex()
-                        .items_center()
-                        .justify_center(),
-                )
-                .child(
-                    crate::components::overlay::swallow_overlay_events(
-                        v_flex()
-                            .w(px(if is_interactive { 480.0 } else { 420.0 }))
-                            .p_5()
-                            .gap_3()
-                            .rounded_2xl()
-                            .when(shape.styled, |dialog| dialog.rounded(px(shape.radius_popover)))
-                            .bg(dialog_bg)
-                            .border_1()
-                            .border_color(dialog_border)
-                            .when(!shape.styled, |dialog| dialog.shadow_2xl())
-                            .when(shape.styled && !shape.winui, |dialog| dialog.shadow_md())
-                            .when(shape.winui, |dialog| dialog.shadow(crate::theme::shape::dialog_shadow())),
-                    )
-                    .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
-                        if ev.keystroke.key.as_str() == "escape" {
-                            this.close_compose_dialog(cx);
-                        }
-                    }))
+        let entity = cx.entity().downgrade();
+        Some(
+            crate::components::overlay::Modal::new("compose-dialog-in")
+                .on_dismiss(move |_, cx| {
+                    let _ = entity.update(cx, |this, cx| {
+                        this.close_compose_dialog(cx);
+                    });
+                })
+                .render(
+                    cx,
+                    crate::components::overlay::modal_surface(cx)
+                        .w(px(if is_interactive { 480.0 } else { 420.0 }))
+                        .p_5()
+                        .gap_3()
                         .child(
                             h_flex()
                                 .w_full()
@@ -1167,9 +1147,7 @@ impl ChatView {
                                 )),
                         ),
                 ),
-                "compose-dialog-in",
-            ),
-        ))
+        )
     }
 
 }

@@ -1283,7 +1283,8 @@ impl HttpClient {
 
     pub async fn get_triggers(&self) -> Result<Vec<Trigger>> {
         let resp = self.client.get(format!("{}/triggers", self.base_url)).send().await?;
-        Self::handle_response(resp).await
+        let list: Option<Vec<Trigger>> = Self::handle_response(resp).await?;
+        Ok(list.unwrap_or_default())
     }
 
     pub async fn create_trigger(&self, trigger: &serde_json::Value) -> Result<Trigger> {
@@ -1336,7 +1337,8 @@ impl HttpClient {
 
     pub async fn get_cron_jobs(&self) -> Result<Vec<CronJob>> {
         let resp = self.client.get(format!("{}/cron", self.base_url)).send().await?;
-        Self::handle_response(resp).await
+        let list: Option<Vec<CronJob>> = Self::handle_response(resp).await?;
+        Ok(list.unwrap_or_default())
     }
 
     pub async fn create_cron_job(&self, job: &serde_json::Value) -> Result<CronJob> {
@@ -1385,7 +1387,8 @@ impl HttpClient {
 
     pub async fn get_webhooks(&self) -> Result<Vec<Webhook>> {
         let resp = self.client.get(format!("{}/webhooks", self.base_url)).send().await?;
-        Self::handle_response(resp).await
+        let list: Option<Vec<Webhook>> = Self::handle_response(resp).await?;
+        Ok(list.unwrap_or_default())
     }
 
     pub async fn create_webhook(&self, webhook: &serde_json::Value) -> Result<Webhook> {
