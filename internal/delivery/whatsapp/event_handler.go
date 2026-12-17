@@ -1764,6 +1764,7 @@ func (h *WhatsAppEventHandler) handlePollUpdate(evt *events.Message) {
 func (h *WhatsAppEventHandler) processCommand(ctx context.Context, evt *events.Message, senderJID waTypes.JID, messageText, chatID string) {
 	msgType := "text"
 	mediaURL := ""
+	fileName := ""
 
 	payload := evt.Message
 	if inner := payload.GetAudioStickerMessage().GetMessage(); inner != nil {
@@ -1772,23 +1773,55 @@ func (h *WhatsAppEventHandler) processCommand(ctx context.Context, evt *events.M
 
 	if payload.GetStickerMessage() != nil {
 		msgType = "sticker"
-		mediaURL = "/media/stickers/" + evt.Info.ID + ".webp"
 	} else if payload.GetImageMessage() != nil {
 		msgType = "image"
-		mediaURL = "/media/images/" + evt.Info.ID + ".jpg"
 	} else if payload.GetVideoMessage() != nil {
 		msgType = "video"
-		mediaURL = "/media/videos/" + evt.Info.ID + ".mp4"
-	} else if payload.GetDocumentMessage() != nil {
+	} else if doc := payload.GetDocumentMessage(); doc != nil {
 		msgType = "document"
-		mediaURL = "/media/documents/" + evt.Info.ID + "_" + payload.GetDocumentMessage().GetFileName()
+		fileName = strings.TrimSpace(doc.GetFileName())
+		if fileName == "" {
+			fileName = strings.TrimSpace(doc.GetTitle())
+		}
 	} else if payload.GetAudioMessage() != nil {
 		if payload.GetAudioMessage().GetPTT() {
 			msgType = "ptt"
 		} else {
 			msgType = "audio"
 		}
-		mediaURL = "/media/audio/" + evt.Info.ID + ".ogg"
+	}
+
+	if h.msgStore != nil && evt.Info.ID != "" {
+		if stored, err := h.msgStore.GetMessageByID(evt.Info.ID); err == nil && stored != nil {
+			if stored.MediaURL != "" {
+				mediaURL = stored.MediaURL
+			}
+			if stored.Type != "" && msgType == "text" {
+				msgType = stored.Type
+			}
+		}
+	}
+
+	replyToID := ""
+	if ci := getContextInfo(payload); ci != nil {
+		replyToID = strings.TrimSpace(ci.GetStanzaID())
+	}
+	var quoted *entity.QuotedMessage
+	if replyToID != "" && h.msgStore != nil {
+		if qMsg, err := h.msgStore.GetMessageByID(replyToID); err == nil && qMsg != nil {
+			qFileName := ""
+			if qMsg.Type == "document" && strings.TrimSpace(qMsg.Content) != "" && qMsg.Content != "[Document]" {
+				qFileName = strings.TrimSpace(qMsg.Content)
+			}
+			quoted = &entity.QuotedMessage{
+				ID:        qMsg.ID,
+				SenderJID: qMsg.From,
+				Text:      qMsg.Content,
+				Type:      qMsg.Type,
+				MediaURL:  qMsg.MediaURL,
+				FileName:  qFileName,
+			}
+		}
 	}
 
 	msg := &entity.Message{
@@ -1797,6 +1830,9 @@ func (h *WhatsAppEventHandler) processCommand(ctx context.Context, evt *events.M
 		Text:       messageText,
 		Type:       msgType,
 		MediaURL:   mediaURL,
+		FileName:   fileName,
+		ReplyToID:  replyToID,
+		Quoted:     quoted,
 		VMessage:   evt.Message,
 		Timestamp:  evt.Info.Timestamp,
 		IsGroup:    evt.Info.IsGroup,

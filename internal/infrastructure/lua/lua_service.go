@@ -266,11 +266,35 @@ func (s *LuaService) newLuaState(ctx context.Context) *lua.LState {
 	L.SetGlobal("webpmux", L.NewFunction(s.luaWebpmux))
 	L.SetGlobal("whatsapp_exif", L.NewFunction(s.luaWhatsappExif))
 	L.SetGlobal("sh", L.NewFunction(s.luaShell))
+	L.SetGlobal("sign_media_url", L.NewFunction(s.luaSignMediaURL))
 
 	s.RegisterCheerio(L)
 	s.RegisterBrowser(L)
 
 	return L
+}
+
+func (s *LuaService) luaSignMediaURL(L *lua.LState) int {
+	rawPath := L.CheckString(1)
+	ttl := media.DefaultSignedMediaTTL
+	if L.GetTop() >= 2 && L.Get(2) != lua.LNil {
+		sec := L.CheckInt(2)
+		if sec > 0 {
+			ttl = time.Duration(sec) * time.Second
+		}
+	}
+	signed, err := media.SignMediaPath(rawPath, ttl)
+	if err != nil {
+		L.Push(lua.LNil)
+		L.Push(lua.LString(err.Error()))
+		return 2
+	}
+	L.Push(lua.LString(signed))
+	return 1
+}
+
+func isMediaMsgType(t string) bool {
+	return t == "image" || t == "video" || t == "sticker" || t == "document" || t == "audio" || t == "ptt" || t == "voice"
 }
 
 func (s *LuaService) runScript(script string, msg *entity.Message, matches []string) {
@@ -291,11 +315,23 @@ func (s *LuaService) runScript(script string, msg *entity.Message, matches []str
 	L.RawSet(msgTable, lua.LString("content"), lua.LString(msg.Text))
 	L.RawSet(msgTable, lua.LString("type"), lua.LString(msg.Type))
 	L.RawSet(msgTable, lua.LString("media_url"), lua.LString(msg.MediaURL))
+	L.RawSet(msgTable, lua.LString("file_name"), lua.LString(msg.FileName))
+	L.RawSet(msgTable, lua.LString("reply_to_id"), lua.LString(msg.ReplyToID))
 	L.RawSet(msgTable, lua.LString("timestamp"), lua.LNumber(msg.Timestamp.Unix()))
 	L.RawSet(msgTable, lua.LString("is_group"), lua.LBool(msg.IsGroup))
+	L.RawSet(msgTable, lua.LString("is_media"), lua.LBool(isMediaMsgType(msg.Type)))
 
-	isMedia := msg.Type == "image" || msg.Type == "video" || msg.Type == "sticker" || msg.Type == "document" || msg.Type == "audio" || msg.Type == "ptt" || msg.Type == "voice"
-	L.RawSet(msgTable, lua.LString("is_media"), lua.LBool(isMedia))
+	if msg.Quoted != nil {
+		qTable := L.NewTable()
+		L.RawSet(qTable, lua.LString("id"), lua.LString(msg.Quoted.ID))
+		L.RawSet(qTable, lua.LString("sender"), lua.LString(msg.Quoted.SenderJID))
+		L.RawSet(qTable, lua.LString("content"), lua.LString(msg.Quoted.Text))
+		L.RawSet(qTable, lua.LString("type"), lua.LString(msg.Quoted.Type))
+		L.RawSet(qTable, lua.LString("media_url"), lua.LString(msg.Quoted.MediaURL))
+		L.RawSet(qTable, lua.LString("file_name"), lua.LString(msg.Quoted.FileName))
+		L.RawSet(qTable, lua.LString("is_media"), lua.LBool(isMediaMsgType(msg.Quoted.Type)))
+		L.RawSet(msgTable, lua.LString("quoted"), qTable)
+	}
 
 	L.SetGlobal("msg", msgTable)
 

@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/gorilla/mux"
 
@@ -13,6 +14,7 @@ import (
 	"wa-bot/internal/delivery/http/middleware"
 	"wa-bot/internal/domain/repository"
 	"wa-bot/internal/infrastructure/lua"
+	"wa-bot/internal/infrastructure/media"
 )
 
 type Router struct {
@@ -261,11 +263,24 @@ func (r *Router) RegisterRoutes() *mux.Router {
 		r.muxRouter.HandleFunc("/ws/calls/{id}/media", r.callMedia)
 	}
 
+	r.muxRouter.PathPrefix("/public/media/").Handler(http.StripPrefix("/public/media/", http.HandlerFunc(r.handlePublicMediaFile))).Methods("GET", "HEAD")
+
 	r.muxRouter.HandleFunc("/webhook/{path:.+}", webhookHandler.ExecuteWebhook)
 
 	r.setupStaticRoutes()
 
 	return r.muxRouter
+}
+
+func (r *Router) handlePublicMediaFile(w http.ResponseWriter, req *http.Request) {
+	q := req.URL.Query()
+	key, ok := media.VerifySignedMedia(req.URL.Path, q.Get("exp"), q.Get("sig"), time.Now())
+	if !ok {
+		http.Error(w, "invalid or expired media link", http.StatusForbidden)
+		return
+	}
+	w.Header().Set("Cache-Control", "private, max-age=60")
+	r.storage.ServeMedia(w, req, key)
 }
 
 func (r *Router) handleMediaFile(w http.ResponseWriter, req *http.Request) {

@@ -6,6 +6,15 @@ import (
 	waProto "go.mau.fi/whatsmeow/proto/waE2E"
 )
 
+type QuotedMessage struct {
+	ID        string
+	SenderJID string
+	Text      string
+	Type      string
+	MediaURL  string
+	FileName  string
+}
+
 type Message struct {
 	ID         string
 	SenderJID  string
@@ -15,6 +24,9 @@ type Message struct {
 	Text       string
 	Type       string
 	MediaURL   string
+	FileName   string
+	ReplyToID  string
+	Quoted     *QuotedMessage
 	Media      *Media
 	VMessage   *waProto.Message
 	Timestamp  time.Time
