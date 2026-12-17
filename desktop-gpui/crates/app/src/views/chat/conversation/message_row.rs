@@ -131,7 +131,7 @@ impl ChatView {
                             .absolute()
                             .inset_0()
                             .cursor_pointer()
-                            .occlude()
+                            .block_mouse_except_scroll()
                             .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
                                 this.toggle_select(&toggle_id, cx);
                             })),

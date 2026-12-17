@@ -1334,6 +1334,7 @@ func (h *WhatsAppEventHandler) showMessage(evt *events.Message, senderJID waType
 				}
 			}
 			if audioMsg := sticker.GetAudioMessage(); audioMsg != nil {
+				extra.StickerAudioDuration = audioMsg.GetSeconds()
 				audioData, aErr := h.waClient.DownloadAudioMessage(ctx, audioMsg)
 				if aErr == nil && len(audioData) > 0 {
 					ext := ".ogg"
@@ -1345,8 +1346,10 @@ func (h *WhatsAppEventHandler) showMessage(evt *events.Message, senderJID waType
 					audioFile := fmt.Sprintf("sticker_audio_%d_%s%s", stamp, strings.ReplaceAll(safeSender, ".", "_"), ext)
 					if _, sErr := h.storage.Save(ctx, audioFile, bytes.NewReader(audioData)); sErr == nil {
 						extra.StickerAudioURL = fmt.Sprintf("/media/%s", audioFile)
-						extra.StickerAudioDuration = audioMsg.GetSeconds()
 					}
+				}
+				if extra.StickerAudioURL == "" {
+					extra.StickerAudioURL = onDemandStickerAudioURL(chatID, evt.Info.ID)
 				}
 			}
 			content = "[Sticker]"
@@ -1583,7 +1586,7 @@ func (h *WhatsAppEventHandler) showMessage(evt *events.Message, senderJID waType
 				return ""
 			}(),
 		}
-		if extra.Poll != nil || extra.Location != nil || extra.Contact != nil || extra.ViewOnce != nil || extra.GIF || extra.LinkPreview != nil || len(extra.Mentions) > 0 || extra.Disappearing != nil || extra.StatusReply != nil || extra.Thumbnail != "" || extra.Album != nil || extra.Interactive != nil {
+		if extra.Poll != nil || extra.Location != nil || extra.Contact != nil || extra.ViewOnce != nil || extra.GIF || extra.LinkPreview != nil || len(extra.Mentions) > 0 || extra.Disappearing != nil || extra.StatusReply != nil || extra.Thumbnail != "" || extra.StickerAudioURL != "" || extra.Album != nil || extra.Interactive != nil {
 			msg.Extra = &extra
 		}
 		// Keep the serialized original proto for lossless forwarding.

@@ -105,6 +105,7 @@ func (r *Router) RegisterRoutes() *mux.Router {
 	api.HandleFunc("/chats/{id}/archive", chatHandler.ArchiveChat).Methods("POST", "OPTIONS")
 	api.HandleFunc("/chats/{id}/mute", chatHandler.MuteChat).Methods("POST", "OPTIONS")
 	api.HandleFunc("/chats/{id}/messages/{messageId}/media", chatHandler.GetHistoricalMedia).Methods("GET")
+	api.HandleFunc("/chats/{id}/messages/{messageId}/sticker-audio", chatHandler.GetHistoricalStickerAudio).Methods("GET")
 	api.HandleFunc("/history-sync", historySyncHandler.Start).Methods("POST", "OPTIONS")
 	api.HandleFunc("/history-sync/status", historySyncHandler.Status).Methods("GET")
 	api.HandleFunc("/history-sync/cancel", historySyncHandler.Cancel).Methods("POST", "OPTIONS")
@@ -152,8 +153,9 @@ func (r *Router) RegisterRoutes() *mux.Router {
 	api.HandleFunc("/groups/{id}/join-requests", groupHandler.UpdateJoinRequests).Methods("POST", "OPTIONS")
 	api.HandleFunc("/groups/{id}/leave", groupHandler.LeaveGroup).Methods("POST", "OPTIONS")
 
-	api.HandleFunc("/stickers/favorites", stickerHandler.GetFavorites).Methods("GET")
-	api.HandleFunc("/stickers/recent", stickerHandler.GetRecent).Methods("GET")
+	api.HandleFunc("/stickers/favorites", stickerHandler.GetFavoritesDeduped).Methods("GET")
+	api.HandleFunc("/stickers/recent", stickerHandler.GetRecentDeduped).Methods("GET")
+	api.HandleFunc("/stickers/thumb", stickerHandler.GetStickerThumb).Methods("GET")
 	api.HandleFunc("/stickers/favorite", stickerHandler.FavoriteSticker).Methods("POST", "OPTIONS")
 	api.HandleFunc("/stickers/favorites/{id}", stickerHandler.DeleteFavorite).Methods("DELETE", "OPTIONS")
 

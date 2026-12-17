@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -592,7 +593,75 @@ func (s *MessageStore) initLocked() error {
 		}
 	}
 
+	s.backfillStickerAudioMeta()
+
 	return nil
+}
+
+// backfillStickerAudioMeta scans previously stored sticker messages whose
+// raw_message protobuf carries an embedded StickerMessage.AudioMessage
+// (saved before extra_meta persisted stickerAudioUrl) and attaches an on-demand
+// sticker-audio endpoint URL so existing sound stickers become playable immediately.
+func (s *MessageStore) backfillStickerAudioMeta() {
+	rows, err := s.db.Query(`
+		SELECT id, chat_id, raw_message, ifnull(extra_meta, '')
+		FROM messages
+		WHERE msg_type = 'sticker'
+		  AND raw_message IS NOT NULL
+		  AND length(raw_message) > 0
+		  AND (extra_meta IS NULL OR extra_meta NOT LIKE '%stickerAudioUrl%')
+	`)
+	if err != nil {
+		return
+	}
+	type pending struct {
+		id       string
+		chatID   string
+		extraRaw string
+		duration uint32
+	}
+	var updates []pending
+	for rows.Next() {
+		var id, chatID, extraRaw string
+		var raw []byte
+		if err := rows.Scan(&id, &chatID, &raw, &extraRaw); err != nil || len(raw) == 0 {
+			continue
+		}
+		var webMsg waWeb.WebMessageInfo
+		if proto.Unmarshal(raw, &webMsg) != nil || webMsg.GetMessage() == nil {
+			continue
+		}
+		inner := webMsg.GetMessage()
+		if unwrapped := inner.GetAudioStickerMessage().GetMessage(); unwrapped != nil {
+			inner = unwrapped
+		}
+		audio := inner.GetStickerMessage().GetAudioMessage()
+		if audio == nil {
+			continue
+		}
+		updates = append(updates, pending{
+			id:       id,
+			chatID:   chatID,
+			extraRaw: extraRaw,
+			duration: audio.GetSeconds(),
+		})
+	}
+	rows.Close()
+
+	for _, u := range updates {
+		var extra MessageExtra
+		if u.extraRaw != "" {
+			_ = json.Unmarshal([]byte(u.extraRaw), &extra)
+		}
+		if extra.StickerAudioURL != "" {
+			continue
+		}
+		extra.StickerAudioURL = fmt.Sprintf("/chats/%s/messages/%s/sticker-audio", url.PathEscape(u.chatID), url.PathEscape(u.id))
+		extra.StickerAudioDuration = u.duration
+		if encoded, err := json.Marshal(&extra); err == nil {
+			_, _ = s.db.Exec("UPDATE messages SET extra_meta = ? WHERE id = ?", string(encoded), u.id)
+		}
+	}
 }
 
 func (s *MessageStore) SaveLIDMapping(lid, pnJID string) error {

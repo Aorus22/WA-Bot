@@ -83,6 +83,8 @@ impl ChatView {
             let is_image = is_image_message(&r_msg.msg);
             let is_sticker = msg_type == "sticker" || (r_msg.msg.media_url.is_some() && content == "[Sticker]");
             let is_video = msg_type == "video" || (r_msg.msg.media_url.is_some() && content == "[Video]");
+            let is_audio = matches!(msg_type, "audio" | "ptt" | "voice")
+                || (r_msg.msg.media_url.is_some() && matches!(content.as_str(), "[Voice Message]" | "[Audio]"));
             // Documents keep their file name as content, so the type
             // (or a file extension) is the only reliable signal.
             let doc_file_name = content.clone();
@@ -484,7 +486,7 @@ impl ChatView {
                                             None => ImageSource::from(full_url),
                                         },
                                     })
-                                        .id(format!("msg-image-{}", r_msg.msg.id))
+                                        .id(format!("msg-image-{}-{}", r_msg.msg.id, this.anim_epoch))
                                         .w(px(image_w))
                                         .h(px(image_h))
                                         .rounded_xl()
@@ -523,8 +525,8 @@ impl ChatView {
                                     let audio_url = sticker_audio_url.clone();
                                     move |this, _, _, cx| {
                                         if let Some(ref audio) = audio_url {
-                                            crate::views::chat::media::sticker_audio::toggle(&open_msg.id, audio);
-                                            cx.notify();
+                                            let duration_hint = open_msg.extra.as_ref().and_then(|e| e.sticker_audio_duration);
+                                            this.toggle_message_audio(&open_msg.id, audio, duration_hint, cx);
                                         } else {
                                             this.open_preview(click_url.clone(), Some((open_chat.clone(), open_msg.clone())), cx);
                                         }
@@ -532,7 +534,7 @@ impl ChatView {
                                 }))
                                 .child(
                                     img(full_url)
-                                        .id(format!("msg-sticker-{}", r_msg.msg.id))
+                                        .id(format!("msg-sticker-{}-{}", r_msg.msg.id, this.anim_epoch))
                                         .w(px(160.0))
                                         .h(px(160.0))
                                         .object_fit(ObjectFit::Contain)
@@ -588,6 +590,175 @@ impl ChatView {
                             }))
                             .into_any_element(),
                     )
+                } else if is_audio {
+                    let is_voice_note = msg_type == "ptt" || msg_type == "voice" || content == "[Voice Message]";
+                    let audio_url = r_msg.msg.media_url.as_ref().map(|u| resolve_media_url(u, &base_url));
+                    let progress = crate::views::chat::media::sticker_audio::playback_progress(&r_msg.msg.id);
+                    let is_playing = progress.is_some();
+                    let label = if is_voice_note { "Voice message" } else { "Audio" };
+                    let icon_svg = if is_voice_note { MIC_SVG } else { VOLUME_2_SVG };
+                    let text_col: Hsla = bubble_text.into();
+
+                    if let Some(full_audio_url) = audio_url {
+                        // Deterministic 26-bar waveform seeded from message id.
+                        let mut hash: u64 = 0xcbf29ce484222325;
+                        for b in r_msg.msg.id.as_bytes() {
+                            hash ^= *b as u64;
+                            hash = hash.wrapping_mul(0x100000001b3);
+                        }
+                        const BAR_COUNT: usize = 26;
+                        let filled_bars: usize = match progress {
+                            Some((elapsed, Some(dur))) if dur > 0.0 => {
+                                ((elapsed / dur).clamp(0.0, 1.0) * BAR_COUNT as f32).ceil() as usize
+                            }
+                            Some((elapsed, _)) => {
+                                (((elapsed / 12.0) % 1.0).clamp(0.08, 1.0) * BAR_COUNT as f32).ceil() as usize
+                            }
+                            None => 0,
+                        };
+                        let fmt_secs = |secs: f32| -> String {
+                            let s = secs.max(0.0).floor() as u32;
+                            format!("{}:{:02}", s / 60, s % 60)
+                        };
+                        let time_label = match progress {
+                            Some((elapsed, Some(dur))) => format!("{} / {}", fmt_secs(elapsed), fmt_secs(dur)),
+                            Some((elapsed, None)) => fmt_secs(elapsed),
+                            None => label.to_string(),
+                        };
+
+                        let bars: Vec<AnyElement> = (0..BAR_COUNT)
+                            .map(|i| {
+                                hash = hash.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                                let raw = ((hash >> 32) % 100) as f32 / 100.0;
+                                // Taper ends slightly for a natural voice-note silhouette.
+                                let edge = ((i as f32 + 0.5) / BAR_COUNT as f32 * std::f32::consts::PI).sin();
+                                let height_px = 5.0 + (raw * 0.7 + edge * 0.3) * 19.0;
+                                let bar_color = if i < filled_bars {
+                                    primary_color
+                                } else {
+                                    text_col.opacity(0.32)
+                                };
+                                let fraction = i as f32 / BAR_COUNT as f32;
+                                let seek_msg_id = r_msg.msg.id.clone();
+                                let seek_url = full_audio_url.clone();
+                                div()
+                                    .id(SharedString::from(format!("msg-audio-bar-{}-{}", r_msg.msg.id, i)))
+                                    .w(px(6.0))
+                                    .h(px(26.0))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .cursor_pointer()
+                                    .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                                        cx.stop_propagation();
+                                        this.seek_message_audio(&seek_msg_id, &seek_url, fraction, None, cx);
+                                    }))
+                                    .child(
+                                        div()
+                                            .w(px(3.0))
+                                            .h(px(height_px))
+                                            .rounded_full()
+                                            .bg(bar_color),
+                                    )
+                                    .into_any_element()
+                            })
+                            .collect();
+
+                        let btn_bg = if is_playing {
+                            primary_color
+                        } else {
+                            primary_color.opacity(0.88)
+                        };
+                        let btn_hover = primary_color;
+
+                        Some(
+                            h_flex()
+                                .id(SharedString::from(format!("msg-audio-{}", r_msg.msg.id)))
+                                .w(px(268.0))
+                                .py_1()
+                                .items_center()
+                                .gap_3()
+                                .child(
+                                    div()
+                                        .id(SharedString::from(format!("msg-audio-btn-{}", r_msg.msg.id)))
+                                        .w(px(38.0))
+                                        .h(px(38.0))
+                                        .flex_shrink_0()
+                                        .rounded_full()
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .cursor_pointer()
+                                        .bg(btn_bg)
+                                        .hover(move |s| s.bg(btn_hover))
+                                        .on_mouse_down(MouseButton::Left, cx.listener({
+                                            let msg_id = r_msg.msg.id.clone();
+                                            let url = full_audio_url.clone();
+                                            move |this, _, _, cx| {
+                                                cx.stop_propagation();
+                                                this.toggle_message_audio(&msg_id, &url, None, cx);
+                                            }
+                                        }))
+                                        .child(
+                                            svg()
+                                                .data(if is_playing { PAUSE_SVG } else { PLAY_SVG })
+                                                .size(px(16.0))
+                                                .text_color(gpui::white()),
+                                        ),
+                                )
+                                .child(
+                                    v_flex()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .gap_1()
+                                        .child(
+                                            h_flex()
+                                                .h(px(26.0))
+                                                .items_center()
+                                                .children(bars),
+                                        )
+                                        .child(
+                                            h_flex()
+                                                .items_center()
+                                                .gap_1p5()
+                                                .child(
+                                                    svg()
+                                                        .data(icon_svg)
+                                                        .size(px(12.0))
+                                                        .text_color(if is_playing { primary_color } else { text_col.opacity(0.65) }),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .chat_text(0.75, 1.0, chat_scale)
+                                                        .text_color(text_col.opacity(0.72))
+                                                        .child(time_label),
+                                                ),
+                                        ),
+                                )
+                                .into_any_element(),
+                        )
+                    } else {
+                        Some(
+                            h_flex()
+                                .items_center()
+                                .gap_2()
+                                .py_1()
+                                .child(
+                                    svg()
+                                        .data(icon_svg)
+                                        .size(px(15.0))
+                                        .text_color(text_col.opacity(0.6)),
+                                )
+                                .child(
+                                    div()
+                                        .chat_text(0.85, 1.2, chat_scale)
+                                        .italic()
+                                        .text_color(text_col.opacity(0.7))
+                                        .child(format!("{label} unavailable")),
+                                )
+                                .into_any_element(),
+                        )
+                    }
                 } else if is_document {
                     // Web's document card: icon tile, file name,
                     // extension, then Open / Save As actions.
@@ -613,6 +784,7 @@ impl ChatView {
                     let is_media_placeholder = (is_image && (content == "[Image]" || content.is_empty()))
                         || (is_sticker && (content == "[Sticker]" || content.is_empty()))
                         || (is_video && (content == "[Video]" || content.is_empty()))
+                        || (is_audio && (matches!(content.as_str(), "[Voice Message]" | "[Audio]") || content.is_empty()))
                         || is_document
                         || has_rich_card;
                     if !content.is_empty() && !is_media_placeholder {

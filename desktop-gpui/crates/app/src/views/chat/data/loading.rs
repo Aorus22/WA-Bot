@@ -139,20 +139,34 @@ impl ChatView {
         self.highlighted_message_id = None;
         self.messages_list_state.scroll_to_end();
 
-        // Release decoded images, GIFs, stickers and thumbnails from the chat
-        // we are leaving so GPUI's asset cache and GPU atlas do not grow forever.
-        let prev_media = std::mem::take(&mut self.active_chat_media_urls);
-        self.image_assets.release_urls(prev_media, Some(window), cx);
+        // Keep decoded chat media and thumbnails warm across chat switches;
+        // `ImageAssetBudget` (96 MB LRU) and `ThumbnailCache` (48 entries LRU)
+        // bound GPU/RAM usage without forcing a full re-decode on every switch.
+        self.active_chat_media_urls.clear();
         let prev_info_urls = self.collect_info_media_urls(cx);
-        self.image_assets.release_urls(prev_info_urls, Some(window), cx);
+        if !prev_info_urls.is_empty() {
+            self.image_assets.release_urls(prev_info_urls, Some(window), cx);
+        }
         self.info_media.clear();
         self.info_docs.clear();
         self.info_links.clear();
-        clear_thumbnails(&mut self.bubble_pictures, Some(window), cx);
 
-        if cx.has_global::<ChatStore>() {
+        // Immediately paint cached messages for this chat (or clear the old
+        // chat's rows so a spinner shows instead of stalling on stale bubbles).
+        let cached_msgs = if cx.has_global::<ChatStore>() {
             let store = ChatStore::global_mut(cx);
             store.set_active_chat(&chat_id);
+            store.messages_by_chat.get(&chat_id).map(|e| (e.messages.clone(), e.has_more))
+        } else {
+            None
+        };
+        if let Some((msgs, has_more)) = cached_msgs.filter(|(m, _)| !m.is_empty()) {
+            self.has_more = has_more;
+            self.rebuild_message_cache(&chat_id, &msgs);
+        } else {
+            self.cached_chat_id = Some(chat_id.clone());
+            self.cached_render_messages.clear();
+            self.messages_list_state.reset(0);
         }
 
         // Mark as read in the backend; its chat_update clears the badge, unless
@@ -425,16 +439,30 @@ impl ChatView {
                 let _ = cx_handle.update(|cx: &mut App| {
                     if let Some(view) = view_weak.upgrade() {
                         view.update(cx, |this, cx| {
-                            this.is_loading_messages = false;
+                            let is_current = this.selected_chat_id.as_deref() == Some(cid.as_str());
+                            if is_current {
+                                this.is_loading_messages = false;
+                            }
                             if let Ok(Ok(msgs)) = res {
-                                this.has_more = msgs.len() >= 100;
-                                this.has_more_next = false;
-                                this.rebuild_message_cache(&cid, &msgs);
+                                let has_more = msgs.len() >= 100;
+                                if is_current {
+                                    this.has_more = has_more;
+                                    this.has_more_next = false;
+                                    if this.cached_chat_id.as_deref() == Some(cid.as_str())
+                                        && !this.cached_render_messages.is_empty()
+                                    {
+                                        this.rebuild_message_cache_preserve_scroll(&cid, &msgs);
+                                    } else {
+                                        this.rebuild_message_cache(&cid, &msgs);
+                                    }
+                                }
                                 if cx.has_global::<ChatStore>() {
-                                    ChatStore::global_mut(cx).set_messages(&cid, msgs, this.has_more);
+                                    ChatStore::global_mut(cx).set_messages(&cid, msgs, has_more);
                                 }
                                 // Opened from the starred list: now the message can be revealed.
-                                if this.pending_jump.as_ref().is_some_and(|(chat, _)| *chat == cid) {
+                                if is_current
+                                    && this.pending_jump.as_ref().is_some_and(|(chat, _)| *chat == cid)
+                                {
                                     if let Some((_, message_id)) = this.pending_jump.take() {
                                         this.navigate_to_message(&message_id, cx);
                                     }

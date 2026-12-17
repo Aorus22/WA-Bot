@@ -65,6 +65,12 @@ pub struct ChatView {
     /// Tracks panel transitions so sticker/info assets are released on close.
     pub(crate) was_sticker_panel_open: bool,
     pub(crate) was_info_sheet_open: bool,
+    /// Bumped whenever the window regains focus or resumes after an occlusion
+    /// pause so GPUI's `ImgState.last_frame_time` resets instead of replaying
+    /// accumulated time debt at high speed on animated GIFs/stickers.
+    pub(crate) anim_epoch: u64,
+    pub(crate) was_window_active: bool,
+    pub(crate) last_render_at: std::time::Instant,
 
     // Scroll handles for visual scrollbars (uniform_list and virtual list)
     pub chat_list_scroll_handle: UniformListScrollHandle,
@@ -213,6 +219,7 @@ pub struct ChatView {
     pub interactive_draft: InteractiveDraft,
     pub interactive_list_modal: Option<(String, String, Vec<wabot_backend_client::dto::InteractiveSectionMeta>)>,
     pub sticker_picker: StickerPickerState,
+    pub sticker_list_scroll: UniformListScrollHandle,
     // Focus handle shared by every dialog input; `active_compose_field` selects
     // which field receives the keystrokes.
     pub compose_field_focus: FocusHandle,
@@ -301,6 +308,9 @@ impl ChatView {
             active_chat_media_urls: HashSet::new(),
             was_sticker_panel_open: false,
             was_info_sheet_open: false,
+            anim_epoch: 0,
+            was_window_active: true,
+            last_render_at: std::time::Instant::now(),
 
             chat_list_scroll_handle: UniformListScrollHandle::new(),
             // At the bottom the list follows new messages by itself; scrolling
@@ -420,6 +430,7 @@ impl ChatView {
             interactive_draft: InteractiveDraft::new(),
             interactive_list_modal: None,
             sticker_picker: StickerPickerState::new(),
+            sticker_list_scroll: UniformListScrollHandle::new(),
             compose_field_focus: cx.focus_handle(),
             active_compose_field: 0,
             is_sending_attachment: false,
@@ -431,10 +442,82 @@ impl ChatView {
         view.load_chats(cx);
         view
     }
+
+    /// Toggles playback of a voice message, audio attachment, or sound sticker
+    /// and drives a lightweight 250ms UI refresh loop while playback is active
+    /// so waveform progress and active icons update and reset automatically.
+    pub(crate) fn toggle_message_audio(
+        &mut self,
+        msg_id: &str,
+        audio_url: &str,
+        duration_hint: Option<u32>,
+        cx: &mut Context<Self>,
+    ) {
+        let started = crate::views::chat::media::sticker_audio::toggle_with_duration(
+            msg_id,
+            audio_url,
+            duration_hint,
+        );
+        cx.notify();
+        if started {
+            self.spawn_audio_progress_poller(msg_id, cx);
+        }
+    }
+
+    /// Seeks (or starts) playback of a voice/audio message at `fraction` (`0.0..=1.0`).
+    pub(crate) fn seek_message_audio(
+        &mut self,
+        msg_id: &str,
+        audio_url: &str,
+        fraction: f32,
+        duration_hint: Option<u32>,
+        cx: &mut Context<Self>,
+    ) {
+        let was_playing = crate::views::chat::media::sticker_audio::is_playing(msg_id);
+        let started = crate::views::chat::media::sticker_audio::seek_fraction(
+            msg_id,
+            audio_url,
+            fraction,
+            duration_hint,
+        );
+        cx.notify();
+        if started && !was_playing {
+            self.spawn_audio_progress_poller(msg_id, cx);
+        }
+    }
+
+    fn spawn_audio_progress_poller(&self, msg_id: &str, cx: &mut Context<Self>) {
+        let id = msg_id.to_string();
+        cx.spawn(async move |this, cx| {
+            while crate::views::chat::media::sticker_audio::is_playing(&id) {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(250))
+                    .await;
+                if this.update(cx, |_, cx| cx.notify()).is_err() {
+                    break;
+                }
+            }
+            let _ = this.update(cx, |_, cx| cx.notify());
+        })
+        .detach();
+    }
 }
 
 impl Render for ChatView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Reset GPUI ImgState animation timers when returning from another app
+        // or after compositor occlusion so GIFs/animated stickers do not speed
+        // up while burning through accumulated frame-delay debt.
+        let is_active = window.is_window_active();
+        let now = std::time::Instant::now();
+        let long_pause =
+            now.saturating_duration_since(self.last_render_at) > std::time::Duration::from_millis(500);
+        if is_active && (!self.was_window_active || long_pause) {
+            self.anim_epoch = self.anim_epoch.wrapping_add(1);
+        }
+        self.was_window_active = is_active;
+        self.last_render_at = now;
+
         self.ensure_composer_inputs(window, cx);
         self.ensure_text_fields(window, cx);
         if self.preview_needs_focus && self.preview_image_url.is_some() {

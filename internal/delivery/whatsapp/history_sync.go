@@ -675,6 +675,18 @@ func projectHistoricalEvent(evt *events.Message, chatID string) *repository.Mess
 	if media {
 		msg.MediaURL = onDemandMediaURL(chatID, evt.Info.ID)
 	}
+	if msgType == "sticker" {
+		inner := evt.Message
+		if unwrapped := inner.GetAudioStickerMessage().GetMessage(); unwrapped != nil {
+			inner = unwrapped
+		}
+		if audio := inner.GetStickerMessage().GetAudioMessage(); audio != nil {
+			msg.Extra = &repository.MessageExtra{
+				StickerAudioURL:      onDemandStickerAudioURL(chatID, evt.Info.ID),
+				StickerAudioDuration: audio.GetSeconds(),
+			}
+		}
+	}
 	if contextInfo := getContextInfo(evt.Message); contextInfo != nil {
 		msg.ReplyToID = contextInfo.GetStanzaID()
 	}
@@ -772,6 +784,12 @@ func fallback(value, fallbackValue string) string {
 // WhatsApp the first time it is asked for (and serves the stored copy after).
 func onDemandMediaURL(chatID, messageID string) string {
 	return fmt.Sprintf("/chats/%s/messages/%s/media", url.PathEscape(chatID), url.PathEscape(messageID))
+}
+
+// onDemandStickerAudioURL is the API path that downloads a sound sticker's
+// embedded audio clip from WhatsApp on first playback and caches it locally.
+func onDemandStickerAudioURL(chatID, messageID string) string {
+	return fmt.Sprintf("/chats/%s/messages/%s/sticker-audio", url.PathEscape(chatID), url.PathEscape(messageID))
 }
 
 // mediaDescriptor wraps a message's proto in the WebMessageInfo that history

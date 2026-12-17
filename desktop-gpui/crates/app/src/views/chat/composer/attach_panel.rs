@@ -2,6 +2,42 @@ use crate::components::emoji_picker::EMOJI_FONT_FAMILY;
 use crate::views::chat::*;
 use crate::theme::surface::SurfaceExt;
 
+fn percent_encode_query_component(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for byte in input.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(byte as char);
+            }
+            _ => {
+                use std::fmt::Write;
+                let _ = write!(&mut out, "%{byte:02X}");
+            }
+        }
+    }
+    out
+}
+
+fn resolve_sticker_thumb_url(media_url: &str, base_url: &str) -> String {
+    let trimmed = media_url.trim();
+    if trimmed.starts_with("http://")
+        || trimmed.starts_with("https://")
+        || trimmed.starts_with(LOCAL_MEDIA_PREFIX)
+    {
+        return resolve_media_url(trimmed, base_url);
+    }
+    let clean_base = base_url.trim_end_matches('/');
+    let api_base = if clean_base.ends_with("/api") {
+        clean_base.to_string()
+    } else {
+        format!("{clean_base}/api")
+    };
+    format!(
+        "{api_base}/stickers/thumb?url={}",
+        percent_encode_query_component(trimmed)
+    )
+}
+
 impl ChatView {
     /// One row of the attach (+) menu: tinted lucide icon + label, matching
     /// the web's plus popover.
@@ -399,6 +435,7 @@ impl ChatView {
                         )
                         .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
                             this.sticker_picker.tab = kind;
+                            this.sticker_list_scroll.scroll_to_item(0, ScrollStrategy::Top);
                             cx.notify();
                         }))
                         .into_any_element()
@@ -428,63 +465,98 @@ impl ChatView {
                         })
                         .into_any_element()
                 } else {
+                    const STICKER_COLS: usize = 4;
+                    let row_count = visible.len().div_ceil(STICKER_COLS);
                     let base_url = Self::compose_base_url(cx);
-                    let stickers: Vec<AnyElement> = visible
-                        .into_iter()
-                        .map(|sticker| {
-                            let url = resolve_media_url(&sticker.media_url, &base_url);
-                            let send_url = sticker.media_url.clone();
-                            let is_animated = sticker.is_animated;
-                            let key = SharedString::from(format!("sticker-tile-{}", sticker.id));
-                            let has_audio = sticker.audio_url.is_some();
-                            let send_audio_url = sticker.audio_url.clone();
-                            with_hover_fade(
-                                div().relative().id(key.clone()).w(px(96.0)).h(px(96.0)).p_1().rounded_xl().overflow_hidden().cursor_pointer().bg(theme.muted.opacity(0.3)),
-                                key,
-                                theme.foreground.opacity(0.14),
-                                px(12.0),
-                                window,
-                                cx,
-                            )
-                                .child(
-                                    img(url)
-                                        .id(format!("sticker-{}-{}", sticker.id, sticker.media_url))
-                                        .w_full()
-                                        .h_full()
-                                        .object_fit(ObjectFit::Contain),
-                                )
-                                .when(has_audio, |el| {
-                                    el.child(
-                                        div()
-                                            .absolute()
-                                            .bottom_1()
-                                            .left_1()
-                                            .w(px(20.0))
-                                            .h(px(20.0))
-                                            .rounded_full()
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .bg(gpui::black().opacity(0.55))
-                                            .child(
-                                                svg()
-                                                    .data(crate::assets::icons::VOLUME_2_SVG)
-                                                    .size(px(12.0))
-                                                    .text_color(gpui::white()),
-                                            ),
-                                    )
-                                })
-                                .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
-                                    this.send_sticker_with_audio(send_url.clone(), is_animated, send_audio_url.clone(), cx);
-                                }))
-                                .into_any_element()
-                        })
-                        .collect();
-                    v_flex()
-                        .id("attach-sticker-scroll")
+                    div()
                         .h(px(300.0))
-                        .overflow_y_scroll()
-                        .child(h_flex().flex_wrap().gap_2().children(stickers))
+                        .w_full()
+                        .child(
+                            uniform_list(
+                                "attach-sticker-grid",
+                                row_count,
+                                cx.processor(move |this, range: std::ops::Range<usize>, window, cx| {
+                                    let theme = *cx.app_theme();
+                                    let visible = this.sticker_picker.visible();
+                                    let mut rows = Vec::with_capacity(range.len());
+                                    for row_idx in range {
+                                        let start = row_idx * STICKER_COLS;
+                                        let end = (start + STICKER_COLS).min(visible.len());
+                                        if start >= visible.len() {
+                                            continue;
+                                        }
+                                        let mut tiles = Vec::with_capacity(STICKER_COLS);
+                                        for sticker in &visible[start..end] {
+                                            let url = resolve_sticker_thumb_url(&sticker.media_url, &base_url);
+                                            let send_url = sticker.media_url.clone();
+                                            let is_animated = sticker.is_animated;
+                                            let has_audio = sticker.audio_url.is_some();
+                                            let send_audio_url = sticker.audio_url.clone();
+                                            this.image_assets.track_loaded(&url, window, cx);
+                                            let tile_hover = theme.foreground.opacity(0.14);
+                                            tiles.push(
+                                                div()
+                                                    .relative()
+                                                    .id(SharedString::from(format!("sticker-tile-{}", sticker.id)))
+                                                    .w(px(96.0))
+                                                    .h(px(96.0))
+                                                    .p_1()
+                                                    .rounded_xl()
+                                                    .overflow_hidden()
+                                                    .cursor_pointer()
+                                                    .bg(theme.muted.opacity(0.3))
+                                                    .hover(move |s| s.bg(tile_hover))
+                                                    .child(
+                                                        img(url)
+                                                            .id(SharedString::from(format!("sticker-img-{}-{}", sticker.id, this.anim_epoch)))
+                                                            .w_full()
+                                                            .h_full()
+                                                            .object_fit(ObjectFit::Contain),
+                                                    )
+                                                    .when(has_audio, |el| {
+                                                        el.child(
+                                                            div()
+                                                                .absolute()
+                                                                .bottom_1()
+                                                                .left_1()
+                                                                .w(px(20.0))
+                                                                .h(px(20.0))
+                                                                .rounded_full()
+                                                                .flex()
+                                                                .items_center()
+                                                                .justify_center()
+                                                                .bg(gpui::black().opacity(0.55))
+                                                                .child(
+                                                                    svg()
+                                                                        .data(crate::assets::icons::VOLUME_2_SVG)
+                                                                        .size(px(12.0))
+                                                                        .text_color(gpui::white()),
+                                                                ),
+                                                        )
+                                                    })
+                                                    .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                                                        this.send_sticker_with_audio(send_url.clone(), is_animated, send_audio_url.clone(), cx);
+                                                    }))
+                                                    .into_any_element(),
+                                            );
+                                        }
+                                        rows.push(
+                                            h_flex()
+                                                .h(px(104.0))
+                                                .w_full()
+                                                .gap_2()
+                                                .pb_2()
+                                                .children(tiles)
+                                                .into_any_element(),
+                                        );
+                                    }
+                                    rows
+                                }),
+                            )
+                            .h_full()
+                            .w_full()
+                            .track_scroll(&self.sticker_list_scroll),
+                        )
                         .into_any_element()
                 };
 

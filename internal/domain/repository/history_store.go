@@ -658,6 +658,41 @@ func (s *MessageStore) UpdateHistoricalMediaURL(messageID, mediaURL string) erro
 	return err
 }
 
+func (s *MessageStore) GetRawAndExtraForStickerAudio(messageID string) ([]byte, []byte, string, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var raw, fwd []byte
+	var extraJSON string
+	err := s.db.QueryRow(
+		"SELECT raw_message, fwd_proto, ifnull(extra_meta, '') FROM messages WHERE id = ?",
+		messageID,
+	).Scan(&raw, &fwd, &extraJSON)
+	return raw, fwd, extraJSON, err
+}
+
+func (s *MessageStore) UpdateStickerAudioMeta(messageID, audioURL string, duration uint32) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var extraJSON string
+	if err := s.db.QueryRow("SELECT ifnull(extra_meta, '') FROM messages WHERE id = ?", messageID).Scan(&extraJSON); err != nil {
+		return err
+	}
+	var extra MessageExtra
+	if extraJSON != "" {
+		_ = json.Unmarshal([]byte(extraJSON), &extra)
+	}
+	extra.StickerAudioURL = audioURL
+	if duration > 0 {
+		extra.StickerAudioDuration = duration
+	}
+	encoded, err := json.Marshal(&extra)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Exec("UPDATE messages SET extra_meta = ? WHERE id = ?", string(encoded), messageID)
+	return err
+}
+
 func (s *MessageStore) resolveChatIDUnlocked(chatID string) string {
 	if strings.HasSuffix(chatID, "@lid") {
 		var pn string

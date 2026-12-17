@@ -35,9 +35,13 @@ impl ChatView {
                 let client = HttpClient::new(&base_url);
                 let res = TOKIO_RT
                     .spawn(async move {
-                        let favorites = client.get_favorite_stickers().await?;
+                        let (fav_res, rec_res) = tokio::join!(
+                            client.get_favorite_stickers(),
+                            client.get_recent_stickers()
+                        );
+                        let favorites = fav_res?;
                         // Recents are a nicety; the picker still works without them.
-                        let recent = client.get_recent_stickers().await.unwrap_or_default();
+                        let recent = rec_res.unwrap_or_default();
                         Ok::<_, wabot_backend_client::error::ClientError>((recent, favorites))
                     })
                     .await;

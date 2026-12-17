@@ -29,7 +29,7 @@ pub(crate) type ThumbnailCache = VecDeque<(ThumbnailKey, Arc<RenderImage>)>;
 /// sprite-atlas tile while it is cached, and a bubble is at most 340x360
 /// logical pixels, so this stays in the low tens of megabytes even when every
 /// entry is a big picture.
-pub(crate) const THUMBNAIL_CACHE_LIMIT: usize = 24;
+pub(crate) const THUMBNAIL_CACHE_LIMIT: usize = 48;
 
 /// How many Lanczos3-downscaled avatars to keep in the global avatar cache.
 /// Avatars are small (28–96 logical px), so 200 entries use only a few MB.
@@ -97,7 +97,11 @@ pub(crate) fn avatar_picture(
 
 /// Decoded-pixel RAM budget for raw `ImageAssetLoader` assets (GIFs, animated
 /// stickers, small images, thumbnails) that bypass `ThumbnailCache`.
-pub(crate) const IMAGE_ASSET_BUDGET_BYTES: usize = 96 * 1024 * 1024;
+pub(crate) const IMAGE_ASSET_BUDGET_BYTES: usize = 384 * 1024 * 1024;
+
+/// Minimum time an active image/sticker stays protected from LRU eviction so
+/// currently-visible tiles in a grid or chat never thrash and evict each other.
+const IMAGE_ASSET_MIN_EVICT_AGE: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// Estimated decoded BGRA memory footprint of a `RenderImage` (all frames).
 pub(crate) fn estimate_render_image_bytes(img: &RenderImage) -> usize {
@@ -114,7 +118,7 @@ pub(crate) fn estimate_render_image_bytes(img: &RenderImage) -> usize {
 pub(crate) struct ImageAssetBudget {
     max_bytes: usize,
     total_bytes: usize,
-    entries: VecDeque<(String, usize)>,
+    entries: VecDeque<(String, usize, std::time::Instant)>,
 }
 
 impl Default for ImageAssetBudget {
@@ -135,17 +139,34 @@ impl ImageAssetBudget {
     /// Record `url` as most recently used with `bytes` footprint, returning any
     /// least-recently-used URLs evicted to stay within `max_bytes`.
     pub(crate) fn touch(&mut self, url: &str, bytes: usize) -> Vec<String> {
-        if let Some(pos) = self.entries.iter().position(|(u, _)| u == url) {
-            if let Some((_, old_bytes)) = self.entries.remove(pos) {
+        self.touch_with_min_age(url, bytes, std::time::Duration::ZERO)
+    }
+
+    fn touch_with_min_age(
+        &mut self,
+        url: &str,
+        bytes: usize,
+        min_age: std::time::Duration,
+    ) -> Vec<String> {
+        let now = std::time::Instant::now();
+        if let Some(pos) = self.entries.iter().position(|(u, _, _)| u == url) {
+            if let Some((_, old_bytes, _)) = self.entries.remove(pos) {
                 self.total_bytes = self.total_bytes.saturating_sub(old_bytes);
             }
         }
-        self.entries.push_front((url.to_string(), bytes));
+        self.entries.push_front((url.to_string(), bytes, now));
         self.total_bytes = self.total_bytes.saturating_add(bytes);
 
         let mut evicted = Vec::new();
         while self.total_bytes > self.max_bytes && self.entries.len() > 1 {
-            if let Some((old_url, old_bytes)) = self.entries.pop_back() {
+            let can_evict = self
+                .entries
+                .back()
+                .is_some_and(|(_, _, touched_at)| now.saturating_duration_since(*touched_at) >= min_age);
+            if !can_evict {
+                break;
+            }
+            if let Some((old_url, old_bytes, _)) = self.entries.pop_back() {
                 self.total_bytes = self.total_bytes.saturating_sub(old_bytes);
                 evicted.push(old_url);
             }
@@ -154,20 +175,20 @@ impl ImageAssetBudget {
     }
 
     pub(crate) fn remove(&mut self, url: &str) {
-        if let Some(pos) = self.entries.iter().position(|(u, _)| u == url) {
-            if let Some((_, old_bytes)) = self.entries.remove(pos) {
+        if let Some(pos) = self.entries.iter().position(|(u, _, _)| u == url) {
+            if let Some((_, old_bytes, _)) = self.entries.remove(pos) {
                 self.total_bytes = self.total_bytes.saturating_sub(old_bytes);
             }
         }
     }
 
-    /// Track a URL rendered via `img(url)` and evict over-budget assets.
+    /// Track a URL rendered via `img(url)` and evict stale over-budget assets.
     pub(crate) fn track_loaded(&mut self, url: &str, window: &mut Window, cx: &mut App) {
         let bytes = match cx.fetch_asset::<ImageAssetLoader>(&preview_resource(url)) {
             Some(Ok(img)) => estimate_render_image_bytes(&img),
             _ => 0,
         };
-        let evicted = self.touch(url, bytes);
+        let evicted = self.touch_with_min_age(url, bytes, IMAGE_ASSET_MIN_EVICT_AGE);
         for old_url in evicted {
             release_picture(&old_url, Some(window), cx);
         }
@@ -286,7 +307,7 @@ pub(crate) fn downscale(source: &Arc<RenderImage>, target: (u32, u32)) -> Option
         &buffer,
         copy_w,
         copy_h,
-        image::imageops::FilterType::Lanczos3,
+        image::imageops::FilterType::Triangle,
     );
     Some(Arc::new(RenderImage::new(vec![image::Frame::new(resized)])))
 }

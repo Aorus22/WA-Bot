@@ -3,6 +3,7 @@ package handlers
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"mime"
@@ -273,6 +274,81 @@ func (ch *ChatHandler) GetHistoricalMedia(w http.ResponseWriter, r *http.Request
 	if fileName != "" {
 		w.Header().Set("Content-Disposition", fmt.Sprintf("inline; filename=%q", filepath.Base(fileName)))
 	}
+	_, _ = w.Write(data)
+}
+
+func (ch *ChatHandler) GetHistoricalStickerAudio(w http.ResponseWriter, r *http.Request) {
+	messageID := mux.Vars(r)["messageId"]
+	chatID := mux.Vars(r)["id"]
+	raw, _, extraJSON, err := ch.handler.msgRepo.GetRawAndExtraForStickerAudio(messageID)
+	if err != nil {
+		ch.handler.sendError(w, http.StatusGone, "sticker audio is no longer available")
+		return
+	}
+	if extraJSON != "" {
+		var extra repository.MessageExtra
+		if json.Unmarshal([]byte(extraJSON), &extra) == nil && extra.StickerAudioURL != "" && !strings.Contains(extra.StickerAudioURL, "/messages/") {
+			path := strings.TrimPrefix(strings.TrimPrefix(extra.StickerAudioURL, "/api/media/"), "/media/")
+			if ch.handler.storage.Exists(path) {
+				ch.handler.storage.ServeMedia(w, r, path)
+				return
+			}
+			if err := ch.serveStoredMedia(w, r, extra.StickerAudioURL, ""); err == nil {
+				return
+			}
+		}
+	}
+	if len(raw) == 0 {
+		ch.handler.sendError(w, http.StatusGone, "sticker audio descriptor is missing")
+		return
+	}
+
+	var webMsg waWeb.WebMessageInfo
+	if err := proto.Unmarshal(raw, &webMsg); err != nil {
+		ch.handler.sendError(w, http.StatusGone, "sticker audio descriptor is invalid")
+		return
+	}
+	jid, err := waTypes.ParseJID(chatID)
+	if err != nil {
+		ch.handler.sendError(w, http.StatusBadRequest, "invalid chat JID")
+		return
+	}
+	evt, err := ch.handler.client.CoreClient().ParseWebMessage(jid, &webMsg)
+	if err != nil || evt == nil {
+		ch.handler.sendError(w, http.StatusGone, "sticker audio descriptor is invalid")
+		return
+	}
+
+	audioMedia, ok := whatsappInfra.ResolveHistoricalStickerAudio(evt.Message)
+	if !ok {
+		ch.handler.sendError(w, http.StatusGone, "sticker has no embedded audio")
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
+	defer cancel()
+	data, err := ch.handler.client.CoreClient().Download(ctx, audioMedia.Message)
+	if err != nil || len(data) == 0 {
+		ch.handler.sendError(w, http.StatusGone, "sticker audio is no longer available")
+		return
+	}
+
+	cacheName := whatsappInfra.HistoricalMediaKey(chatID, messageID+"_audio", audioMedia.FileName, audioMedia.Mime)
+	if _, err := ch.handler.storage.Save(ctx, cacheName, bytes.NewReader(data)); err != nil {
+		ch.handler.sendError(w, http.StatusInternalServerError, "failed to cache sticker audio")
+		return
+	}
+	audioURL := "/media/" + cacheName
+	var duration uint32
+	if inner := evt.Message.GetAudioStickerMessage().GetMessage(); inner != nil {
+		if a := inner.GetStickerMessage().GetAudioMessage(); a != nil {
+			duration = a.GetSeconds()
+		}
+	} else if a := evt.Message.GetStickerMessage().GetAudioMessage(); a != nil {
+		duration = a.GetSeconds()
+	}
+	_ = ch.handler.msgRepo.UpdateStickerAudioMeta(messageID, audioURL, duration)
+	w.Header().Set("Content-Type", audioMedia.Mime)
 	_, _ = w.Write(data)
 }
 
