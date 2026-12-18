@@ -247,10 +247,7 @@ local function trim_text(s, max_len)
   return t
 end
 
-local function format_approvals_list(pending, header)
-  if type(pending) ~= "table" or #pending == 0 then
-    return "✅ Tidak ada pending approval di Muse saat ini."
-  end
+local function format_approvals_body(pending, header)
   local lines = {}
   table.insert(lines, header or ("🔐 *Pending Approval Muse (" .. tostring(#pending) .. ")*"))
   for i, item in ipairs(pending) do
@@ -274,14 +271,43 @@ local function format_approvals_list(pending, header)
       table.insert(lines, "   " .. indented)
     end
   end
-  table.insert(
-    lines,
-    "\nBalas untuk memproses:\n"
-      .. "• `" .. cmd_prefix .. " approve` — approve semua\n"
-      .. "• `" .. cmd_prefix .. " approve <nomor>` — approve item tertentu\n"
-      .. "• `" .. cmd_prefix .. " deny [nomor]` — tolak semua / item tertentu"
-  )
   return table.concat(lines, "\n")
+end
+
+local function format_approvals_list(pending, header)
+  if type(pending) ~= "table" or #pending == 0 then
+    return "✅ Tidak ada pending approval di Muse saat ini."
+  end
+  return format_approvals_body(pending, header)
+    .. "\n\nBalas untuk memproses:\n"
+    .. "• `" .. cmd_prefix .. " approve` — approve semua\n"
+    .. "• `" .. cmd_prefix .. " approve <nomor>` — approve item tertentu\n"
+    .. "• `" .. cmd_prefix .. " deny [nomor]` — tolak semua / item tertentu"
+end
+
+local function deliver_approvals(pending, header, prefix_text)
+  if type(pending) ~= "table" or #pending == 0 then
+    deliver_text("✅ Tidak ada pending approval di Muse saat ini.")
+    return
+  end
+  local prefix = prefix_text or ""
+  if type(send_buttons) == "function" then
+    local body = prefix .. format_approvals_body(pending, header)
+    if #pending > 1 then
+      body = body .. "\n\n_(Untuk item tertentu, balas `" .. cmd_prefix .. " approve <nomor>` atau `" .. cmd_prefix .. " deny <nomor>`)_"
+    end
+    local buttons = {
+      { id = cmd_prefix .. " approve", text = #pending > 1 and "✅ Approve Semua" or "✅ Approve" },
+      { id = cmd_prefix .. " deny", text = #pending > 1 and "❌ Deny Semua" or "❌ Deny" },
+    }
+    local berr = send_buttons(target, body, buttons, "Muse Approval")
+    if not berr then
+      clear_status_message()
+      return
+    end
+    print("[LUA][Muse AI] send_buttons approval gagal, fallback ke teks: " .. tostring(berr))
+  end
+  deliver_text(prefix .. format_approvals_list(pending, header))
 end
 
 -- Command: muse list approval / muse approvals
@@ -306,7 +332,7 @@ then
     deliver_text("⚠️ Muse2API error: " .. api_err)
     return
   end
-  deliver_text(format_approvals_list(data.pending))
+  deliver_approvals(data.pending)
   return
 end
 
@@ -568,10 +594,10 @@ end
 if not data then
   local ap_data = muse_api_get("/v1/approvals", 30)
   if type(ap_data) == "table" and type(ap_data.pending) == "table" and #ap_data.pending > 0 then
-    deliver_text(format_approvals_list(
+    deliver_approvals(
       ap_data.pending,
       "⏸️ *Muse menunggu approval (" .. tostring(#ap_data.pending) .. ")*"
-    ))
+    )
     return
   end
   deliver_text("❌ Respons tidak valid dari Muse2API:\n" .. raw:sub(1, 500))
@@ -591,10 +617,11 @@ if type(data.pending_approvals) == "table" and #data.pending_approvals > 0 then
       prefix_text = c .. "\n\n"
     end
   end
-  deliver_text(prefix_text .. format_approvals_list(
+  deliver_approvals(
     data.pending_approvals,
-    "⏸️ *Muse menunggu approval (" .. tostring(#data.pending_approvals) .. ")*"
-  ))
+    "⏸️ *Muse menunggu approval (" .. tostring(#data.pending_approvals) .. ")*",
+    prefix_text
+  )
   return
 end
 
@@ -647,10 +674,10 @@ if api_err then
   -- Cek juga apakah error timeout disebabkan oleh pending approval
   local ap_data = muse_api_get("/v1/approvals", 30)
   if type(ap_data) == "table" and type(ap_data.pending) == "table" and #ap_data.pending > 0 then
-    deliver_text(format_approvals_list(
+    deliver_approvals(
       ap_data.pending,
       "⏸️ *Muse menunggu approval (" .. tostring(#ap_data.pending) .. ")*"
-    ))
+    )
     return
   end
   deliver_text("⚠️ Muse2API error: " .. tostring(api_err))
