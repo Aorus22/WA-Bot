@@ -576,6 +576,7 @@ impl ChatView {
 
     fn render_interactive_button_row(
         chat_id: &str,
+        msg_id: &str,
         btn_id_prefix: &str,
         idx: usize,
         btn: &InteractiveButtonMeta,
@@ -599,6 +600,7 @@ impl ChatView {
         };
 
         let chat_id = chat_id.to_string();
+        let msg_id = msg_id.to_string();
         let btn_clone = btn.clone();
         let modal_title = label.clone();
 
@@ -640,6 +642,7 @@ impl ChatView {
                     "single_select" => {
                         this.interactive_list_modal = Some((
                             chat_id.clone(),
+                            msg_id.clone(),
                             modal_title.clone(),
                             btn_clone.sections.clone(),
                         ));
@@ -652,7 +655,12 @@ impl ChatView {
                             btn_clone.id.clone().unwrap_or_default()
                         };
                         if !reply_text.is_empty() {
-                            this.send_quick_reply_text(chat_id.clone(), reply_text, cx);
+                            this.send_quick_reply_text(
+                                chat_id.clone(),
+                                Some(msg_id.clone()),
+                                reply_text,
+                                cx,
+                            );
                         }
                     }
                 }
@@ -716,6 +724,7 @@ impl ChatView {
                 let btns = interactive.buttons.iter().enumerate().map(|(i, btn)| {
                     Self::render_interactive_button_row(
                         chat_id,
+                        msg_id,
                         &format!("int-btn-{msg_id}"),
                         i,
                         btn,
@@ -739,6 +748,7 @@ impl ChatView {
                     let card_btns = card.buttons.iter().enumerate().map(|(bi, btn)| {
                         Self::render_interactive_button_row(
                             chat_id,
+                            msg_id,
                             &format!("int-card-{msg_id}-{ci}"),
                             bi,
                             btn,
@@ -810,7 +820,7 @@ impl ChatView {
         muted_text: Hsla,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let (chat_id, title, sections) = self.interactive_list_modal.clone()?;
+        let (chat_id, msg_id, title, sections) = self.interactive_list_modal.clone()?;
         let surface = cx.surface();
         let scrim = surface.scrim;
         let dialog_bg = surface.dialog;
@@ -822,6 +832,7 @@ impl ChatView {
                 let row_title = row.title.clone();
                 let row_desc = row.description.clone().filter(|d| !d.trim().is_empty());
                 let cid = chat_id.clone();
+                let mid = msg_id.clone();
                 let reply = if !row.title.is_empty() { row.title.clone() } else { row.id.clone() };
                 v_flex()
                     .id(format!("int-list-row-{si}-{ri}"))
@@ -834,7 +845,12 @@ impl ChatView {
                     .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
                         this.interactive_list_modal = None;
                         if !reply.is_empty() {
-                            this.send_quick_reply_text(cid.clone(), reply.clone(), cx);
+                            this.send_quick_reply_text(
+                                cid.clone(),
+                                Some(mid.clone()),
+                                reply.clone(),
+                                cx,
+                            );
                         }
                         cx.notify();
                     }))

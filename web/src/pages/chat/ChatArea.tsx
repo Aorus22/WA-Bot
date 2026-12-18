@@ -1263,7 +1263,11 @@ const handleReplyMessage = (message: Message) => {
                                                     onPin={(duration: number | null) => handlePin(message, duration)}
                                                     isPinned={pinnedIds.has(message.id)}
                                                     onQuickReply={(text: string) => {
-                                                        if (chat && text) api.sendMessage(chat.id, text).catch(() => toast.error("Failed to send reply"))
+                                                        if (!chat || !text) return
+                                                        const req = message.id && !message.id.startsWith("temp-")
+                                                            ? api.replyMessage(chat.id, message.id, text)
+                                                            : api.sendMessage(chat.id, text)
+                                                        req.catch(() => toast.error("Failed to send reply"))
                                                     }}
                                                     onOpenAlbum={(album: any, idx: number) => {
                                                         const items: AlbumViewerItem[] = (album?.items || []).map((it: any) => ({

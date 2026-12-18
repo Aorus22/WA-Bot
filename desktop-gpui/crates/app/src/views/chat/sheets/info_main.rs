@@ -444,11 +444,44 @@ impl ChatView {
             )
             .child(actions)
             .children(description.map(|text| {
+                let is_dark_bg = theme.background.l < 0.5;
+                let selection_color: Hsla = if is_dark_bg {
+                    rgba(0xffffff40).into()
+                } else {
+                    rgba(0x00000026).into()
+                };
+                let link_color: Hsla = if is_dark_bg {
+                    rgb(0x53bdeb).into()
+                } else {
+                    rgb(0x027eb5).into()
+                };
+                let view = cx.entity();
                 v_flex()
                     .gap_1()
                     .px_2()
                     .child(div().text_xs().text_color(muted_text).child("Description"))
-                    .child(div().text_sm().text_color(text_color).child(text))
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(text_color)
+                            .child(
+                                MentionText::new(
+                                    format!("chat-info-description-{}", chat.id),
+                                    text,
+                                    Vec::new(),
+                                    primary_color,
+                                )
+                                .link_color(link_color)
+                                .selection_color(selection_color)
+                                .on_text_menu(move |request, _, cx| {
+                                    view.update(cx, |this, cx| {
+                                        this.context_menu = None;
+                                        this.text_menu = Some(request);
+                                        cx.notify();
+                                    });
+                                }),
+                            ),
+                    )
             }))
             .child(divider())
             .child(media_section)

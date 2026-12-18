@@ -6,6 +6,7 @@ impl ChatView {
     pub(crate) fn render_document_card(
         file_name: &str,
         media_url: Option<String>,
+        is_pending: bool,
         is_dark_bg: bool,
         primary_color: Hsla,
         bubble_text: Rgba,
@@ -16,13 +17,16 @@ impl ChatView {
         } else {
             file_name.trim().to_string()
         };
-        let extension = name
-            .rsplit_once('.')
-            .map(|(_, ext)| ext.to_uppercase())
-            .filter(|ext| !ext.is_empty())
-            .unwrap_or_else(|| "FILE".to_string());
+        let extension = if is_pending {
+            "UPLOADING...".to_string()
+        } else {
+            name.rsplit_once('.')
+                .map(|(_, ext)| ext.to_uppercase())
+                .filter(|ext| !ext.is_empty())
+                .unwrap_or_else(|| "FILE".to_string())
+        };
 
-        let actions = media_url.map(|url| {
+        let actions = (!is_pending).then_some(media_url).flatten().map(|url| {
             let open_url = url.clone();
             let download_url = url.clone();
             let save_name = name.clone();
@@ -109,7 +113,15 @@ impl ChatView {
                             .justify_center()
                             .rounded_lg()
                             .bg(primary_color.opacity(0.15))
-                            .child(svg().data(FILE_TEXT_SVG).size(px(22.0)).text_color(primary_color)),
+                            .child(if is_pending {
+                                Spinner::new().color(primary_color).into_any_element()
+                            } else {
+                                svg()
+                                    .data(FILE_TEXT_SVG)
+                                    .size(px(22.0))
+                                    .text_color(primary_color)
+                                    .into_any_element()
+                            }),
                     )
                     .child(
                         v_flex()

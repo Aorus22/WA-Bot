@@ -589,16 +589,30 @@ impl ChatView {
         cx.notify();
     }
 
-    pub fn send_quick_reply_text(&mut self, chat_id: String, text: String, cx: &mut Context<Self>) {
+    pub fn send_quick_reply_text(
+        &mut self,
+        chat_id: String,
+        reply_to_id: Option<String>,
+        text: String,
+        cx: &mut Context<Self>,
+    ) {
         let base_url = Self::compose_base_url(cx);
         cx.spawn(move |_this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let cx_handle = cx.clone();
             async move {
                 let client = HttpClient::new(&base_url);
-                let res = TOKIO_RT
-                    .spawn(async move { client.send_message(&chat_id, &text, &[]).await })
-                    .await;
-                if !matches!(res, Ok(Ok(_))) {
+                let ok = TOKIO_RT
+                    .spawn(async move {
+                        match reply_to_id.as_deref() {
+                            Some(id) if !id.is_empty() && !id.starts_with("temp-") => {
+                                client.reply_message(&chat_id, id, &text, &[]).await.is_ok()
+                            }
+                            _ => client.send_message(&chat_id, &text, &[]).await.is_ok(),
+                        }
+                    })
+                    .await
+                    .unwrap_or(false);
+                if !ok {
                     let _ = cx_handle.update(|cx: &mut App| {
                         toast::error("Gagal mengirim balasan cepat", cx);
                     });

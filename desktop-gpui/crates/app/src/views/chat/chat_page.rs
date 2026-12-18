@@ -217,7 +217,7 @@ pub struct ChatView {
     pub location_draft: LocationDraft,
     pub contact_draft: ContactDraft,
     pub interactive_draft: InteractiveDraft,
-    pub interactive_list_modal: Option<(String, String, Vec<wabot_backend_client::dto::InteractiveSectionMeta>)>,
+    pub interactive_list_modal: Option<(String, String, String, Vec<wabot_backend_client::dto::InteractiveSectionMeta>)>,
     pub sticker_picker: StickerPickerState,
     pub sticker_list_scroll: UniformListScrollHandle,
     // Focus handle shared by every dialog input; `active_compose_field` selects

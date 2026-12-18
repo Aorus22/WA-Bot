@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { cn } from "@/lib/utils"
 import type { Message } from "@/lib/api"
-import { FileText, MoreVertical, Reply, Edit3, Trash2, Download, ExternalLink, Bot, Mic, Forward, SmilePlus, Star, Pin, PinOff, Hourglass, Ban, Volume2 } from "lucide-react"
+import { FileText, MoreVertical, Reply, Edit3, Trash2, Download, ExternalLink, Bot, Mic, Forward, SmilePlus, Star, Pin, PinOff, Hourglass, Ban, Volume2, Loader2 } from "lucide-react"
 import { LazyMedia } from "@/components/LazyMedia"
 import { isMarkdownContent } from "./renderMd"
 import { WAAudioPlayer } from "./WAAudioPlayer"
@@ -378,8 +378,15 @@ export const ChatMessageItem = memo(({
 											type="video"
 											src={getMediaUrl(message.mediaUrl)}
 											className="w-full max-h-[360px] object-contain"
-											controls
+											controls={!isPending}
 										/>
+										{isPending && (
+											<div className="absolute inset-0 bg-black/40 flex items-center justify-center">
+												<div className="w-11 h-11 rounded-full bg-black/60 flex items-center justify-center">
+													<Loader2 className="h-5 w-5 text-white animate-spin" />
+												</div>
+											</div>
+										)}
 									</div>
 								)}
 								{!isPoll && !isLocation && !isContact && message.extra?.linkPreview && (
@@ -389,14 +396,22 @@ export const ChatMessageItem = memo(({
 							        <div className="mb-2 -mx-[14px] -mt-2 overflow-hidden relative z-10 w-[340px] max-w-[calc(100%+28px)] max-h-[360px] rounded-none bg-black/10 flex justify-center">
 							                <LazyMedia										src={getMediaUrl(message.mediaUrl)}
 										alt="Image"
-										className="block w-full h-auto max-h-[360px] object-contain object-center hover:scale-[1.02] transition-transform duration-500 cursor-zoom-in"
+										className={cn("block w-full h-auto max-h-[360px] object-contain object-center transition-transform duration-500", !isPending && "hover:scale-[1.02] cursor-zoom-in")}
 										containerClassName="w-full h-auto min-h-0 bg-transparent"
 										loading="lazy"
 										onClick={(e) => {
+											if (isPending) return
 											e.stopPropagation()
 											onImageClick(getMediaUrl(message.mediaUrl), e.currentTarget)
 										}}
 									/>
+									{isPending && (
+										<div className="absolute inset-0 bg-black/40 flex items-center justify-center">
+											<div className="w-11 h-11 rounded-full bg-black/60 flex items-center justify-center">
+												<Loader2 className="h-5 w-5 text-white animate-spin" />
+											</div>
+										</div>
+									)}
 								</div>
 							)}
 							{isVideo && isMedia && (
@@ -405,23 +420,31 @@ export const ChatMessageItem = memo(({
 							                        type="video"
 							                        src={getMediaUrl(message.mediaUrl)} 
 							                        className="w-full h-full object-contain" 
-							                        controls 
+							                        controls={!isPending} 
 							                />
+											{isPending && (
+												<div className="absolute inset-0 bg-black/40 flex items-center justify-center">
+													<div className="w-11 h-11 rounded-full bg-black/60 flex items-center justify-center">
+														<Loader2 className="h-5 w-5 text-white animate-spin" />
+													</div>
+												</div>
+											)}
 							        </div>
 							)}
 							                {isDocument && isMedia && (
 							                        <div className={cn("flex flex-col gap-2 p-2 bg-black/5 dark:bg-white/5 rounded-none relative z-10 min-w-[200px] sm:min-w-[240px] max-w-[65vw] sm:max-w-[320px] -mx-[14px] -mt-2")}>
 									<div className="flex items-center gap-3">
 										<div className="w-10 h-10 bg-primary/10 rounded-lg flex items-center justify-center flex-shrink-0">
-											<FileText className="h-6 w-6 text-primary" />
+											{isPending ? <Loader2 className="h-5 w-5 text-primary animate-spin" /> : <FileText className="h-6 w-6 text-primary" />}
 										</div>
 										<div className="flex-1 min-w-0">
 											<p className="text-xs font-bold truncate">{message.content || "Document"}</p>
 											<p className="text-[10px] opacity-60 uppercase font-medium">
-											        {message.content?.split('.').pop() || "File"}
+											        {isPending ? "Uploading..." : (message.content?.split('.').pop() || "File")}
 											</p>
 										</div>
 									</div>
+									{!isPending && (
 									<div className="flex gap-2 mt-1 pt-2 border-t border-black/5 dark:border-white/10">
 										<a
 											href={getMediaUrl(message.mediaUrl)}
@@ -444,16 +467,27 @@ export const ChatMessageItem = memo(({
 											Save As
 										</button>
 									</div>
+									)}
 								</div>
 							)}
 							{isAudio && isMedia && (
-								<WAAudioPlayer
-									src={getMediaUrl(message.mediaUrl)!}
-									isMe={isMe}
-									type={message.type}
-									messageId={message.id}
-									avatarUrl={getAvatarUrl(message.from)}
-								/>
+								isPending ? (
+									<div className={cn(
+										"flex items-center gap-2 py-1.5 pl-2.5 pr-3 -mx-[14px] -mt-2 rounded-full w-fit",
+										isMe ? "bg-primary/10 text-primary" : "bg-black/5 dark:bg-white/5 text-muted-foreground"
+									)}>
+										<Loader2 className="h-3.5 w-3.5 animate-spin" />
+										<span className="text-[11px] font-bold">Uploading...</span>
+									</div>
+								) : (
+									<WAAudioPlayer
+										src={getMediaUrl(message.mediaUrl)!}
+										isMe={isMe}
+										type={message.type}
+										messageId={message.id}
+										avatarUrl={getAvatarUrl(message.from)}
+									/>
+								)
 							)}
 							{isAudio && !isMedia && (
 								<div className={cn(

@@ -571,10 +571,52 @@ mod image_message_tests {
 /// Filled triangle for the play button on video previews.
 const PLAY_TRIANGLE_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path d="M8 5.5v13a1 1 0 0 0 1.5.86l10.5-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5z" fill="currentColor"/></svg>"#;
 
+/// Centered circular loading indicator overlaid on media bubbles while uploading.
+pub(crate) fn media_uploading_overlay() -> Div {
+    div()
+        .absolute()
+        .inset_0()
+        .bg(rgba(0x00000040))
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(
+            div()
+                .size(px(46.0))
+                .rounded_full()
+                .bg(rgba(0x00000080))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(Spinner::new().color(gpui::white())),
+        )
+}
+
 /// A video's preview: its thumbnail (or a dark tile while there is none) with
 /// WhatsApp's round play button in the middle.
 pub(crate) fn video_preview(id: impl Into<SharedString>, thumbnail: Option<String>, width: f32, height: f32) -> Div {
+    video_preview_with_loading(id, thumbnail, width, height, false)
+}
+
+/// Video preview that swaps the play triangle for a loading spinner while the
+/// outgoing video is still uploading.
+pub(crate) fn video_preview_with_loading(
+    id: impl Into<SharedString>,
+    thumbnail: Option<String>,
+    width: f32,
+    height: f32,
+    is_uploading: bool,
+) -> Div {
     let id: SharedString = id.into();
+    let center_badge = if is_uploading {
+        Spinner::new().color(gpui::white()).into_any_element()
+    } else {
+        svg()
+            .data(PLAY_TRIANGLE_SVG)
+            .size(px(22.0))
+            .text_color(rgb(0xffffff))
+            .into_any_element()
+    };
     div()
         .w(px(width))
         .h(px(height))
@@ -604,7 +646,7 @@ pub(crate) fn video_preview(id: impl Into<SharedString>, thumbnail: Option<Strin
                         .flex()
                         .items_center()
                         .justify_center()
-                        .child(svg().data(PLAY_TRIANGLE_SVG).size(px(22.0)).text_color(rgb(0xffffff))),
+                        .child(center_badge),
                 ),
         )
 }
