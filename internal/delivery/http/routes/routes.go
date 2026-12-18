@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/gorilla/mux"
@@ -18,12 +19,13 @@ import (
 )
 
 type Router struct {
-	muxRouter *mux.Router
-	handler   *handlers.Handler
-	storage   repository.StorageRepository
-	wsHandler http.HandlerFunc
-	qrHandler http.HandlerFunc
-	callMedia http.HandlerFunc
+	muxRouter   *mux.Router
+	handler     *handlers.Handler
+	chatHandler *handlers.ChatHandler
+	storage     repository.StorageRepository
+	wsHandler   http.HandlerFunc
+	qrHandler   http.HandlerFunc
+	callMedia   http.HandlerFunc
 }
 
 func NewRouter(h *handlers.Handler, storage repository.StorageRepository) *Router {
@@ -51,6 +53,7 @@ func (r *Router) SetCallMediaHandler(handler http.HandlerFunc) {
 func (r *Router) RegisterRoutes() *mux.Router {
 	messageHandler := handlers.NewMessageHandler(r.handler)
 	chatHandler := handlers.NewChatHandler(r.handler)
+	r.chatHandler = chatHandler
 	historySyncHandler := handlers.NewHistorySyncHandler(r.handler)
 	historyMediaHandler := handlers.NewHistoryMediaHandler(r.handler)
 	storageUsageHandler := handlers.NewStorageUsageHandler(r.handler)
@@ -272,6 +275,14 @@ func (r *Router) RegisterRoutes() *mux.Router {
 	return r.muxRouter
 }
 
+func parseOnDemandMediaKey(key string) (chatID, messageID string, ok bool) {
+	parts := strings.Split(strings.Trim(key, "/"), "/")
+	if len(parts) == 5 && parts[0] == "chats" && parts[2] == "messages" && parts[4] == "media" && parts[1] != "" && parts[3] != "" {
+		return parts[1], parts[3], true
+	}
+	return "", "", false
+}
+
 func (r *Router) handlePublicMediaFile(w http.ResponseWriter, req *http.Request) {
 	q := req.URL.Query()
 	key, ok := media.VerifySignedMedia(req.URL.Path, q.Get("exp"), q.Get("sig"), time.Now())
@@ -280,6 +291,10 @@ func (r *Router) handlePublicMediaFile(w http.ResponseWriter, req *http.Request)
 		return
 	}
 	w.Header().Set("Cache-Control", "private, max-age=60")
+	if chatID, messageID, isOnDemand := parseOnDemandMediaKey(key); isOnDemand && r.chatHandler != nil {
+		r.chatHandler.ServeHistoricalMedia(w, req, chatID, messageID)
+		return
+	}
 	r.storage.ServeMedia(w, req, key)
 }
 

@@ -215,10 +215,12 @@ func (ch *ChatHandler) commitChatState(w http.ResponseWriter, state repository.C
 }
 
 func (ch *ChatHandler) GetHistoricalMedia(w http.ResponseWriter, r *http.Request) {
-	messageID := mux.Vars(r)["messageId"]
-	chatID := mux.Vars(r)["id"]
+	ch.ServeHistoricalMedia(w, r, mux.Vars(r)["id"], mux.Vars(r)["messageId"])
+}
+
+func (ch *ChatHandler) ServeHistoricalMedia(w http.ResponseWriter, r *http.Request, chatID, messageID string) {
 	raw, cachedURL, err := ch.handler.msgRepo.GetRawMessage(messageID)
-	if err != nil || len(raw) == 0 {
+	if err != nil {
 		ch.handler.sendError(w, http.StatusGone, "historical media is no longer available")
 		return
 	}
@@ -232,6 +234,10 @@ func (ch *ChatHandler) GetHistoricalMedia(w http.ResponseWriter, r *http.Request
 		if err := ch.serveStoredMedia(w, r, cachedURL, ""); err == nil {
 			return
 		}
+	}
+	if len(raw) == 0 {
+		ch.handler.sendError(w, http.StatusGone, "historical media is no longer available")
+		return
 	}
 
 	var webMsg waWeb.WebMessageInfo
@@ -270,11 +276,17 @@ func (ch *ChatHandler) GetHistoricalMedia(w http.ResponseWriter, r *http.Request
 	}
 	mediaURL := "/media/" + cacheName
 	_ = ch.handler.msgRepo.UpdateHistoricalMediaURL(messageID, mediaURL)
-	w.Header().Set("Content-Type", mimeType)
 	if fileName != "" {
 		w.Header().Set("Content-Disposition", fmt.Sprintf("inline; filename=%q", filepath.Base(fileName)))
 	}
-	_, _ = w.Write(data)
+	if ch.handler.storage.Exists(cacheName) {
+		ch.handler.storage.ServeMedia(w, r, cacheName)
+		return
+	}
+	w.Header().Set("Content-Type", mimeType)
+	if r.Method != http.MethodHead {
+		_, _ = w.Write(data)
+	}
 }
 
 func (ch *ChatHandler) GetHistoricalStickerAudio(w http.ResponseWriter, r *http.Request) {
