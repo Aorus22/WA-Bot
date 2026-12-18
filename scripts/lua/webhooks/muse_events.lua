@@ -61,6 +61,38 @@ if ev == "message.created" then
     response = { status = 200, ok = true, skipped = "empty content" }
     return
   end
+
+  local is_group = target:match("@g%.us$") ~= nil
+  local cmd_prefix = is_group and "@your-bot muse" or "muse"
+
+  local buttons = {}
+  if type(body.widgets) == "table" then
+    for _, w in ipairs(body.widgets) do
+      if type(w) == "table" and type(w.options) == "table" then
+        for _, opt in ipairs(w.options) do
+          local opt_text = trim_text(opt)
+          if opt_text ~= "" and #buttons < 3 then
+            table.insert(buttons, {
+              id = cmd_prefix .. " " .. opt_text,
+              text = trim_text(opt_text, 48),
+            })
+          end
+        end
+      end
+    end
+  end
+
+  if #buttons > 0 then
+    local berr = send_buttons(target, content, buttons, "Muse Pilihan")
+    if not berr then
+      response = { status = 200, ok = true, delivered_to = target, fallback = false, interactive = true, buttons = #buttons }
+      return
+    end
+    send_text(target, content)
+    response = { status = 200, ok = true, delivered_to = target, fallback = false, button_error = tostring(berr) }
+    return
+  end
+
   send_text(target, content)
   response = { status = 200, ok = true, delivered_to = target, fallback = false }
   return
