@@ -1848,7 +1848,10 @@ func (h *WhatsAppEventHandler) processCommand(ctx context.Context, evt *events.M
 
 	// Check Lua Triggers
 	if h.luaService != nil {
-		if matched, err := h.luaService.ExecuteTriggers(ctx, msg); err == nil && matched {
+		matched, err := h.luaService.ExecuteTriggers(ctx, msg)
+		if err != nil {
+			fmt.Printf("[LUA] Failed to execute triggers for chat=%s msg=%s: %v\n", chatID, evt.Info.ID, err)
+		} else if matched {
 			fmt.Printf("[LUA] Lua Trigger Matched for: %s\n", messageText)
 			return
 		}

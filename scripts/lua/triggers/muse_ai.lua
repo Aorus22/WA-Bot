@@ -1,5 +1,5 @@
 -- Trigger: Muse AI
--- Pattern: (?i)^(@(?:your-bot|YOUR_BOT_NUMBER|YOUR_BOT_LID)\s+)?muse(?:\s+([\s\S]*))?$
+-- Pattern: (?i)^(@(?:your-bot|YOUR_BOT_NUMBER|YOUR_BOT_LID)\s+)?muse(?:\s+([\s\S]*))?$|^(✅ Approve|❌ Deny)$
 -- Priority: 10
 -- Description: Grup: wajib tag (@your-bot muse <prompt>). Private chat: langsung muse <prompt>. Lanjut thread per chat via SQLite (muse reset/new untuk reset), edit bubble status, & kirim gambar otomatis.
 
@@ -12,6 +12,16 @@ local MAX_CAPTION_LEN = 950
 local WA_PORT = ((os and os.getenv and os.getenv("PORT")) or "3090"):gsub("^:+", "")
 local WA_SECRET = (os and os.getenv and os.getenv("API_SECRET")) or ""
 local WA_API = "http://127.0.0.1:" .. tostring(WA_PORT) .. "/api"
+
+-- WhatsApp can send the visible button label as a quoted text reply.
+if matches[3] and matches[3] ~= "" then
+  local q = msg.quoted
+  if not q or q.sender ~= "me" or not (q.content or ""):find("^🔐 %*Pending Approval Muse%*") then
+    return
+  end
+  matches[1] = "@bot"
+  matches[2] = matches[3] == "✅ Approve" and "approve" or "deny"
+end
 
 local tag = (matches[1] or ""):gsub("^%s+", ""):gsub("%s+$", "")
 if msg.is_group and tag == "" then
