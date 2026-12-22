@@ -18,15 +18,23 @@ type GroupParticipantInfo struct {
 // GroupCache mirrors a whatsmeow GroupInfo for serving member lists and
 // settings without hitting the WhatsApp servers on every render.
 type GroupCache struct {
-	JID              string                 `json:"jid"`
-	Name             string                 `json:"name"`
-	Description      string                 `json:"description,omitempty"`
-	Owner            string                 `json:"owner,omitempty"`
-	Locked           bool                   `json:"locked"`
-	Announce         bool                   `json:"announce"`
-	JoinApproval     bool                   `json:"joinApproval"`
-	MemberAddMode    string                 `json:"memberAddMode,omitempty"`
-	OwnRole          string                 `json:"ownRole"` // "superadmin" | "admin" | "member" | ""
+	JID           string `json:"jid"`
+	Name          string `json:"name"`
+	Description   string `json:"description,omitempty"`
+	Owner         string `json:"owner,omitempty"`
+	Locked        bool   `json:"locked"`
+	Announce      bool   `json:"announce"`
+	JoinApproval  bool   `json:"joinApproval"`
+	MemberAddMode string `json:"memberAddMode,omitempty"`
+	OwnRole       string `json:"ownRole"` // "superadmin" | "admin" | "member" | ""
+	// IsCommunity marks a community itself (the parent of its groups). It has
+	// no messages of its own: posts go to its announcement group.
+	IsCommunity bool `json:"isCommunity,omitempty"`
+	// IsAnnouncement marks the announcement group WhatsApp creates with every
+	// community.
+	IsAnnouncement bool `json:"isAnnouncement,omitempty"`
+	// CommunityJID is the community this group is linked to, "" when none.
+	CommunityJID     string                 `json:"communityJid,omitempty"`
 	ParticipantCount int                    `json:"participantCount"`
 	Participants     []GroupParticipantInfo `json:"participants"`
 	UpdatedAt        int64                  `json:"updatedAt"`
@@ -48,7 +56,13 @@ func (s *MessageStore) initGroupTables() error {
 			updated_at INTEGER
 		)
 	`)
-	return err
+	if err != nil {
+		return err
+	}
+	_, _ = s.db.Exec("ALTER TABLE group_cache ADD COLUMN is_community INTEGER DEFAULT 0")
+	_, _ = s.db.Exec("ALTER TABLE group_cache ADD COLUMN is_announcement INTEGER DEFAULT 0")
+	_, _ = s.db.Exec("ALTER TABLE group_cache ADD COLUMN community_jid TEXT DEFAULT ''")
+	return nil
 }
 
 // SaveGroupCache stores the latest group snapshot, resolving participant
@@ -57,10 +71,10 @@ func (s *MessageStore) SaveGroupCache(g *GroupCache) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if err := s.initGroupTables(); err != nil {
-		return err
-	}
+	return s.saveGroupCacheLocked(g)
+}
 
+func (s *MessageStore) saveGroupCacheLocked(g *GroupCache) error {
 	participants := g.Participants
 	if participants == nil {
 		participants = []GroupParticipantInfo{}
@@ -89,11 +103,12 @@ func (s *MessageStore) SaveGroupCache(g *GroupCache) error {
 	}
 
 	_, err = s.db.Exec(`
-		INSERT OR REPLACE INTO group_cache (jid, name, description, owner, locked, announce, join_approval, member_add_mode, own_role, participants, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT OR REPLACE INTO group_cache (jid, name, description, owner, locked, announce, join_approval, member_add_mode, own_role, participants, updated_at, is_community, is_announcement, community_jid)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`, g.JID, g.Name, g.Description, g.Owner,
 		boolInt(g.Locked), boolInt(g.Announce), boolInt(g.JoinApproval),
-		g.MemberAddMode, g.OwnRole, string(raw), time.Now().UnixMilli())
+		g.MemberAddMode, g.OwnRole, string(raw), time.Now().UnixMilli(),
+		boolInt(g.IsCommunity), boolInt(g.IsAnnouncement), g.CommunityJID)
 	if err != nil {
 		return err
 	}
@@ -110,23 +125,31 @@ func (s *MessageStore) GetGroupCache(jid string) (*GroupCache, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
-	if err := s.initGroupTables(); err != nil {
-		return nil, err
-	}
-
-	var g GroupCache
-	var locked, announce, approval int
-	var raw string
-	err := s.db.QueryRow(`
-		SELECT jid, ifnull(name,''), ifnull(description,''), ifnull(owner,''), locked, announce, join_approval, ifnull(member_add_mode,''), ifnull(own_role,''), participants, ifnull(updated_at,0)
-		FROM group_cache WHERE jid = ?
-	`, jid).Scan(&g.JID, &g.Name, &g.Description, &g.Owner, &locked, &announce, &approval, &g.MemberAddMode, &g.OwnRole, &raw, &g.UpdatedAt)
+	g, err := scanGroupCache(s.db.QueryRow(groupCacheSelect+" WHERE jid = ?", jid))
 	if err != nil {
 		if err == sql.ErrNoRows {
 			return nil, fmt.Errorf("group cache miss for %s", jid)
 		}
 		return nil, err
 	}
+	return g, nil
+}
+
+const groupCacheSelect = `
+	SELECT jid, ifnull(name,''), ifnull(description,''), ifnull(owner,''), locked, announce, join_approval, ifnull(member_add_mode,''), ifnull(own_role,''), participants, ifnull(updated_at,0),
+	       ifnull(is_community,0), ifnull(is_announcement,0), ifnull(community_jid,'')
+	FROM group_cache`
+
+func scanGroupCache(row interface{ Scan(...any) error }) (*GroupCache, error) {
+	var g GroupCache
+	var locked, announce, approval, community, announcement int
+	var raw string
+	if err := row.Scan(&g.JID, &g.Name, &g.Description, &g.Owner, &locked, &announce, &approval, &g.MemberAddMode, &g.OwnRole, &raw, &g.UpdatedAt,
+		&community, &announcement, &g.CommunityJID); err != nil {
+		return nil, err
+	}
+	g.IsCommunity = community == 1
+	g.IsAnnouncement = announcement == 1
 	g.Locked = locked == 1
 	g.Announce = announce == 1
 	g.JoinApproval = approval == 1

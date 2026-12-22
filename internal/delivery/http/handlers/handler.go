@@ -386,6 +386,14 @@ func (h *Handler) ChatDisappearingSecs(chatID string) uint32 {
 	return h.msgRepo.GetChatDisappearing(chatID)
 }
 
+// GroupKind tells the WhatsApp client how a group relates to a community.
+func (h *Handler) GroupKind(jid string) repository.GroupKind {
+	if h.msgRepo == nil {
+		return repository.GroupKind{}
+	}
+	return h.msgRepo.GetGroupKind(jid)
+}
+
 type wsHub interface {
 	BroadcastMessage(msgType string, payload interface{})
 	SendMessageToUser(userID string, msgType string, payload interface{})
@@ -394,6 +402,10 @@ type wsHub interface {
 
 func (h *Handler) SaveAndBroadcastMessage(msg *repository.Message) {
 	if h.msgRepo != nil {
+		if msg.From == "me" {
+			// A post to a community lands in its announcement group.
+			msg.ChatID = h.msgRepo.AnnouncementTarget(msg.ChatID)
+		}
 		// Serialize existence checks and inserts so the WhatsApp event echo and
 		// the send request cannot both broadcast the same message ID.
 		h.messageWriteMu.Lock()

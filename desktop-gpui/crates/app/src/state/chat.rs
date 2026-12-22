@@ -94,6 +94,9 @@ pub struct ChatStore {
     /// Chats whose pinned messages changed (`chat_pins_changed`); the open
     /// chat's view takes its entry and refetches the pins.
     pub pins_stale: HashSet<String>,
+    /// Groups and communities whose settings or members changed since the view
+    /// last looked.
+    pub groups_stale: HashSet<String>,
     /// Bumped when a message is starred or unstarred elsewhere, so an open
     /// starred-messages list reloads.
     pub starred_version: u64,
@@ -134,6 +137,8 @@ impl ChatStore {
 
             // Preserve unread unless updated explicitly (if unread == 0 and existing > 0, check if we keep existing)
             // Web parity: if unread is provided, merge. If not explicitly changed, preserve existing.
+            // A chat built from an event knows nothing of its community; keep what the list said.
+            let knows_community = !chat.community_jid.is_empty() || chat.read_only;
             let merged = Chat {
                 id: chat.id.clone(),
                 name: if !chat.name.is_empty() { chat.name } else { existing.name.clone() },
@@ -152,6 +157,10 @@ impl ChatStore {
                 mute_mode: chat.mute_mode,
                 muted_until: chat.muted_until.or(existing.muted_until),
                 disappearing_secs: chat.disappearing_secs,
+                community_jid: if knows_community { chat.community_jid } else { existing.community_jid.clone() },
+                community_name: if knows_community { chat.community_name } else { existing.community_name.clone() },
+                is_announcement: if knows_community { chat.is_announcement } else { existing.is_announcement },
+                read_only: if knows_community { chat.read_only } else { existing.read_only },
             };
 
             if last_changed {
@@ -186,6 +195,11 @@ impl ChatStore {
     /// Chats whose pins changed since the last call (drained).
     pub fn take_stale_pins(&mut self) -> Vec<String> {
         self.pins_stale.drain().collect()
+    }
+
+    /// Groups that changed since the last call (drained).
+    pub fn take_stale_groups(&mut self) -> Vec<String> {
+        self.groups_stale.drain().collect()
     }
 
     pub fn invalidate_messages(&mut self) {
@@ -468,6 +482,19 @@ impl ChatStore {
                 self.pins_stale.insert(chat_id.clone());
                 true
             }
+            WsEvent::GroupUpdated { chat_id, group } => {
+                if let Some(group) = group {
+                    if let Some(chat) = self.chats.iter_mut().find(|c| c.id == *chat_id) {
+                        if !group.name.is_empty() {
+                            chat.name = group.name.clone();
+                        }
+                        chat.read_only = group.announce && !group.is_admin();
+                        self.chats_version = self.chats_version.wrapping_add(1);
+                    }
+                }
+                self.groups_stale.insert(chat_id.clone());
+                true
+            }
             // A fresh login brings the chats along; the view loads them next render.
             WsEvent::AuthSuccess { .. } => {
                 self.chats_stale = true;
@@ -548,6 +575,10 @@ impl ChatStore {
                         mute_mode: "off".to_string(),
                         muted_until: None,
                         disappearing_secs: 0,
+                        community_jid: String::new(),
+                        community_name: String::new(),
+                        is_announcement: false,
+                        read_only: false,
                     };
                     self.chats.insert(0, new_chat);
                 }
@@ -713,6 +744,10 @@ mod tests {
             last_time: 0, last_message_id: String::new(), last_message_status: String::new(), last_message_from_me: false,
             unread: 0, has_unread_mention: false, is_active: true, is_group: false,
             archived: false, pinned_at: None, mute_mode: "off".into(), muted_until: None, disappearing_secs: 0,
+            community_jid: String::new(),
+            community_name: String::new(),
+            is_announcement: false,
+            read_only: false,
         };
         store.set_chats(vec![chat.clone()]);
 
@@ -853,6 +888,10 @@ mod tests {
             mute_mode: "off".to_string(),
             muted_until: None,
             disappearing_secs: 0,
+            community_jid: String::new(),
+            community_name: String::new(),
+            is_announcement: false,
+            read_only: false,
         };
         let c2 = Chat {
             id: "chat-2".to_string(),
@@ -872,6 +911,10 @@ mod tests {
             mute_mode: "off".to_string(),
             muted_until: None,
             disappearing_secs: 0,
+            community_jid: String::new(),
+            community_name: String::new(),
+            is_announcement: false,
+            read_only: false,
         };
         store.set_chats(vec![c2, c1]);
         assert_eq!(store.chats[0].id, "chat-2");
@@ -896,6 +939,10 @@ mod tests {
             mute_mode: "off".to_string(),
             muted_until: None,
             disappearing_secs: 0,
+            community_jid: String::new(),
+            community_name: String::new(),
+            is_announcement: false,
+            read_only: false,
         };
         store.upsert_chat(c1_updated);
         assert_eq!(store.chats[0].id, "chat-1");
@@ -1048,6 +1095,25 @@ mod tests {
         store.handle_ws_event(&WsEvent::ChatPinsChanged { chat_id: "g@g.us".into() });
         assert_eq!(store.take_stale_pins(), vec!["g@g.us".to_string()]);
         assert!(store.take_stale_pins().is_empty());
+    }
+
+    #[test]
+    fn a_group_update_renames_the_chat_and_locks_it_for_members() {
+        let mut store = store_with_chat("g@g.us", 0);
+        let group = |role: &str| {
+            Some(Box::new(
+                serde_json::from_value(serde_json::json!({
+                    "jid": "g@g.us", "name": "New name", "announce": true, "ownRole": role,
+                }))
+                .unwrap(),
+            ))
+        };
+        store.handle_ws_event(&WsEvent::GroupUpdated { chat_id: "g@g.us".into(), group: group("member") });
+        assert_eq!(store.chats[0].name, "New name");
+        assert!(store.chats[0].read_only);
+        store.handle_ws_event(&WsEvent::GroupUpdated { chat_id: "g@g.us".into(), group: group("admin") });
+        assert!(!store.chats[0].read_only);
+        assert_eq!(store.take_stale_groups(), vec!["g@g.us".to_string()]);
     }
 
     #[test]

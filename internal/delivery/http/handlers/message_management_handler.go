@@ -160,7 +160,7 @@ func (mh *MessageManagementHandler) ReplyMessage(w http.ResponseWriter, r *http.
 
 	participant := ""
 	if mh.handler.msgRepo != nil {
-		if original, err := mh.handler.msgRepo.GetMessageByID(msgID); err == nil && original.ChatID == chatID {
+		if original, err := mh.handler.msgRepo.GetMessageByID(msgID); err == nil && original.ChatID == mh.handler.msgRepo.AnnouncementTarget(chatID) {
 			participant = original.From
 		}
 	}

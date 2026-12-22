@@ -169,6 +169,10 @@ pub struct DesktopSettings {
     #[serde(default)]
     pub backup_folder: Option<String>,
 
+    /// Communities whose groups are folded away in the chat list.
+    #[serde(default)]
+    pub collapsed_communities: Vec<String>,
+
     #[serde(skip)]
     pub custom_base: Option<PathBuf>,
 }
@@ -192,6 +196,7 @@ impl Default for DesktopSettings {
             notifications_enabled: default_notifications_enabled(),
             format_messages: default_format_messages(),
             backup_folder: None,
+            collapsed_communities: Vec::new(),
             custom_base: None,
         }
     }

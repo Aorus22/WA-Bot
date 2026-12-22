@@ -143,9 +143,33 @@ impl ChatView {
         }
     }
 
-    pub(crate) fn compose_placeholder(&self) -> &'static str {
+    /// The open chat, if it takes messages from admins only and this account is not one.
+    pub(crate) fn read_only_chat<'a>(&self, cx: &'a App) -> Option<&'a Chat> {
+        let id = self.selected_chat_id.as_ref()?;
+        if !cx.has_global::<ChatStore>() {
+            return None;
+        }
+        ChatStore::global(cx).chats.iter().find(|chat| chat.id == *id && chat.read_only)
+    }
+
+    /// What replaces the composer when nothing can be sent. Announcement groups
+    /// still take comments, which are replies to a post.
+    pub(crate) fn composer_notice(&self, cx: &App) -> Option<&'static str> {
+        let chat = self.read_only_chat(cx)?;
+        if self.editing_message.is_some() || (chat.is_announcement && self.reply_to.is_some()) {
+            None
+        } else if chat.is_announcement {
+            Some("Only admins can send messages. Reply to a message to comment on it.")
+        } else {
+            Some("Only admins can send messages.")
+        }
+    }
+
+    pub(crate) fn compose_placeholder(&self, cx: &App) -> &'static str {
         if self.editing_message.is_some() {
             "Edit message..."
+        } else if self.reply_to.is_some() && self.read_only_chat(cx).is_some() {
+            "Write a comment..."
         } else if self.reply_to.is_some() {
             "Type reply..."
         } else if self.is_md_mode {
@@ -251,7 +275,7 @@ impl ChatView {
 
     pub(crate) fn set_compose_text(&mut self, value: impl Into<String>, window: &mut Window, cx: &mut Context<Self>) {
         let value = value.into();
-        let placeholder = self.compose_placeholder();
+        let placeholder = self.compose_placeholder(cx);
         self.compose_text = value.clone();
 
         if let Some(input) = self.compose_input.clone() {
@@ -272,7 +296,7 @@ impl ChatView {
     }
 
     pub(crate) fn update_compose_placeholder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let placeholder = self.compose_placeholder();
+        let placeholder = self.compose_placeholder(cx);
         if let Some(input) = self.compose_input.clone() {
             input.update(cx, |state, cx| state.set_placeholder(placeholder, window, cx));
         }

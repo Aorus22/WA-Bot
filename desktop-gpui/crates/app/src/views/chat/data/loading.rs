@@ -109,6 +109,7 @@ impl ChatView {
         self.select_mode = false;
         self.selected_messages.clear();
         self.info_confirm_exit = false;
+        self.group_settings.reset();
         self.reply_to = None;
         self.editing_message = None;
         self.pending_attachments.clear();
@@ -650,6 +651,9 @@ impl ChatView {
                         view.update(cx, |this, cx| {
                             if let Ok(Ok(info)) = result {
                                 this.group_info = Some(info);
+                                if this.is_info_sheet_open {
+                                    this.load_join_requests(cx);
+                                }
                             }
                             this.is_loading_info_members = false;
                             cx.notify();

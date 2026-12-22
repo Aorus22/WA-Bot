@@ -110,11 +110,21 @@ impl ChatView {
                                     })
                                     .child(svg().data(USERS_SVG).size(px(18.0)).text_color(muted_text))
                                     .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| {
-                                        this.is_new_group_open = true;
-                                        if let Some(field) = this.new_group_field.clone() {
-                                            field.focus(window, cx);
-                                        }
-                                        cx.notify();
+                                        this.open_new_group(None, window, cx);
+                                    })),
+                            )
+                            // New Community Button
+                            .child(
+                                div()
+                                    .id("btn-new-community")
+                                    .cursor_pointer()
+                                    .p_2()
+                                    .rounded(radius_button)
+                                    .hover(|s| s.bg(theme.muted.opacity(0.65)))
+                                    .tooltip(move |window, cx| Tooltip::new("New community").build(window, cx))
+                                    .child(svg().data(NETWORK_SVG).size(px(18.0)).text_color(muted_text))
+                                    .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| {
+                                        this.open_new_community(window, cx);
                                     })),
                             )
                             // Three-dot menu: starred, join via link, mark all read, log out

@@ -76,6 +76,7 @@ func (r *Router) RegisterRoutes() *mux.Router {
 	extCallHandler := handlers.NewExternalCallHandler(r.handler)
 
 	groupHandler := handlers.NewGroupHandler(r.handler)
+	communityHandler := handlers.NewCommunityHandler(groupHandler)
 	statusHandler := handlers.NewStatusHandler(r.handler)
 	channelHandler := handlers.NewChannelHandler(r.handler)
 
@@ -157,6 +158,15 @@ func (r *Router) RegisterRoutes() *mux.Router {
 	api.HandleFunc("/groups/{id}/join-requests", groupHandler.JoinRequests).Methods("GET")
 	api.HandleFunc("/groups/{id}/join-requests", groupHandler.UpdateJoinRequests).Methods("POST", "OPTIONS")
 	api.HandleFunc("/groups/{id}/leave", groupHandler.LeaveGroup).Methods("POST", "OPTIONS")
+
+	// Communities. A community is a group as well: rename it, or change its
+	// description or photo, through /groups/{id}.
+	api.HandleFunc("/communities", communityHandler.ListCommunities).Methods("GET")
+	api.HandleFunc("/communities", communityHandler.CreateCommunity).Methods("POST", "OPTIONS")
+	api.HandleFunc("/communities/{id}", communityHandler.GetCommunity).Methods("GET")
+	api.HandleFunc("/communities/{id}/participants", communityHandler.CommunityParticipants).Methods("GET")
+	api.HandleFunc("/communities/{id}/groups", communityHandler.AddGroup).Methods("POST", "OPTIONS")
+	api.HandleFunc("/communities/{id}/groups/{groupId}", communityHandler.RemoveGroup).Methods("DELETE", "OPTIONS")
 
 	api.HandleFunc("/stickers/favorites", stickerHandler.GetFavoritesDeduped).Methods("GET")
 	api.HandleFunc("/stickers/recent", stickerHandler.GetRecentDeduped).Methods("GET")

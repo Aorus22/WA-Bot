@@ -144,6 +144,10 @@ impl ChatView {
             toast::info("Selesaikan edit pesan sebelum melampirkan file", cx);
             return;
         }
+        if self.read_only_chat(cx).is_some() {
+            toast::error("Only admins can send messages.", cx);
+            return;
+        }
 
         let dropped_files: Vec<_> = paths
             .paths()
@@ -987,6 +991,10 @@ impl ChatView {
 
     /// Send current message in compose bar (supports regular send, reply, and edit)
     pub fn send_current_message(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(notice) = self.composer_notice(cx) {
+            toast::error(notice, cx);
+            return;
+        }
         let text = self.compose_text.trim().to_string();
         if !self.pending_attachments.is_empty() && self.editing_message.is_none() {
             self.send_pending_attachments(window, cx);

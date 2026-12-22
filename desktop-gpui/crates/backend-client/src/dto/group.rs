@@ -32,6 +32,18 @@ pub struct GroupCache {
     pub participants: Vec<GroupParticipantInfo>,
     #[serde(default)]
     pub updated_at: i64,
+    #[serde(default)]
+    pub is_community: bool,
+    #[serde(default)]
+    pub is_announcement: bool,
+    #[serde(default)]
+    pub community_jid: String,
+}
+
+impl GroupCache {
+    pub fn is_admin(&self) -> bool {
+        matches!(self.own_role.as_str(), "admin" | "superadmin")
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

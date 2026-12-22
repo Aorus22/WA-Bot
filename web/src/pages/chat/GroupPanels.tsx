@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import {
 	Dialog,
 	DialogContent,
@@ -12,10 +12,187 @@ import { BoxedList } from "@/components/ui/boxed-list"
 import { Input } from "@/components/ui/input"
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
 import { Switch } from "@/components/ui/switch"
-import { api, type Chat, type GroupCache, type GroupParticipantInfo } from "@/lib/api"
+import { Textarea } from "@/components/ui/textarea"
+import { api, type Chat, type Community, type GroupCache, type GroupParticipantInfo, type NamedMember } from "@/lib/api"
 import { useChatStore } from "@/stores/chatStore"
 import { toast } from "sonner"
-import { Copy, RefreshCw, ShieldCheck, UserMinus, Shield, ShieldOff, LogOut, Loader2, Users, Link as LinkIcon } from "lucide-react"
+import { Camera, Check, Copy, Pencil, RefreshCw, ShieldCheck, UserMinus, UserPlus, Shield, ShieldOff, LogOut, Loader2, Users, X, Link as LinkIcon } from "lucide-react"
+
+/** Name, description and photo of a group or community, editable by those who may. */
+export function GroupDetailsEditor({ id, name, description, editable, onSaved }: {
+	id: string
+	name: string
+	description?: string
+	editable: boolean
+	onSaved: (group: GroupCache) => void
+}) {
+	const [editing, setEditing] = useState(false)
+	const [draftName, setDraftName] = useState(name)
+	const [draftDescription, setDraftDescription] = useState(description || "")
+	const [saving, setSaving] = useState(false)
+	const photoRef = useRef<HTMLInputElement>(null)
+
+	const run = async (task: () => Promise<GroupCache>, done: string) => {
+		setSaving(true)
+		try {
+			onSaved(await task())
+			toast.success(done)
+			setEditing(false)
+		} catch (err: any) {
+			toast.error("Failed to update group: " + err.message)
+		} finally {
+			setSaving(false)
+		}
+	}
+
+	const save = () => {
+		if (!draftName.trim()) {
+			toast.error("Name is required")
+			return
+		}
+		run(() => api.updateGroup(id, {
+			...(draftName.trim() !== name ? { name: draftName.trim() } : {}),
+			...(draftDescription.trim() !== (description || "") ? { description: draftDescription.trim() } : {}),
+		}), "Changes saved")
+	}
+
+	if (editing) {
+		return (
+			<div className="space-y-2">
+				<Input value={draftName} onChange={(e) => setDraftName(e.target.value)} placeholder="Name" autoFocus />
+				<Textarea value={draftDescription} onChange={(e) => setDraftDescription(e.target.value)} placeholder="Description" rows={3} />
+				<div className="flex justify-end gap-2">
+					<Button variant="outline" size="sm" onClick={() => setEditing(false)}>Cancel</Button>
+					<Button size="sm" onClick={save} disabled={saving}>Save</Button>
+				</div>
+			</div>
+		)
+	}
+	if (!editable && !description) return null
+	return (
+		<div className="space-y-2">
+			{description && <p className="text-sm text-muted-foreground whitespace-pre-wrap">{description}</p>}
+			{editable && (
+				<div className="flex gap-2">
+					<Button
+						variant="outline"
+						size="sm"
+						className="flex-1"
+						onClick={() => {
+							setDraftName(name)
+							setDraftDescription(description || "")
+							setEditing(true)
+						}}
+					>
+						<Pencil className="h-3.5 w-3.5" /> Edit name & description
+					</Button>
+					<Button variant="outline" size="sm" title="Change photo" disabled={saving} onClick={() => photoRef.current?.click()}>
+						<Camera className="h-3.5 w-3.5" />
+					</Button>
+					<input
+						ref={photoRef}
+						type="file"
+						accept="image/*"
+						className="hidden"
+						onChange={(e) => {
+							const file = e.target.files?.[0]
+							e.target.value = ""
+							if (file) run(() => api.setGroupPhoto(id, file), "Photo updated")
+						}}
+					/>
+				</div>
+			)}
+		</div>
+	)
+}
+
+/** Copy and, for admins, revoke the invite link of a group or community. */
+export function InviteLinkButtons({ id, isAdmin }: { id: string; isAdmin: boolean }) {
+	const copyLink = async () => {
+		try {
+			const { link } = await api.getGroupInviteLink(id)
+			await navigator.clipboard.writeText(link)
+			toast.success("Invite link copied")
+		} catch (err: any) {
+			toast.error("Failed to fetch invite link: " + err.message)
+		}
+	}
+
+	const resetLink = async () => {
+		try {
+			await api.getGroupInviteLink(id, true)
+			toast.success("Previous link revoked")
+		} catch (err: any) {
+			toast.error("Failed to reset link: " + err.message)
+		}
+	}
+
+	return (
+		<div className="flex gap-2">
+			<Button variant="outline" size="sm" className="flex-1" onClick={copyLink}>
+				<Copy className="h-3.5 w-3.5" /> Copy invite link
+			</Button>
+			{isAdmin && (
+				<Button variant="outline" size="sm" onClick={resetLink} title="Revoke & regenerate">
+					<RefreshCw className="h-3.5 w-3.5" />
+				</Button>
+			)}
+		</div>
+	)
+}
+
+/** People waiting for an admin to let them in; hidden while there are none. */
+function JoinRequests({ groupId, onApproved }: { groupId: string; onApproved: () => void }) {
+	const [requests, setRequests] = useState<NamedMember[]>([])
+	const [busy, setBusy] = useState(false)
+
+	useEffect(() => {
+		let active = true
+		setRequests([])
+		api.getJoinRequests(groupId)
+			.then((list) => { if (active) setRequests(list || []) })
+			.catch((err) => console.warn("Failed to load join requests:", err))
+		return () => { active = false }
+	}, [groupId])
+
+	const answer = async (action: "approve" | "reject", jids: string[]) => {
+		setBusy(true)
+		try {
+			await api.answerJoinRequests(groupId, action, jids)
+			setRequests((list) => list.filter((r) => !jids.includes(r.jid)))
+			if (action === "approve") onApproved()
+		} catch (err: any) {
+			toast.error("Failed to answer join request: " + err.message)
+		} finally {
+			setBusy(false)
+		}
+	}
+
+	if (requests.length === 0) return null
+	return (
+		<div>
+			<div className="mb-2 flex items-center justify-between">
+				<p className="text-xs font-bold text-muted-foreground uppercase tracking-wide">{requests.length} join requests</p>
+				{requests.length > 1 && (
+					<Button variant="ghost" size="sm" disabled={busy} onClick={() => answer("approve", requests.map((r) => r.jid))}>Approve all</Button>
+				)}
+			</div>
+			<BoxedList className="flex flex-col space-y-1">
+				{requests.map((r) => (
+					<div key={r.jid} className="flex items-center gap-3 p-2 rounded-lg">
+						<p className="flex-1 min-w-0 truncate text-sm font-medium">{r.name || r.jid.split("@")[0]}</p>
+						<Button variant="ghost" size="icon" className="h-7 w-7" title="Approve" disabled={busy} onClick={() => answer("approve", [r.jid])}>
+							<Check className="h-3.5 w-3.5" />
+						</Button>
+						<Button variant="ghost" size="icon" className="h-7 w-7 text-destructive" title="Reject" disabled={busy} onClick={() => answer("reject", [r.jid])}>
+							<X className="h-3.5 w-3.5" />
+						</Button>
+					</div>
+				))}
+			</BoxedList>
+		</div>
+	)
+}
 
 /** Members & settings tab for group chats (used inside ChatInfoSheetModal). */
 export function GroupMembersTab({ chat, getAvatarUrl }: {
@@ -24,6 +201,7 @@ export function GroupMembersTab({ chat, getAvatarUrl }: {
 }) {
 	const [group, setGroup] = useState<GroupCache | null>(null)
 	const [loading, setLoading] = useState(true)
+	const [addOpen, setAddOpen] = useState(false)
 
 	const refresh = useCallback(async () => {
 		setLoading(true)
@@ -59,25 +237,6 @@ export function GroupMembersTab({ chat, getAvatarUrl }: {
 		}
 	}
 
-	const copyLink = async () => {
-		try {
-			const { link } = await api.getGroupInviteLink(chat.id)
-			await navigator.clipboard.writeText(link)
-			toast.success("Invite link copied")
-		} catch (err: any) {
-			toast.error("Failed to fetch invite link: " + err.message)
-		}
-	}
-
-	const resetLink = async () => {
-		try {
-			await api.getGroupInviteLink(chat.id, true)
-			toast.success("Previous link revoked")
-		} catch (err: any) {
-			toast.error("Failed to reset link: " + err.message)
-		}
-	}
-
 	const leaveGroup = async () => {
 		if (!window.confirm("Leave this group?")) return
 		try {
@@ -101,22 +260,18 @@ export function GroupMembersTab({ chat, getAvatarUrl }: {
 
 	return (
 		<div className="h-full overflow-y-auto p-4 space-y-4">
-			{group.description && (
-				<p className="text-sm text-muted-foreground whitespace-pre-wrap">{group.description}</p>
-			)}
+			{/* The announcement group takes its name and settings from the community. */}
+			<GroupDetailsEditor
+				id={chat.id}
+				name={group.name}
+				description={group.description}
+				editable={!group.isAnnouncement && (isAdmin || !group.locked)}
+				onSaved={setGroup}
+			/>
 
-			<div className="flex gap-2">
-				<Button variant="outline" size="sm" className="flex-1" onClick={copyLink}>
-					<Copy className="h-3.5 w-3.5" /> Copy invite link
-				</Button>
-				{isAdmin && (
-					<Button variant="outline" size="sm" onClick={resetLink} title="Revoke & regenerate">
-						<RefreshCw className="h-3.5 w-3.5" />
-					</Button>
-				)}
-			</div>
+			{!group.isAnnouncement && <InviteLinkButtons id={chat.id} isAdmin={isAdmin} />}
 
-			{isAdmin && (
+			{isAdmin && !group.isAnnouncement && (
 				<div className="space-y-3 rounded-xl border border-border/40 p-3">
 					<label className="flex items-center justify-between text-sm">
 						<span>Only admins can edit group info</span>
@@ -133,10 +288,19 @@ export function GroupMembersTab({ chat, getAvatarUrl }: {
 				</div>
 			)}
 
+			{isAdmin && <JoinRequests groupId={chat.id} onApproved={refresh} />}
+
 			<div>
-				<p className="text-xs font-bold text-muted-foreground uppercase tracking-wide mb-2">
-					{group.participantCount} members
-				</p>
+				<div className="mb-2 flex items-center justify-between">
+					<p className="text-xs font-bold text-muted-foreground uppercase tracking-wide">
+						{group.participantCount} members
+					</p>
+					{!group.isAnnouncement && (isAdmin || group.memberAddMode === "all_member_add") && (
+						<Button variant="ghost" size="sm" onClick={() => setAddOpen(true)}>
+							<UserPlus className="h-3.5 w-3.5" /> Add members
+						</Button>
+					)}
+				</div>
 				<BoxedList className="flex flex-col space-y-1">
 					{group.participants.map((p) => (
 						<MemberRow
@@ -150,9 +314,13 @@ export function GroupMembersTab({ chat, getAvatarUrl }: {
 				</BoxedList>
 			</div>
 
-			<Button variant="destructive" size="sm" className="w-full" onClick={leaveGroup}>
-				<LogOut className="h-3.5 w-3.5" /> Leave group
-			</Button>
+			{!group.isAnnouncement && (
+				<Button variant="destructive" size="sm" className="w-full" onClick={leaveGroup}>
+					<LogOut className="h-3.5 w-3.5" /> Leave group
+				</Button>
+			)}
+
+			<AddMembersDialog group={group} open={addOpen} onOpenChange={setAddOpen} onAdded={setGroup} />
 		</div>
 	)
 }
@@ -206,10 +374,99 @@ function MemberRow({ participant, group, getAvatarUrl, onAction }: {
 	)
 }
 
-/** Create-group dialog with a contact picker built from existing 1:1 chats. */
-export function NewGroupDialog({ open, onOpenChange }: {
+/** Tick list of chats, used to pick contacts for a group or groups for a community. */
+export function ChatPicker({ chats, selected, onChange, empty }: {
+	chats: Chat[]
+	selected: Set<string>
+	onChange: (selected: Set<string>) => void
+	empty: string
+}) {
+	if (chats.length === 0) return <p className="py-6 text-center text-sm text-muted-foreground">{empty}</p>
+	return (
+		<div className="max-h-[280px] overflow-y-auto flex flex-col gap-1">
+			{chats.map((c) => {
+				const active = selected.has(c.id)
+				return (
+					<button
+						key={c.id}
+						onClick={() => {
+							const next = new Set(selected)
+							if (active) next.delete(c.id)
+							else next.add(c.id)
+							onChange(next)
+						}}
+						className={`flex items-center gap-3 p-2 rounded-lg text-left transition-colors ${active ? "bg-primary/10" : "hover:bg-muted"}`}
+					>
+						<Avatar className="h-8 w-8">
+							<AvatarFallback className="bg-primary/10 text-primary text-xs font-bold">
+								{(c.name || c.id).charAt(0).toUpperCase()}
+							</AvatarFallback>
+						</Avatar>
+						<span className="flex-1 truncate text-sm font-medium">{c.name || c.id}</span>
+						<div className={`flex h-5 w-5 items-center justify-center rounded border ${active ? "bg-primary border-primary text-primary-foreground" : "border-muted-foreground/40"}`}>
+							{active ? "✓" : ""}
+						</div>
+					</button>
+				)
+			})}
+		</div>
+	)
+}
+
+function AddMembersDialog({ group, open, onOpenChange, onAdded }: {
+	group: GroupCache
 	open: boolean
 	onOpenChange: (open: boolean) => void
+	onAdded: (group: GroupCache) => void
+}) {
+	const chats = useChatStore((s) => s.chats)
+	const [selected, setSelected] = useState<Set<string>>(new Set())
+	const [adding, setAdding] = useState(false)
+	const members = new Set(group.participants.map((p) => p.jid))
+	const contacts = chats.filter((c) => !c.isGroup && !c.archived && !members.has(c.id))
+
+	const add = async () => {
+		setAdding(true)
+		try {
+			onAdded(await api.updateGroupParticipants(group.jid, "add", [...selected]))
+			toast.success("Members added")
+			setSelected(new Set())
+			onOpenChange(false)
+		} catch (err: any) {
+			toast.error("Failed to add members: " + err.message)
+		} finally {
+			setAdding(false)
+		}
+	}
+
+	return (
+		<Dialog open={open} onOpenChange={onOpenChange}>
+			<DialogContent className="sm:max-w-md">
+				<DialogHeader>
+					<DialogTitle>Add members</DialogTitle>
+					<DialogDescription>Pick contacts to add to the group.</DialogDescription>
+				</DialogHeader>
+				<ChatPicker chats={contacts} selected={selected} onChange={setSelected} empty="No contacts to add" />
+				<DialogFooter>
+					<Button variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>
+					<Button onClick={add} disabled={adding || selected.size === 0}>
+						<UserPlus className="h-4 w-4" /> Add ({selected.size})
+					</Button>
+				</DialogFooter>
+			</DialogContent>
+		</Dialog>
+	)
+}
+
+/**
+ * Create-group dialog with a contact picker built from existing 1:1 chats.
+ * With `communityId` the group is created inside that community.
+ */
+export function NewGroupDialog({ open, onOpenChange, communityId, onCommunityChanged }: {
+	open: boolean
+	onOpenChange: (open: boolean) => void
+	communityId?: string
+	onCommunityChanged?: (community: Community) => void
 }) {
 	const chats = useChatStore((s) => s.chats)
 	const [name, setName] = useState("")
@@ -225,7 +482,11 @@ export function NewGroupDialog({ open, onOpenChange }: {
 		}
 		setCreating(true)
 		try {
-			await api.createGroup(name.trim(), [...selected])
+			if (communityId) {
+				onCommunityChanged?.(await api.addCommunityGroup(communityId, { name: name.trim(), participants: [...selected] }))
+			} else {
+				await api.createGroup(name.trim(), [...selected])
+			}
 			toast.success("Group created")
 			setName("")
 			setSelected(new Set())
@@ -247,33 +508,7 @@ export function NewGroupDialog({ open, onOpenChange }: {
 					<DialogDescription>Pick contacts to add to the group.</DialogDescription>
 				</DialogHeader>
 				<Input placeholder="Group name" value={name} onChange={(e) => setName(e.target.value)} autoFocus />
-				<div className="max-h-[280px] overflow-y-auto flex flex-col gap-1">
-					{contacts.map((c) => {
-						const active = selected.has(c.id)
-						return (
-							<button
-								key={c.id}
-								onClick={() => {
-									const next = new Set(selected)
-									if (active) next.delete(c.id)
-									else next.add(c.id)
-									setSelected(next)
-								}}
-								className={`flex items-center gap-3 p-2 rounded-lg text-left transition-colors ${active ? "bg-primary/10" : "hover:bg-muted"}`}
-							>
-								<Avatar className="h-8 w-8">
-									<AvatarFallback className="bg-primary/10 text-primary text-xs font-bold">
-										{(c.name || c.id).charAt(0).toUpperCase()}
-									</AvatarFallback>
-								</Avatar>
-								<span className="flex-1 truncate text-sm font-medium">{c.name || c.id}</span>
-								<div className={`flex h-5 w-5 items-center justify-center rounded border ${active ? "bg-primary border-primary text-primary-foreground" : "border-muted-foreground/40"}`}>
-									{active ? "✓" : ""}
-								</div>
-							</button>
-						)
-					})}
-				</div>
+				<ChatPicker chats={contacts} selected={selected} onChange={setSelected} empty="No contacts to add" />
 				<DialogFooter>
 					<Button variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>
 					<Button onClick={create} disabled={creating}>

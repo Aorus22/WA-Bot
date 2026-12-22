@@ -94,6 +94,8 @@ response = { status = 201, body = "created successfully" }
 
 ## Messaging Functions
 
+A community ID can be used as `target` in every function below. The message goes to the community's announcement group, where only admins can post.
+
 ### `send_text(target, text)`
 
 Sends a plain text message to the target JID.
@@ -417,7 +419,12 @@ for _, group in ipairs(groups) do
 end
 ```
 
-**Returns:** `{{ jid = "...", name = "..." }, ...}`
+**Returns:** `{{ jid = "...", name = "...", announce = bool, is_community = bool, is_announcement = bool, community_jid = "..." }, ...}`
+
+- `announce` - Only admins can send messages
+- `is_community` - The entry is a community itself, not a group with messages
+- `is_announcement` - The announcement group of a community
+- `community_jid` - The community the group belongs to, `""` when none
 
 ---
 
@@ -435,6 +442,125 @@ end
 ```
 
 **Returns:** `{{ jid = "...", is_admin = bool }, ...}`
+
+---
+
+### `create_group(name, participants, [community_jid])`
+
+Creates a group. With `community_jid` the group becomes part of that community, and `participants` may be empty.
+
+```lua
+local group, err = create_group("Project A", {"628123456789@s.whatsapp.net"})
+if not group then print("Failed: " .. err) end
+```
+
+**Returns:** `{ jid = "...", name = "...", community_jid = "...", ... }`, or `nil, error`
+
+---
+
+### `send_reaction(target, message_id, author, emoji)`
+
+Reacts to a message. An empty `emoji` removes the reaction.
+
+```lua
+send_reaction(msg.chat_id, msg.id, msg.sender, "👍")
+```
+
+**Parameters:**
+- `author` - The JID that sent the message, or `"me"` for the bot's own messages
+
+**Returns:** nothing, or an error text
+
+---
+
+## Communities
+
+A community groups several groups together. Every community has an announcement group that WhatsApp creates with it: only admins post there, and all members can react and comment.
+
+### `get_communities()`
+
+Returns the communities the bot is in.
+
+```lua
+for _, c in ipairs(get_communities()) do
+    print(c.jid .. " - " .. c.name)
+end
+```
+
+**Returns:** `{{ jid = "...", name = "...", description = "...", announcement_jid = "..." }, ...}`
+
+---
+
+### `get_subgroups(community_jid)`
+
+Returns every group of a community, including groups the bot has not joined.
+
+**Returns:** `{{ jid = "...", name = "...", is_announcement = bool }, ...}`, or `nil, error`
+
+---
+
+### `get_community_participants(community_jid)`
+
+Returns the members of all groups of a community.
+
+**Returns:** `{{ jid = "..." }, ...}`, or `nil, error`
+
+---
+
+### `create_community(name, [description])`
+
+Creates a community. WhatsApp adds its announcement group.
+
+```lua
+local community, err = create_community("My Store", "News and support")
+if community then
+    create_group("Support", {}, community.jid)
+    send_community(community.jid, "Welcome!")
+end
+```
+
+**Returns:** `{ jid = "...", name = "...", announcement_jid = "..." }`, or `nil, error`. If the community was created but something else failed, both the table and an error text are returned.
+
+---
+
+### `link_group(community_jid, group_jid)`
+
+Adds an existing group to a community. The bot must be an admin of both.
+
+**Returns:** nothing, or an error text
+
+---
+
+### `unlink_group(community_jid, group_jid)`
+
+Removes a group from a community. The group itself remains.
+
+**Returns:** nothing, or an error text
+
+---
+
+### `send_community(community_jid, text)`
+
+Posts to the announcement group of a community. The bot must be an admin.
+
+```lua
+local err = send_community("120363000000000000@g.us", "Store opens at 9 today")
+if err then print("Failed: " .. err) end
+```
+
+**Returns:** nothing, or an error text
+
+---
+
+### `send_comment(target, message_id, author, text)`
+
+Comments on a post in an announcement group. This also works when the bot is not an admin.
+
+```lua
+send_comment(msg.chat_id, msg.id, msg.sender, "Thanks for the update!")
+```
+
+**Returns:** nothing, or an error text. A post that arrived before the bot was linked cannot be answered.
 
 ---
 

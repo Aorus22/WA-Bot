@@ -89,7 +89,9 @@ impl ChatView {
                 let is_group = chat.is_group;
                 let muted = !matches!(chat.mute_mode.as_str(), "" | "off");
 
-                if is_group {
+                let can_add =
+                    self.group_info.as_ref().is_some_and(|group| group.jid == chat_id && can_add_members(group));
+                if can_add {
                     let cid = chat_id.clone();
                     menu = menu.child(
                         styled_menu_row!(window, cx, "hm-add", PLUS_SVG, "Add member", muted_text, text_color, hover_bg)
@@ -226,7 +228,8 @@ impl ChatView {
                         );
                 }
 
-                if is_group {
+                // The announcement group is left together with its community.
+                if is_group && !chat.is_announcement {
                     let cid = chat_id.clone();
                     let confirming = menu_state.confirm_exit;
                     menu = menu.child(menu_separator(border_color)).child(
@@ -260,13 +263,14 @@ impl ChatView {
                         styled_menu_row!(window, cx, "sm-new-group", USERS_SVG, "New group", muted_text, text_color, hover_bg)
                             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| {
                                 cx.stop_propagation();
-                                this.header_menu = None;
-                                this.add_members_for = None;
-                                this.is_new_group_open = true;
-                                if let Some(field) = this.new_group_field.clone() {
-                                    field.focus(window, cx);
-                                }
-                                cx.notify();
+                                this.open_new_group(None, window, cx);
+                            })),
+                    )
+                    .child(
+                        styled_menu_row!(window, cx, "sm-new-community", NETWORK_SVG, "New community", muted_text, text_color, hover_bg)
+                            .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| {
+                                cx.stop_propagation();
+                                this.open_new_community(window, cx);
                             })),
                     )
                     .child(

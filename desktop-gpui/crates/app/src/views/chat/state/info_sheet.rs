@@ -127,6 +127,9 @@ mod tests {
                 },
             ],
             updated_at: 1700000000,
+            is_community: false,
+            is_announcement: false,
+            community_jid: String::new(),
         });
 
         assert!(sheet.is_admin());

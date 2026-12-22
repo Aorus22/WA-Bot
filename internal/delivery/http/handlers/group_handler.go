@@ -48,7 +48,7 @@ func (gh *GroupHandler) GetGroup(w http.ResponseWriter, r *http.Request) {
 			gh.handler.sendError(w, http.StatusBadGateway, ferr.Error())
 			return
 		}
-		cache = whatsappInfra.BuildGroupCache(info, ownJIDOf(gh))
+		cache = whatsappInfra.BuildGroupCache(info, gh.handler.client.OwnJIDs()...)
 	}
 	ctx, cancel := gh.groupCtx(r)
 	defer cancel()
@@ -152,6 +152,7 @@ func (gh *GroupHandler) CreateGroup(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Name         string   `json:"name"`
 		Participants []string `json:"participants"`
+		CommunityID  string   `json:"communityId"`
 	}
 	if err := gh.handler.readJSON(r, &req); err != nil {
 		gh.handler.sendError(w, http.StatusBadRequest, err.Error())
@@ -164,18 +165,39 @@ func (gh *GroupHandler) CreateGroup(w http.ResponseWriter, r *http.Request) {
 
 	ctx, cancel := gh.groupCtx(r)
 	defer cancel()
-	info, err := gh.handler.client.CreateGroup(ctx, req.Name, req.Participants)
+	var info *waTypes.GroupInfo
+	var err error
+	if req.CommunityID != "" {
+		info, err = gh.handler.client.CreateCommunityGroup(ctx, req.CommunityID, req.Name, req.Participants)
+	} else {
+		info, err = gh.handler.client.CreateGroup(ctx, req.Name, req.Participants)
+	}
 	if err != nil {
 		gh.handler.sendError(w, http.StatusBadGateway, err.Error())
 		return
 	}
 
-	cache := whatsappInfra.BuildGroupCache(info, ownJIDOf(gh))
-	if gh.handler.msgRepo != nil {
-		_ = gh.handler.msgRepo.SaveGroupCache(cache)
-	}
+	cache := gh.saveNewGroup(info, req.CommunityID)
 	gh.handler.BroadcastMessage("chats_changed", map[string]interface{}{"reason": "group_created"})
 	gh.handler.sendSuccess(w, map[string]interface{}{"group": cache})
+}
+
+// saveNewGroup caches a group this account just created and gives it a chat.
+func (gh *GroupHandler) saveNewGroup(info *waTypes.GroupInfo, communityID string) *repository.GroupCache {
+	cache := whatsappInfra.BuildGroupCache(info, gh.handler.client.OwnJIDs()...)
+	if cache.OwnRole == "" {
+		cache.OwnRole = "superadmin"
+	}
+	if communityID != "" {
+		cache.CommunityJID = communityID
+	}
+	if repo := gh.handler.msgRepo; repo != nil {
+		_ = repo.SaveGroupCache(cache)
+		if !cache.IsCommunity {
+			_ = repo.EnsureGroupChat(cache.JID, cache.Name)
+		}
+	}
+	return cache
 }
 
 // UpdateGroup applies name/description/settings changes.
@@ -383,14 +405,42 @@ func (gh *GroupHandler) JoinRequests(w http.ResponseWriter, r *http.Request) {
 		gh.handler.sendError(w, http.StatusBadGateway, err.Error())
 		return
 	}
-	out := make([]map[string]interface{}, 0, len(requests))
-	for _, req := range requests {
-		out = append(out, map[string]interface{}{
-			"jid":  req.JID.String(),
-			"name": "",
-		})
+	jids := make([]waTypes.JID, len(requests))
+	for i, req := range requests {
+		jids[i] = req.JID
 	}
-	gh.handler.sendJSON(w, out)
+	gh.handler.sendJSON(w, gh.namedMembers(ctx, jids))
+}
+
+type namedMember struct {
+	JID  string `json:"jid"`
+	Name string `json:"name"`
+}
+
+// namedMembers adds display names to a list of accounts.
+func (gh *GroupHandler) namedMembers(ctx context.Context, jids []waTypes.JID) []namedMember {
+	group := &repository.GroupCache{Participants: make([]repository.GroupParticipantInfo, len(jids))}
+	for i, jid := range jids {
+		id := jid.ToNonAD().String()
+		if gh.handler.msgRepo != nil {
+			id = gh.handler.msgRepo.ResolveChatID(id)
+		}
+		group.Participants[i].JID = id
+	}
+	gh.enrichParticipantNames(ctx, group)
+	gh.applyDisplayNames(group)
+	members := make([]namedMember, len(jids))
+	for i, p := range group.Participants {
+		name := p.Name
+		if name == "" {
+			if user, _, _ := strings.Cut(p.JID, "@"); strings.HasSuffix(p.JID, "@s.whatsapp.net") {
+				name = "+" + user
+			}
+		}
+		// The original ID is the one WhatsApp expects back.
+		members[i] = namedMember{JID: jids[i].ToNonAD().String(), Name: name}
+	}
+	return members
 }
 
 // UpdateJoinRequests approves or rejects pending join requests.
@@ -440,6 +490,9 @@ func (gh *GroupHandler) LeaveGroup(w http.ResponseWriter, r *http.Request) {
 		gh.handler.sendError(w, http.StatusBadGateway, err.Error())
 		return
 	}
+	if gh.handler.msgRepo != nil {
+		_ = gh.handler.msgRepo.MarkGroupLeft(groupID)
+	}
 	gh.handler.BroadcastMessage("chats_changed", map[string]interface{}{"reason": "left_group"})
 	gh.handler.sendSuccess(w, nil)
 }
@@ -453,7 +506,7 @@ func (gh *GroupHandler) respondWithRefreshedGroup(w http.ResponseWriter, r *http
 		gh.handler.sendError(w, http.StatusBadGateway, err.Error())
 		return
 	}
-	cache := whatsappInfra.BuildGroupCache(info, ownJIDOf(gh))
+	cache := whatsappInfra.BuildGroupCache(info, gh.handler.client.OwnJIDs()...)
 	if gh.handler.msgRepo != nil {
 		_ = gh.handler.msgRepo.SaveGroupCache(cache)
 		_ = gh.handler.msgRepo.UpdateChatName(groupID, cache.Name)

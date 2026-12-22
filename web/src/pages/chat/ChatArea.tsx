@@ -21,6 +21,7 @@ import { PinnedBanner } from "./PinnedBanner"
 import { ComposerLinkPreview } from "./ComposerLinkPreview"
 import { RecordingWaveform } from "./RecordingWaveform"
 import { disappearingTimerLabel } from "./disappearing"
+import { chatTitle } from "./communityList"
 import { WAAudioPlayer } from "./WAAudioPlayer"
 import { PollDialog, LocationDialog, ContactDialog, ForwardDialog, InteractiveDialog } from "./ChatComposeDialogs"
 import { useChatStore } from "@/stores/chatStore"
@@ -1044,6 +1045,10 @@ const handleGifSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
 }
 
 const handleReplyMessage = (message: Message) => {
+        if (chat?.readOnly && !chat.isAnnouncement) {
+            toast.error("Only admins can send messages.")
+            return
+        }
         setReplyTo(message)
         setEditingMessage(null)
     }
@@ -1073,6 +1078,9 @@ const handleReplyMessage = (message: Message) => {
         )
     }
 
+    // Announcement groups still take comments, which are replies to a post.
+    const locked = !!chat.readOnly && !editingMessage && !(chat.isAnnouncement && replyTo)
+
     return (
         <div
             className={cn("flex-1 flex flex-col bg-background relative overflow-x-hidden", className)}
@@ -1080,6 +1088,10 @@ const handleReplyMessage = (message: Message) => {
                 if (e.dataTransfer?.types?.includes("Files")) e.preventDefault()
             }}
             onDrop={(e) => {
+                if (chat.readOnly) {
+                    e.preventDefault()
+                    return
+                }
                 const files = Array.from(e.dataTransfer?.files || [])
                 const mediaFiles = files.filter((f) => f.type.startsWith("image/") || f.type.startsWith("video/"))
                 if (mediaFiles.length >= 2 || (mediaFiles.length >= 1 && pendingAlbumFiles.length > 0)) {
@@ -1110,7 +1122,7 @@ const handleReplyMessage = (message: Message) => {
                     </div>
                     <div className="flex flex-col">
                         <h3 className="font-bold text-base leading-tight tracking-tight group-hover:text-primary transition-colors flex items-center gap-1.5">
-                            {chat.name || chat.id}
+                            {chatTitle(chat) || chat.id}
                             {!!chat.disappearingSecs && (
                                 <span title={`Disappearing messages: ${disappearingTimerLabel(chat.disappearingSecs)}`} className="text-muted-foreground flex items-center">
                                     <Hourglass className="h-3.5 w-3.5" />
@@ -1118,7 +1130,7 @@ const handleReplyMessage = (message: Message) => {
                             )}
                         </h3>
                         <p className={cn("text-[11px] font-medium truncate max-w-[180px] md:max-w-[250px]", headerStatus && chat.isGroup === false ? "text-primary" : "text-muted-foreground")}>
-                            {headerStatus || chat.id}
+                            {headerStatus || chat.communityName || chat.id}
                         </p>
                     </div>
                     </div>
@@ -1326,6 +1338,11 @@ const handleReplyMessage = (message: Message) => {
             })()}
 
             <footer data-chat-composer className="p-4 bg-background/80 backdrop-blur-xl border-t border-border/40 z-10">
+                {locked ? (
+                    <p className="py-2.5 text-center text-sm text-muted-foreground">
+                        {chat.isAnnouncement ? "Only admins can send messages. Reply to a message to comment on it." : "Only admins can send messages."}
+                    </p>
+                ) : (<>
                 {(replyTo || editingMessage) && (
                     <div className="max-w-4xl mx-auto mb-2">
                         {replyTo && (
@@ -1419,7 +1436,7 @@ const handleReplyMessage = (message: Message) => {
                     </div>
                 )}
 <div className="max-w-4xl mx-auto flex items-end gap-3 px-2">
-                    <div className="flex items-center mb-1 relative">
+                    <div className={cn("flex items-center mb-1 relative", chat.readOnly && "hidden")}>
                         <div className="absolute invisible">
                             <ChatEmojiPickerPopover onEmojiSelect={addEmoji} open={emojiOpen} onOpenChange={setEmojiOpen} />
                             <ChatStickerPickerPopover onStickerSelect={handleStickerSelect} open={stickerOpen} onOpenChange={setStickerOpen} />
@@ -1525,7 +1542,7 @@ const handleReplyMessage = (message: Message) => {
                         </div>
                     ) : (
                         <>
-                            <Button
+                            {!chat.readOnly && <Button
                                 variant="ghost"
                                 size="icon"
                                 onClick={startRecording}
@@ -1534,7 +1551,7 @@ const handleReplyMessage = (message: Message) => {
                                 title="Record voice message"
                             >
                                 <Mic className="h-5 w-5" />
-                            </Button>
+                            </Button>}
                             <div className="flex-1 relative">
                         {mentionMatches.length > 0 && (
                             <div className="absolute bottom-full left-0 z-40 mb-2 max-h-64 w-full overflow-y-auto rounded-xl border border-border bg-popover p-1.5 shadow-xl">
@@ -1557,7 +1574,7 @@ const handleReplyMessage = (message: Message) => {
                         )}
                         <Textarea
                             ref={inputRef}
-                            placeholder={editingMessage ? "Edit message..." : replyTo ? "Reply to message..." : isMdMode ? "Write markdown..." : "Type a message..."}
+                            placeholder={editingMessage ? "Edit message..." : replyTo ? (chat.readOnly ? "Write a comment..." : "Reply to message...") : isMdMode ? "Write markdown..." : "Type a message..."}
                             value={inputMessage}
                             onChange={e => {
                                 setInputMessage(e.target.value)
@@ -1606,6 +1623,7 @@ const handleReplyMessage = (message: Message) => {
                         </>
                     )}
                 </div>
+                </>)}
             </footer>
 
             <input

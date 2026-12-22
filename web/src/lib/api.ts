@@ -238,6 +238,13 @@ export type Chat = {
 	mutedUntil: number | null
 	/** Disappearing-messages timer of the chat; 0 or absent = off. */
 	disappearingSecs?: number
+	/** Community this group belongs to; absent for a standalone group. */
+	communityJid?: string
+	communityName?: string
+	/** The community's announcement group. */
+	isAnnouncement?: boolean
+	/** Only admins may post here and this account is not one. */
+	readOnly?: boolean
 }
 
 /**
@@ -266,6 +273,10 @@ export function normalizeChat(raw: Partial<Chat> | null | undefined): Chat {
 		muteMode: value.muteMode === "until" || value.muteMode === "forever" ? value.muteMode : "off",
 		mutedUntil: mutedUntil != null && Number.isFinite(mutedUntil) ? mutedUntil : null,
 		disappearingSecs: Number.isFinite(Number(value.disappearingSecs)) ? Number(value.disappearingSecs) : 0,
+		communityJid: value.communityJid || undefined,
+		communityName: value.communityName || undefined,
+		isAnnouncement: Boolean(value.isAnnouncement),
+		readOnly: Boolean(value.readOnly),
 	}
 }
 
@@ -505,6 +516,34 @@ export type GroupCache = {
 	participantCount: number
 	participants: GroupParticipantInfo[]
 	updatedAt: number
+	isCommunity?: boolean
+	isAnnouncement?: boolean
+	communityJid?: string
+}
+
+export type NamedMember = {
+	jid: string
+	name?: string
+}
+
+export type CommunityGroup = {
+	jid: string
+	name: string
+	isAnnouncement: boolean
+	/** Whether this account is in the group. */
+	joined: boolean
+	readOnly: boolean
+	participantCount?: number
+}
+
+export type Community = {
+	jid: string
+	name: string
+	description?: string
+	avatar?: string
+	ownRole: string
+	announcementJid: string
+	groups: CommunityGroup[]
 }
 
 export type GroupPreview = {
@@ -1175,6 +1214,50 @@ class ApiClient {	private baseUrl: string
 			method: "POST",
 			body: JSON.stringify({ name, participants }),
 		})
+	}
+
+	/** People waiting for an admin to let them into the group. */
+	async getJoinRequests(groupId: string): Promise<NamedMember[]> {
+		return this.request<NamedMember[]>(`/groups/${groupId}/join-requests`)
+	}
+
+	async answerJoinRequests(groupId: string, action: "approve" | "reject", jids: string[]): Promise<{ status: string }> {
+		return this.request<{ status: string }>(`/groups/${groupId}/join-requests`, {
+			method: "POST",
+			body: JSON.stringify({ action, jids }),
+		})
+	}
+
+	// --- Communities ---
+
+	/** Create a community; `warnings` lists the parts that did not work. */
+	async createCommunity(name: string, description: string, groups: string[]): Promise<{ community: Community | null; warnings: string[] }> {
+		return this.request<{ community: Community | null; warnings: string[] }>("/communities", {
+			method: "POST",
+			body: JSON.stringify({ name, description, groups }),
+		})
+	}
+
+	/** A community with all its groups, including the ones not joined. */
+	async getCommunity(id: string): Promise<Community> {
+		return this.request<Community>(`/communities/${id}`)
+	}
+
+	async getCommunityParticipants(id: string): Promise<NamedMember[]> {
+		return this.request<NamedMember[]>(`/communities/${id}/participants`)
+	}
+
+	/** Add an existing group to the community, or create a new one in it. */
+	async addCommunityGroup(id: string, group: { jid: string } | { name: string; participants: string[] }): Promise<Community> {
+		return this.request<Community>(`/communities/${id}/groups`, {
+			method: "POST",
+			body: JSON.stringify(group),
+		})
+	}
+
+	/** Take a group out of the community. The group itself remains. */
+	async removeCommunityGroup(id: string, groupId: string): Promise<Community> {
+		return this.request<Community>(`/communities/${id}/groups/${groupId}`, { method: "DELETE" })
 	}
 
 	/** Leave a group. */

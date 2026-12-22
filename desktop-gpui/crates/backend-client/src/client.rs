@@ -982,6 +982,137 @@ impl HttpClient {
         Self::handle_response(resp).await
     }
 
+    pub async fn get_join_requests(&self, group_id: &str) -> Result<Vec<NamedMember>> {
+        let resp = self
+            .client
+            .get(format!(
+                "{}/groups/{}/join-requests",
+                self.base_url,
+                urlencoding(group_id)
+            ))
+            .send()
+            .await?;
+        Self::handle_response(resp).await
+    }
+
+    /// `action` is `approve` or `reject`.
+    pub async fn answer_join_requests(
+        &self,
+        group_id: &str,
+        action: &str,
+        jids: &[String],
+    ) -> Result<serde_json::Value> {
+        let resp = self
+            .client
+            .post(format!(
+                "{}/groups/{}/join-requests",
+                self.base_url,
+                urlencoding(group_id)
+            ))
+            .json(&json!({ "action": action, "jids": jids }))
+            .send()
+            .await?;
+        Self::handle_response(resp).await
+    }
+
+    // --- Communities ---
+
+    pub async fn create_community(
+        &self,
+        name: &str,
+        description: &str,
+        groups: &[String],
+    ) -> Result<CreateCommunityResult> {
+        let resp = self
+            .client
+            .post(format!("{}/communities", self.base_url))
+            .json(&json!({ "name": name, "description": description, "groups": groups }))
+            .send()
+            .await?;
+        Self::handle_response(resp).await
+    }
+
+    pub async fn get_community(&self, community_id: &str) -> Result<Community> {
+        let resp = self
+            .client
+            .get(format!(
+                "{}/communities/{}",
+                self.base_url,
+                urlencoding(community_id)
+            ))
+            .send()
+            .await?;
+        Self::handle_response(resp).await
+    }
+
+    pub async fn get_community_participants(&self, community_id: &str) -> Result<Vec<NamedMember>> {
+        let resp = self
+            .client
+            .get(format!(
+                "{}/communities/{}/participants",
+                self.base_url,
+                urlencoding(community_id)
+            ))
+            .send()
+            .await?;
+        Self::handle_response(resp).await
+    }
+
+    /// Links an existing group to the community.
+    pub async fn link_community_group(&self, community_id: &str, jid: &str) -> Result<Community> {
+        self.add_community_group(community_id, json!({ "jid": jid })).await
+    }
+
+    /// Creates a group inside the community.
+    pub async fn create_community_group(
+        &self,
+        community_id: &str,
+        name: &str,
+        participants: &[String],
+    ) -> Result<Community> {
+        self.add_community_group(
+            community_id,
+            json!({ "name": name, "participants": participants }),
+        )
+        .await
+    }
+
+    async fn add_community_group(
+        &self,
+        community_id: &str,
+        body: serde_json::Value,
+    ) -> Result<Community> {
+        let resp = self
+            .client
+            .post(format!(
+                "{}/communities/{}/groups",
+                self.base_url,
+                urlencoding(community_id)
+            ))
+            .json(&body)
+            .send()
+            .await?;
+        Self::handle_response(resp).await
+    }
+
+    pub async fn remove_community_group(
+        &self,
+        community_id: &str,
+        group_id: &str,
+    ) -> Result<Community> {
+        let resp = self
+            .client
+            .delete(format!(
+                "{}/communities/{}/groups/{}",
+                self.base_url,
+                urlencoding(community_id),
+                urlencoding(group_id)
+            ))
+            .send()
+            .await?;
+        Self::handle_response(resp).await
+    }
+
     // --- Status ---
 
     pub async fn list_statuses(&self) -> Result<Vec<StatusGroup>> {
@@ -1520,20 +1651,6 @@ impl HttpClient {
             .client
             .put(format!("{}/settings", self.base_url))
             .json(data)
-            .send()
-            .await?;
-        Self::handle_response(resp).await
-    }
-
-    // --- Groups ---
-
-    pub async fn join_group(&self, link: &str) -> Result<StatusResult> {
-        let resp = self
-            .client
-            .post(format!("{}/groups/join", self.base_url))
-            .json(&json!({
-                "link": link,
-            }))
             .send()
             .await?;
         Self::handle_response(resp).await

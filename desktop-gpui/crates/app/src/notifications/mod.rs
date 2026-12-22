@@ -418,6 +418,10 @@ mod tests {
             mute_mode: "off".into(),
             muted_until: None,
             disappearing_secs: 0,
+            community_jid: String::new(),
+            community_name: String::new(),
+            is_announcement: false,
+            read_only: false,
         }
     }
 

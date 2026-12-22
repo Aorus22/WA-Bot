@@ -40,6 +40,8 @@ change in the other, in the same commit or the same PR.
 | Message ticks | `state/chat.rs` (`MessageStatus`), `message_bubble.rs` | chat store, message bubble |
 | Unread and read receipts | `chat_actions.rs`, `data/loading.rs` | `ChatSidebar.tsx` |
 | Audio stickers (sound badge, tap-to-play, single-active audio, favorite/recent badge & resend) | `conversation/message_bubble.rs`, `media/sticker_audio.rs`, `composer/attach_panel.rs`, `composer/send.rs` | `ChatMessageItem.tsx`, `ChatStickerPickerPopover.tsx`, `ChatArea.tsx` |
+| Communities (list grouping, community info, create, add / create / remove groups, members) | `views/chat/community.rs`, `dialogs/community.rs`, `sidebar/chat_list.rs`, setting `collapsed_communities` | `pages/chat/communityList.ts`, `CommunityPanels.tsx`, `ChatSidebar.tsx` |
+| Group settings (name, description, photo, permissions, invite link, join requests, member roles) | `views/chat/group_settings.rs`, `sheets/info_main.rs` | `GroupPanels.tsx`, `ChatInfoSheetModal.tsx` |
 | API client | `crates/backend-client/src/client.rs`, `dto/` | `src/lib/api.ts` |
 
 ## Intentional differences
@@ -54,6 +56,8 @@ These exist because of the platform, not by accident. Keep this list short.
 | OS notifications, autostart, resident daemon | Desktop only. |
 | In-app updater, beta channel | The web is served, not installed. Beta builds hide the update buttons. |
 | Backup folder: native folder picker (gpui), typed absolute path (web) | A browser cannot return an absolute path. Both talk to `/api/backup/*`. |
+| Community info: modal (gpui), side sheet (web) | gpui docks drawers to an open conversation; a community has none. |
+| Removing a member or a community group: second click (gpui), `window.confirm` (web). Member actions: click the row (gpui), hover it (web) | Each toolkit's own pattern, as with "Exit group". |
 | Settings layout details (popover vs `Select`, modal vs dialog) | Each toolkit's own control. |
 
 ## Terminal client (`desktop-cli/`)
@@ -89,7 +93,7 @@ is captured); it stays highlighted and `Ctrl+Shift+C` (or `Ctrl+C`, or `y`) copi
 underlined and open in the browser on click. A reply's quoted line goes to the original
 message when clicked (it is fetched when not loaded). Forward lists every chat and has a
 search field: typing narrows the list.
-Still missing against gpui/web: multi-select, starred sheet, group editing, settings, calls,
+Still missing against gpui/web: communities, multi-select, starred sheet, group editing, settings, calls,
 statuses, channels, the emoji picker, voice recording, and playing or saving received
 audio, video and documents. It does not start the backend; it reads `~/.wa-bot/run/core.json`.
 Wording that is shared (day pills, typing line, "Mark as read" semantics, read receipts
@@ -110,6 +114,14 @@ off means opening a chat does not clear unread) must stay the same as the other 
   full-width up there (image viewer, video viewer, sheet headers) leaves `controls_room` free.
 - Call history rows show the contact's name and profile picture (the backend adds
   `peer_id` and `peer_name`), and no total count.
+- Groups of a community sit under one heading in the chat list, at the place of the group
+  with the newest message, "Announcements" first. Pinned chats, search results and the
+  archive stay flat; there a group shows its community's name above its own.
+- Where only admins can send, other members see "Only admins can send messages." instead of
+  the composer. In an announcement group a reply opens the composer for a text comment
+  (the backend sends it as an encrypted comment).
+- Announcement groups have no invite link, permission switches, "Add members" or leave action;
+  those belong to the community.
 - Progress bars show only while something runs; afterwards one summary line.
 
 ## Shape and surface tokens (GTK style)

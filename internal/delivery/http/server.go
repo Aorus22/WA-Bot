@@ -255,6 +255,10 @@ func (s *HTTPServer) ChatDisappearingSecs(chatID string) uint32 {
 	return s.handler.ChatDisappearingSecs(chatID)
 }
 
+func (s *HTTPServer) GroupKind(jid string) repository.GroupKind {
+	return s.handler.GroupKind(jid)
+}
+
 func (s *HTTPServer) SaveAndBroadcastMessage(msg *repository.Message) {
 	s.handler.SaveAndBroadcastMessage(msg)
 }

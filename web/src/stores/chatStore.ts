@@ -25,7 +25,7 @@ interface ChatStore {
 	upsertChat: (chat: Chat) => void
 	patchChatState: (state: ChatState) => void
 	/** In-place patch of a chat row (unread badge, preview); absent fields are untouched. */
-	patchChat: (chatId: string, patch: Partial<Pick<Chat, "unread" | "lastMsg" | "lastMessageId" | "lastMessageStatus" | "lastMessageFromMe" | "disappearingSecs">>) => void
+	patchChat: (chatId: string, patch: Partial<Pick<Chat, "unread" | "lastMsg" | "lastMessageId" | "lastMessageStatus" | "lastMessageFromMe" | "disappearingSecs" | "name" | "readOnly">>) => void
 	setJumpTarget: (target: { chatId: string; messageId: string } | null) => void
 	/** Chat deleted on another device: drop it and its cached messages. */
 	removeChat: (chatId: string) => void

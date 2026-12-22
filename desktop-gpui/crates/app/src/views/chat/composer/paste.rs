@@ -10,7 +10,7 @@ impl ChatView {
         item: &ClipboardItem,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.selected_chat_id.is_none() || self.editing_message.is_some() {
+        if self.selected_chat_id.is_none() || self.editing_message.is_some() || self.read_only_chat(cx).is_some() {
             return false;
         }
         if item.text().is_some_and(|text| !text.trim().is_empty()) {

@@ -29,7 +29,7 @@ impl ChatView {
             "http://127.0.0.1:3000/api".to_string()
         };
         let collapsed = self.sidebar_collapsed;
-        let chat_name = active_chat.name.clone();
+        let chat_name = chat_title(active_chat).to_string();
         let chat_jid = active_chat.id.clone();
         let disappearing_secs = active_chat.disappearing_secs;
         let controls_room = if self.controls_over_conversation() { crate::components::titlebar::controls_room(cx) } else { 12.0 };
@@ -159,7 +159,11 @@ impl ChatView {
                                 div()
                                     .text_xs()
                                     .text_color(muted_text)
-                                    .child(chat_jid.clone()),
+                                    .child(if active_chat.community_name.is_empty() {
+                                        chat_jid.clone()
+                                    } else {
+                                        active_chat.community_name.clone()
+                                    }),
                             ),
                     ),
             )

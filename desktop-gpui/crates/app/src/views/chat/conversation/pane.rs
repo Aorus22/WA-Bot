@@ -28,10 +28,10 @@ impl ChatView {
             })
             .children(if let Some(ref active_chat) = selected_chat {
                 let chat_jid = active_chat.id.clone();
-                let chat_name = if active_chat.name.trim().is_empty() {
+                let chat_name = if chat_title(active_chat).trim().is_empty() {
                     active_chat.id.clone()
                 } else {
-                    active_chat.name.clone()
+                    chat_title(active_chat).to_string()
                 };
 
                 Some(

@@ -156,7 +156,7 @@ impl ChatView {
             } else {
                 uniform_list(
                     "chat-list-scroll",
-                    self.cached_filtered_chats.len(),
+                    self.cached_chat_entries.len(),
                     cx.processor(|this, range: Range<usize>, _window, cx| {
                         let theme = cx.app_theme();
                         let shape = cx.shape();
@@ -172,7 +172,15 @@ impl ChatView {
 
                         let mut items = Vec::with_capacity(range.len());
                         for ix in range {
-                            if let Some(chat) = this.cached_filtered_chats.get(ix) {
+                            let (index, in_community) = match this.cached_chat_entries.get(ix) {
+                                Some(ChatListEntry::Community { jid, name, unread, collapsed }) => {
+                                    items.push(Self::render_community_heading(jid, name, *unread, *collapsed, cx));
+                                    continue;
+                                }
+                                Some(ChatListEntry::Chat { index, in_community }) => (*index, *in_community),
+                                None => continue,
+                            };
+                            if let Some(chat) = this.cached_filtered_chats.get(index) {
                                 let select_mode = this.chat_select_mode;
                                 let ticked = select_mode && this.selected_chats.contains(&chat.id);
                                 let is_selected = if select_mode { ticked } else { selected_chat_id.as_deref() == Some(&chat.id) };
@@ -214,6 +222,7 @@ impl ChatView {
                                     .h(px(72.0))
                                     .overflow_hidden()
                                     .px_3()
+                                    .when(in_community, |s| s.pl_6())
                                     .py_2p5()
                                     .rounded(radius_card)
                                     .gap_3()
@@ -257,7 +266,8 @@ impl ChatView {
                                             let pinned = is_pinned;
                                             let archived = chat.archived;
                                             let muted = is_muted;
-                                            let group = chat.is_group;
+                                            // The announcement group is left together with its community.
+                                            let group = chat.is_group && !chat.is_announcement;
                                             let unread_count = chat.unread as u32;
                                             move |this, ev: &MouseDownEvent, _, cx| {
                                                 this.context_menu = None;
@@ -336,10 +346,26 @@ impl ChatView {
                                             .min_w(px(0.0))
                                             .justify_center()
                                             .gap_0p5()
+                                            // Outside its section (pinned, search, archive) a group names its community.
+                                            .children((!in_community && !chat.community_name.is_empty()).then(|| {
+                                                div()
+                                                    .truncate()
+                                                    .text_size(px(11.0))
+                                                    .line_height(px(14.0))
+                                                    .text_color(muted_text)
+                                                    .child(chat.community_name.clone())
+                                            }))
                                             .child(
                                                 h_flex()
                                                     .items_center()
                                                     .gap_1p5()
+                                                    .children(chat.is_announcement.then(|| {
+                                                        svg()
+                                                            .data(MEGAPHONE_SVG)
+                                                            .size(px(14.0))
+                                                            .text_color(theme.primary)
+                                                            .flex_shrink_0()
+                                                    }))
                                                     .child(
                                                         div()
                                                             .flex_1()
@@ -347,7 +373,7 @@ impl ChatView {
                                                             .text_sm()
                                                             .font_weight(if unread > 0 { FontWeight::BOLD } else { FontWeight::MEDIUM })
                                                             .text_color(text_color)
-                                                            .child(chat.name.clone()),
+                                                            .child(chat_title(chat).to_string()),
                                                     )
                                                     .children(if is_muted {
                                                         Some(
@@ -470,5 +496,95 @@ impl ChatView {
                             .thumb_active(|th| th.bg(theme.primary.opacity(0.8)).radius(px(4.0)).width(px(8.0)))
                     }),
             )
+    }
+
+    /// Heading of a community in the chat list: the chevron folds its groups,
+    /// the rest opens the community sheet. As tall as a chat, for `uniform_list`.
+    fn render_community_heading(
+        jid: &str,
+        name: &str,
+        unread: u32,
+        collapsed: bool,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let theme = *cx.app_theme();
+        let surface = cx.surface();
+        let radius = px(cx.shape().radius_row);
+        let (fold_id, open_id) = (jid.to_string(), jid.to_string());
+        h_flex()
+            .id(SharedString::from(format!("community-{jid}")))
+            .w_full()
+            .h(px(72.0))
+            .px_3()
+            .gap_2()
+            .items_center()
+            .child(
+                div()
+                    .id(SharedString::from(format!("community-fold-{jid}")))
+                    .cursor_pointer()
+                    .p_1p5()
+                    .flex_shrink_0()
+                    .rounded(px(cx.shape().radius_button))
+                    .hover(|s| s.bg(surface.chat_list_hover))
+                    .tooltip(move |window, cx| {
+                        Tooltip::new(if collapsed { "Show groups" } else { "Hide groups" }).build(window, cx)
+                    })
+                    .child(
+                        svg()
+                            .data(if collapsed { CHEVRON_RIGHT_SVG } else { CHEVRON_DOWN_SVG })
+                            .size(px(16.0))
+                            .text_color(theme.muted_foreground),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _, _, cx| this.toggle_community(&fold_id, cx)),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .id(SharedString::from(format!("community-open-{jid}")))
+                    .cursor_pointer()
+                    .flex_1()
+                    .min_w_0()
+                    .px_2()
+                    .py_2()
+                    .gap_2()
+                    .items_center()
+                    .rounded(radius)
+                    .hover(|s| s.bg(surface.chat_list_hover))
+                    .tooltip(|window, cx| Tooltip::new("Community info").build(window, cx))
+                    .child(svg().data(NETWORK_SVG).size(px(16.0)).flex_shrink_0().text_color(theme.primary))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_sm()
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(theme.foreground)
+                            .child(name.to_string()),
+                    )
+                    .children((collapsed && unread > 0).then(|| {
+                        div()
+                            .px_1()
+                            .h(px(UNREAD_BADGE_SIZE))
+                            .min_w(px(UNREAD_BADGE_SIZE))
+                            .flex_shrink_0()
+                            .rounded_full()
+                            .bg(rgb(0x00a884))
+                            .text_xs()
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(rgb(0x111b21))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(unread.to_string())
+                    }))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _, _, cx| this.open_community(open_id.clone(), cx)),
+                    ),
+            )
+            .into_any_element()
     }
 }

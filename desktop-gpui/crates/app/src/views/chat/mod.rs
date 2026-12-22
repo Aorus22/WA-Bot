@@ -30,11 +30,13 @@ use crate::TOKIO_RT;
 
 mod chat_actions;
 mod chat_page;
+mod community;
 mod composer;
 mod constants;
 mod conversation;
 mod data;
 mod dialogs;
+mod group_settings;
 mod helpers;
 pub mod layout_pref;
 pub mod media;
@@ -50,6 +52,9 @@ pub(crate) use media::thumbnail::*;
 pub use composer::*;
 pub use conversation::{MentionText, TextMenuRequest};
 pub use chat_page::*;
+pub use community::ChatListEntry;
+pub(crate) use community::*;
+pub(crate) use group_settings::*;
 pub use state::*;
 
 pub(crate) use constants::*;

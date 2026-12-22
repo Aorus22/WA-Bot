@@ -128,6 +128,12 @@ impl ChatView {
 
     /// Start replying to a message
     pub fn start_reply(&mut self, msg: Message, window: &mut Window, cx: &mut Context<Self>) {
+        if self.read_only_chat(cx).is_some_and(|chat| !chat.is_announcement) {
+            self.context_menu = None;
+            toast::error("Only admins can send messages.", cx);
+            cx.notify();
+            return;
+        }
         self.reply_to = Some(msg);
         self.editing_message = None;
         self.context_menu = None;

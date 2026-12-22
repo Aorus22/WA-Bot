@@ -55,6 +55,7 @@ type WhatsAppEventHandler struct {
 	mediaRetries *MediaRetryHub
 	settingsRepo repository.SettingsRepository
 	statusRepair sync.Once
+	groupSync    groupSync
 }
 
 type LuaService interface {
@@ -117,6 +118,7 @@ func (h *WhatsAppEventHandler) HandleEvent(evt interface{}) {
 	// event will do: the connected event can fire before the store is bound.
 	if h.msgStore != nil {
 		h.statusRepair.Do(func() { go h.repairGroupStatuses() })
+		h.syncJoinedGroups()
 	}
 	switch v := evt.(type) {
 	case *events.MediaRetry:
@@ -129,6 +131,7 @@ func (h *WhatsAppEventHandler) HandleEvent(evt interface{}) {
 		if h.accounts != nil {
 			h.accounts.HandlePaired(v.ID.User)
 		}
+		h.groupSync.reset()
 	case *events.LoggedOut:
 		// Unlinked from the phone. Reset off the receive loop: it disconnects.
 		if h.accounts != nil {
@@ -146,6 +149,10 @@ func (h *WhatsAppEventHandler) HandleEvent(evt interface{}) {
 		// phone or another linked device) and never render them as bubbles.
 		if rm := v.Message.GetReactionMessage(); rm != nil {
 			h.handleReaction(v, rm)
+			return
+		}
+		if v.Message.GetEncReactionMessage() != nil {
+			h.handleAnnouncementReaction(v)
 			return
 		}
 		if v.Message.GetPollUpdateMessage() != nil {
@@ -192,6 +199,9 @@ func (h *WhatsAppEventHandler) HandleEvent(evt interface{}) {
 			}
 		}
 
+		if v.Message.GetEncCommentMessage() != nil && !h.openComment(v) {
+			return
+		}
 		h.handleMessage(v)
 	case *events.Connected:
 		// Ticks written before per-member receipts existed can be too far
@@ -266,11 +276,7 @@ func (h *WhatsAppEventHandler) refreshGroupCache(ctx context.Context, chatID str
 		fmt.Printf("[GROUP] Failed to refresh %s: %v\n", chatID, err)
 		return nil
 	}
-	var ownJID waTypes.JID
-	if id := h.waClient.CoreClient().Store.ID; id != nil {
-		ownJID = id.ToNonAD()
-	}
-	cache := whatsappInfra.BuildGroupCache(info, ownJID)
+	cache := whatsappInfra.BuildGroupCache(info, h.waClient.OwnJIDs()...)
 	if err := h.msgStore.SaveGroupCache(cache); err != nil {
 		fmt.Printf("[GROUP] Failed to cache %s: %v\n", chatID, err)
 	}
@@ -289,10 +295,24 @@ func (h *WhatsAppEventHandler) handleGroupInfo(evt *events.GroupInfo) {
 		}
 		h.applyDisappearingSetting(chatID, secs)
 	}
+	if h.applyGroupMembership(evt) {
+		return
+	}
+	linked := h.applyCommunityLink(evt)
+	if h.waClient == nil {
+		return
+	}
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
+		before := h.msgStore.GetGroupKind(chatID)
+		if linked != "" {
+			h.refreshGroupCache(ctx, linked)
+		}
 		cache := h.refreshGroupCache(ctx, chatID)
+		if linked != "" || cache != nil && before != h.msgStore.GetGroupKind(chatID) {
+			h.communitiesChanged()
+		}
 		if cache == nil {
 			return
 		}
@@ -322,8 +342,10 @@ func (h *WhatsAppEventHandler) handleJoinedGroup(evt *events.JoinedGroup) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		if cache := h.refreshGroupCache(ctx, evt.JID.String()); cache != nil && cache.Name != "" {
-			h.msgStore.UpdateChatName(evt.JID.String(), cache.Name)
+		if cache := h.refreshGroupCache(ctx, evt.JID.String()); cache != nil && !cache.IsCommunity {
+			if err := h.msgStore.EnsureGroupChat(cache.JID, cache.Name); err != nil {
+				fmt.Printf("[GROUP] Failed to add chat %s: %v\n", cache.JID, err)
+			}
 		}
 		h.httpServer.BroadcastMessage("chats_changed", map[string]interface{}{"reason": "joined_group"})
 	}()

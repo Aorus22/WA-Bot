@@ -44,6 +44,7 @@ impl ChatView {
         self.is_info_sheet_open = true;
         self.info_media_open = false;
         self.info_confirm_exit = false;
+        self.group_settings.reset();
         self.is_starred_sheet_open = false;
         self.starred_sheet_closing = false;
         self.is_search_sheet_open = false;

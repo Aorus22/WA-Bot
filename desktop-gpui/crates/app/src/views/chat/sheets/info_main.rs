@@ -69,9 +69,10 @@ impl ChatView {
             .filter(|g| g.jid == chat.id)
             .map(|g| g.participants.len().max(g.participant_count));
         let subtitle = if is_group {
+            let kind = if chat.community_name.is_empty() { "Group" } else { chat.community_name.as_str() };
             match member_count {
-                Some(n) => format!("Group · {n} members"),
-                None => "Group".to_string(),
+                Some(n) => format!("{kind} · {n} members"),
+                None => kind.to_string(),
             }
         } else {
             format!("+{}", chat.id.split('@').next().unwrap_or(&chat.id))
@@ -82,6 +83,9 @@ impl ChatView {
             .filter(|g| g.jid == chat.id)
             .and_then(|g| g.description.clone())
             .filter(|d| !d.trim().is_empty());
+
+        let can_add =
+            self.group_info.as_ref().is_some_and(|group| group.jid == chat.id && can_add_members(group));
 
         // ---- quick actions ------------------------------------------------
         let action = |id: &'static str, icon: &'static [u8], label: &'static str| {
@@ -118,7 +122,7 @@ impl ChatView {
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| this.start_call(true, cx)),
             ))
-            .children(is_group.then(|| {
+            .children(can_add.then(|| {
                 let cid = chat.id.clone();
                 action("info-act-add", PLUS_SVG, "Add").on_mouse_down(
                     MouseButton::Left,
@@ -359,38 +363,13 @@ impl ChatView {
                     .child(div().text_sm().text_color(muted_text).child("Loading members…"))
                     .into_any_element()
             } else if let Some(group) = self.group_info.as_ref().filter(|g| g.jid == chat.id) {
-                boxed_list(cx, group.participants.iter().map(|participant| {
-                        let name = participant
-                            .name
-                            .as_deref()
-                            .filter(|name| !name.trim().is_empty())
-                            .unwrap_or_else(|| participant.jid.split('@').next().unwrap_or(&participant.jid));
-                        h_flex()
-                            .w_full()
-                            .items_center()
-                            .gap_3()
-                            .px_2()
-                            .py_2()
-                            .rounded_lg()
-                            .child(render_avatar(&participant.jid, name, "", false, 36.0, &base_url, &theme))
-                            .child(
-                                v_flex()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .child(div().text_sm().text_color(text_color).child(name.to_string()))
-                                    .child(div().text_xs().text_color(muted_text).child(participant.jid.clone())),
-                            )
-                            .children(participant.is_admin.then(|| {
-                                div()
-                                    .px_2()
-                                    .py(px(2.0))
-                                    .rounded_md()
-                                    .text_size(px(10.5))
-                                    .text_color(primary_color)
-                                    .bg(primary_color.opacity(0.15))
-                                    .child("Group admin")
-                            }))
-                    }))
+                boxed_list(
+                    cx,
+                    group
+                        .participants
+                        .iter()
+                        .map(|participant| self.render_group_member(group, participant, &base_url, cx)),
+                )
                 .into_any_element()
             } else {
                 div().py_4().px_2().text_sm().text_color(muted_text).child("Group members unavailable").into_any_element()
@@ -399,7 +378,8 @@ impl ChatView {
         });
 
         // ---- leaving ------------------------------------------------------
-        let exit = is_group.then(|| {
+        // The announcement group is left together with its community.
+        let exit = (is_group && !chat.is_announcement).then(|| {
             let confirming = self.info_confirm_exit;
             let cid = chat.id.clone();
             Self::info_row(
@@ -421,6 +401,12 @@ impl ChatView {
             }))
         });
 
+        let group_settings = self
+            .group_info
+            .as_ref()
+            .filter(|group| is_group && group.jid == chat.id)
+            .and_then(|group| self.render_group_settings(group, cx));
+
         let divider = || div().h(px(1.0)).w_full().bg(border_color.opacity(0.3));
 
         v_flex()
@@ -438,7 +424,7 @@ impl ChatView {
                             .text_color(text_color)
                             .max_w_full()
                             .overflow_hidden()
-                            .child(chat.name.clone()),
+                            .child(chat_title(chat).to_string()),
                     )
                     .child(div().text_sm().text_color(muted_text).max_w_full().overflow_hidden().child(subtitle)),
             )
@@ -483,6 +469,7 @@ impl ChatView {
                             ),
                     )
             }))
+            .children(group_settings)
             .child(divider())
             .child(media_section)
             .child(divider())

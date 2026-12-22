@@ -159,13 +159,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 				break
 			case "group_updated":
 				if (message.payload?.group?.name) {
-					useChatStore.setState((state) => ({
-						chats: state.chats.map((chat) =>
-							chat.id === message.payload.chatId
-								? { ...chat, name: message.payload.group.name }
-								: chat
-						),
-					}))
+					const { name, announce, ownRole } = message.payload.group
+					useChatStore.getState().patchChat(message.payload.chatId, {
+						name,
+						readOnly: Boolean(announce) && ownRole !== "admin" && ownRole !== "superadmin",
+					})
 				}
 				break
 			case "chat_state":

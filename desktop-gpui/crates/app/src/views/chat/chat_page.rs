@@ -46,6 +46,12 @@ pub struct ChatView {
 
     // Cached filtered chats for zero-allocation scrolling
     pub cached_filtered_chats: Vec<Chat>,
+    /// Rows of the chat list: the filtered chats, grouped by community.
+    pub cached_chat_entries: Vec<ChatListEntry>,
+    /// Communities whose groups are folded away in the chat list.
+    pub collapsed_communities: HashSet<String>,
+    pub(crate) community: CommunityState,
+    pub(crate) group_settings: GroupSettingsState,
     pub last_filter_key: (u64, String, ChatFilter, bool),
     // Last ChatStore::messages_version seen by the render cache
     pub last_messages_version: u64,
@@ -129,6 +135,8 @@ pub struct ChatView {
     pub(crate) header_menu_dismissed: Option<(HeaderMenuKind, std::time::Instant)>,
     /// When set, the contact picker adds members to this group instead of creating one.
     pub add_members_for: Option<String>,
+    /// When set, the new group is created inside this community.
+    pub new_group_community: Option<String>,
     pub is_exporting_chat: bool,
     /// Select-messages mode: bubbles get checkboxes and the header becomes an action bar.
     pub select_mode: bool,
@@ -298,6 +306,12 @@ impl ChatView {
             has_more_next: false,
 
             cached_filtered_chats: Vec::new(),
+            cached_chat_entries: Vec::new(),
+            collapsed_communities: wabot_settings::DesktopSettings::load()
+                .map(|settings| settings.collapsed_communities.into_iter().collect())
+                .unwrap_or_default(),
+            community: CommunityState::default(),
+            group_settings: GroupSettingsState::default(),
             last_filter_key: (u64::MAX, String::new(), ChatFilter::All, false),
             last_messages_version: u64::MAX,
 
@@ -346,6 +360,7 @@ impl ChatView {
             header_press: None,
             header_menu_dismissed: None,
             add_members_for: None,
+            new_group_community: None,
             is_exporting_chat: false,
             select_mode: false,
             selected_messages: HashSet::new(),
@@ -572,6 +587,7 @@ impl Render for ChatView {
                         true
                     } else {
                         c.name.to_lowercase().contains(&query)
+                            || c.community_name.to_lowercase().contains(&query)
                             || c.id.to_lowercase().contains(&query)
                             || c.last_msg.to_lowercase().contains(&query)
                     }
@@ -591,6 +607,7 @@ impl Render for ChatView {
 
             self.cached_filtered_chats = filtered;
             self.last_filter_key = filter_key;
+            self.rebuild_chat_entries();
         }
         let pinned_count = self.cached_filtered_chats.iter().filter(|chat| chat.pinned_at.is_some()).count();
 
@@ -638,6 +655,20 @@ impl Render for ChatView {
         if let Some(chat) = selected_chat.as_ref() {
             if stale_pins.contains(&chat.id) {
                 self.load_pins(&chat.id, cx);
+            }
+        }
+        // A group changed its settings, members or community.
+        let stale_groups = if cx.has_global::<ChatStore>() {
+            ChatStore::global_mut(cx).take_stale_groups()
+        } else {
+            Default::default()
+        };
+        if !stale_groups.is_empty() {
+            if let Some(chat) = selected_chat.as_ref().filter(|chat| stale_groups.contains(&chat.id)) {
+                self.load_group_info(&chat.id, cx);
+            }
+            if self.community.open.as_ref().is_some_and(|jid| stale_groups.contains(jid)) {
+                self.load_community(cx);
             }
         }
         if starred_version != self.starred_version_seen {
@@ -842,9 +873,13 @@ impl ChatView {
         ) {
             overlays.push(el.into_any_element());
         }
+        // The community sheet opens the dialogs below, so it goes first.
+        overlays.extend(self.render_community_sheet(cx));
         if let Some(el) = self.render_new_group_dialog(cx) {
             overlays.push(el.into_any_element());
         }
+        overlays.extend(self.render_add_groups_dialog(cx));
+        overlays.extend(self.render_new_community_dialog(cx));
         if let Some(el) = self.render_forward_dialog(window, cx) {
             overlays.push(el.into_any_element());
         }

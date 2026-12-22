@@ -1,13 +1,15 @@
 import { useState, useEffect, useRef, memo, useMemo } from "react"
 import { Input } from "@/components/ui/input"
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
-import { Archive, ChevronLeft, Pin, Search, Star, VolumeX } from "lucide-react"
+import { Archive, ChevronDown, ChevronLeft, Megaphone, Network, Pin, Search, Star, VolumeX } from "lucide-react"
 import { api, type Chat } from "@/lib/api"
 import { cn } from "@/lib/utils"
 import { useChatStore } from "@/stores/chatStore"
 import { useTypingStore, typistsOf, typingLabel } from "@/stores/typingStore"
 import { toast } from "sonner"
 import { NewGroupDialog, JoinGroupDialog } from "./GroupPanels"
+import { CommunitySheet, NewCommunityDialog } from "./CommunityPanels"
+import { chatTitle, groupByCommunity, loadCollapsed, saveCollapsed, type ChatListEntry } from "./communityList"
 import { StarredSheet } from "./StarredSheet"
 import { Users, Link as LinkIcon } from "lucide-react"
 import {
@@ -95,6 +97,9 @@ export const ChatSidebar = memo(({
     const [searchQuery, setSearchQuery] = useState("")
     const [newGroupOpen, setNewGroupOpen] = useState(false)
     const [joinGroupOpen, setJoinGroupOpen] = useState(false)
+    const [newCommunityOpen, setNewCommunityOpen] = useState(false)
+    const [communityId, setCommunityId] = useState<string | null>(null)
+    const [collapsed, setCollapsed] = useState(loadCollapsed)
     const [starredOpen, setStarredOpen] = useState(false)
     const [loading, setLoading] = useState(false)
     const [archivedMode, setArchivedMode] = useState(false)
@@ -212,6 +217,7 @@ export const ChatSidebar = memo(({
             .filter((chat) =>
                 query === "" ||
 				(chat.name || "").toLowerCase().includes(query) ||
+				(chat.communityName || "").toLowerCase().includes(query) ||
 				(chat.lastMsg || "").toLowerCase().includes(query)
             )
             .sort((a, b) => {
@@ -221,6 +227,19 @@ export const ChatSidebar = memo(({
                 return b.lastTime - a.lastTime
             })
     }, [chats, searchQuery, archivedMode])
+    // Search results and the archive stay a flat list.
+    const entries = useMemo<ChatListEntry[]>(
+        () => archivedMode || searchQuery
+            ? filteredChats.map((chat) => ({ type: "chat", chat }))
+            : groupByCommunity(filteredChats),
+        [filteredChats, archivedMode, searchQuery]
+    )
+    const toggleCommunity = (jid: string) => {
+        const next = new Set(collapsed)
+        if (!next.delete(jid)) next.add(jid)
+        saveCollapsed(next)
+        setCollapsed(next)
+    }
     const pinnedCount = useMemo(
         () => filteredChats.filter(chat => Boolean(chat.pinnedAt)).length,
         [filteredChats]
@@ -257,6 +276,112 @@ export const ChatSidebar = memo(({
         })
     }
 
+    const renderChat = (chat: Chat, inCommunity = false) => (
+        <ContextMenu key={chat.id}>
+            <ContextMenuTrigger asChild>
+            <div data-chat-item>
+            <button
+                onClick={() => onChatSelect(chat)}
+                data-selected={selectedChatId === chat.id}
+                className={cn(
+                    "w-full flex items-center gap-4 p-3.5 rounded-card transition-all duration-200 group text-left relative",
+                    selectedChatId === chat.id
+                        ? "bg-primary/10 shadow-sm"
+                        : "hover:bg-muted/50 active:scale-[0.98]"
+                )}
+            >
+                {/* Active Indicator Line */}
+                {selectedChatId === chat.id && (
+                    <div data-adw-active-indicator className="absolute left-0 top-1/2 -translate-y-1/2 w-1 h-8 bg-primary rounded-r-full" />
+                )}
+
+                <div className="relative flex-shrink-0">
+                    <Avatar className="h-14 w-14 border-2 border-background shadow-sm group-hover:scale-105 transition-transform duration-200">
+                        <AvatarImage src={getAvatarUrl(chat)} />
+                        <AvatarFallback className="bg-primary/10 text-primary font-bold text-lg">
+	                                            {(chat.name || "?").charAt(0).toUpperCase()}
+                        </AvatarFallback>
+                    </Avatar>
+                </div>
+
+                <div className="flex-1 min-w-0 grid grid-cols-[1fr_auto] gap-3 items-center">
+                    {/* Left: Name and Message */}
+                    <div className="min-w-0 flex flex-col justify-center h-full">
+                        {chat.communityName && !inCommunity && (
+                            <p className="truncate text-[11px] font-medium text-muted-foreground">{chat.communityName}</p>
+                        )}
+                        <h3 className={cn(
+                            "font-bold truncate group-hover:text-primary transition-colors flex items-center gap-1.5",
+                            (Number(chat.unread) || 0) > 0 ? "text-foreground" : "text-foreground/90"
+                        )}>
+                            {chat.isAnnouncement && <Megaphone className="h-3.5 w-3.5 text-primary shrink-0" />}
+                            <span className="truncate">{chatTitle(chat)}</span>
+                            {chat.pinnedAt && <Pin className="h-3.5 w-3.5 text-muted-foreground shrink-0" />}
+                        </h3>
+                        <p className={cn(
+                            "text-sm truncate",
+                            (Number(chat.unread) || 0) > 0 ? "text-foreground font-semibold" : "text-muted-foreground/80"
+                        )}>
+                            <span className="inline-flex items-center gap-1 min-w-0">
+                                {chat.muteMode !== "off" && <VolumeX className="h-3.5 w-3.5 shrink-0" />}
+                                {(() => {
+                                    const label = typingLabel(typistsOf(typing, chat.id, jid => chats.find(c => c.id === jid)?.name), chat.isGroup)
+                                    return label
+                                        ? <span className="truncate font-medium text-emerald-500">{label}</span>
+                                        : <>
+                                            {chat.lastMessageFromMe && <ChatMessageStatus status={chat.lastMessageStatus} />}
+                                            <span className="truncate">{chat.lastMsg || "Tap to chat"}</span>
+                                        </>
+                                })()}
+                            </span>
+                        </p>
+                    </div>
+
+                    {/* Right: Time and Badge */}
+                    <div className="flex flex-col items-end justify-between shrink-0 self-stretch py-0.5 min-w-[48px]">
+                        <span className={cn(
+                            "text-[11px] font-medium uppercase tracking-tighter transition-colors duration-300",
+                            (Number(chat.unread) || 0) > 0 ? "text-[#00a884] font-bold" : "text-muted-foreground/70"
+                        )}>
+                            {chat.lastTime > 0 && formatTime(chat.lastTime)}
+                        </span>
+
+                        {(Number(chat.unread) || 0) > 0 && (
+                            <div className="bg-[#00a884] text-white min-w-[20px] h-5 px-1.5 rounded-full text-[10px] font-bold flex items-center justify-center shadow-sm ring-1 ring-background">
+                                {chat.unread}
+                            </div>
+                        )}
+                    </div>
+                </div>
+            </button>
+            </div>
+            </ContextMenuTrigger>
+            <ContextMenuContent className="w-48">
+                <ContextMenuItem onSelect={() => applyChatAction(chat, "pin", !chat.pinnedAt)}>
+                    <Pin className="h-4 w-4" /> {chat.pinnedAt ? "Unpin" : "Pin"}
+                </ContextMenuItem>
+                <ContextMenuItem onSelect={() => applyChatAction(chat, "archive", !chat.archived)}>
+                    <Archive className="h-4 w-4" /> {chat.archived ? "Unarchive" : "Archive"}
+                </ContextMenuItem>
+                <ContextMenuSeparator />
+                {chat.muteMode !== "off" ? (
+                    <ContextMenuItem onSelect={() => applyChatAction(chat, "mute", "off")}>
+                        <VolumeX className="h-4 w-4" /> Unmute
+                    </ContextMenuItem>
+                ) : (
+                    <ContextMenuSub>
+                        <ContextMenuSubTrigger><VolumeX className="h-4 w-4" /> Mute</ContextMenuSubTrigger>
+                        <ContextMenuSubContent className="w-40">
+                            <ContextMenuItem onSelect={() => applyChatAction(chat, "mute", "8h")}>8 hours</ContextMenuItem>
+                            <ContextMenuItem onSelect={() => applyChatAction(chat, "mute", "1w")}>1 week</ContextMenuItem>
+                            <ContextMenuItem onSelect={() => applyChatAction(chat, "mute", "forever")}>Always</ContextMenuItem>
+                        </ContextMenuSubContent>
+                    </ContextMenuSub>
+                )}
+            </ContextMenuContent>
+        </ContextMenu>
+    )
+
     return (
         <div data-chat-sidebar className={cn("flex flex-col h-full max-h-full bg-background border-r border-border/40 overflow-hidden", className)}>
             {/* Header */}
@@ -290,6 +415,14 @@ export const ChatSidebar = memo(({
                                 className="rounded-button p-2 hover:bg-muted text-muted-foreground hover:text-primary transition-colors"
                             >
                                 <Users className="h-4.5 w-4.5" />
+                            </button>
+                            <button
+                                aria-label="New community"
+                                title="New community"
+                                onClick={() => setNewCommunityOpen(true)}
+                                className="rounded-button p-2 hover:bg-muted text-muted-foreground hover:text-primary transition-colors"
+                            >
+                                <Network className="h-4.5 w-4.5" />
                             </button>
                             <button
                                 aria-label="Join via link"
@@ -352,112 +485,50 @@ export const ChatSidebar = memo(({
                 </div>
             ) : (
                 <div className="space-y-1 pb-4">
-                    {filteredChats.map((chat) => (
-                        <ContextMenu key={chat.id}>
-                            <ContextMenuTrigger asChild>
-                            <div data-chat-item>
-                            <button
-                                onClick={() => onChatSelect(chat)}
-                                data-selected={selectedChatId === chat.id}
-                                className={cn(
-                                    "w-full flex items-center gap-4 p-3.5 rounded-card transition-all duration-200 group text-left relative",
-                                    selectedChatId === chat.id
-                                        ? "bg-primary/10 shadow-sm"
-                                        : "hover:bg-muted/50 active:scale-[0.98]"
-                                )}
-                            >
-                                {/* Active Indicator Line */}
-                                {selectedChatId === chat.id && (
-                                    <div data-adw-active-indicator className="absolute left-0 top-1/2 -translate-y-1/2 w-1 h-8 bg-primary rounded-r-full" />
-                                )}
-
-                                <div className="relative flex-shrink-0">
-                                    <Avatar className="h-14 w-14 border-2 border-background shadow-sm group-hover:scale-105 transition-transform duration-200">
-                                        <AvatarImage src={getAvatarUrl(chat)} />
-                                        <AvatarFallback className="bg-primary/10 text-primary font-bold text-lg">
-	                                            {(chat.name || "?").charAt(0).toUpperCase()}
-                                        </AvatarFallback>
-                                    </Avatar>
-                                </div>
-
-                                <div className="flex-1 min-w-0 grid grid-cols-[1fr_auto] gap-3 items-center">
-                                    {/* Left: Name and Message */}
-                                    <div className="min-w-0 flex flex-col justify-center h-full">
-                                        <h3 className={cn(
-                                            "font-bold truncate group-hover:text-primary transition-colors flex items-center gap-1.5",
-                                            (Number(chat.unread) || 0) > 0 ? "text-foreground" : "text-foreground/90"
-                                        )}>
-                                            <span className="truncate">{chat.name}</span>
-                                            {chat.pinnedAt && <Pin className="h-3.5 w-3.5 text-muted-foreground shrink-0" />}
-                                        </h3>
-                                        <p className={cn(
-                                            "text-sm truncate",
-                                            (Number(chat.unread) || 0) > 0 ? "text-foreground font-semibold" : "text-muted-foreground/80"
-                                        )}>
-                                            <span className="inline-flex items-center gap-1 min-w-0">
-                                                {chat.muteMode !== "off" && <VolumeX className="h-3.5 w-3.5 shrink-0" />}
-                                                {(() => {
-                                                    const label = typingLabel(typistsOf(typing, chat.id, jid => chats.find(c => c.id === jid)?.name), chat.isGroup)
-                                                    return label
-                                                        ? <span className="truncate font-medium text-emerald-500">{label}</span>
-                                                        : <>
-                                                            {chat.lastMessageFromMe && <ChatMessageStatus status={chat.lastMessageStatus} />}
-                                                            <span className="truncate">{chat.lastMsg || "Tap to chat"}</span>
-                                                        </>
-                                                })()}
-                                            </span>
-                                        </p>
-                                    </div>
-
-                                    {/* Right: Time and Badge */}
-                                    <div className="flex flex-col items-end justify-between shrink-0 self-stretch py-0.5 min-w-[48px]">
-                                        <span className={cn(
-                                            "text-[11px] font-medium uppercase tracking-tighter transition-colors duration-300",
-                                            (Number(chat.unread) || 0) > 0 ? "text-[#00a884] font-bold" : "text-muted-foreground/70"
-                                        )}>
-                                            {formatTime(chat.lastTime)}
-                                        </span>
-                                        
-                                        {(Number(chat.unread) || 0) > 0 && (
-                                            <div className="bg-[#00a884] text-white min-w-[20px] h-5 px-1.5 rounded-full text-[10px] font-bold flex items-center justify-center shadow-sm ring-1 ring-background">
-                                                {chat.unread}
-                                            </div>
-                                        )}
-                                    </div>
-                                </div>
-                            </button>
+                    {entries.map((entry) => entry.type === "chat" ? renderChat(entry.chat) : (
+                        <div key={entry.jid} data-community>
+                            <div className="flex items-center gap-1 px-2 pt-2 pb-1">
+                                <button
+                                    aria-label={collapsed.has(entry.jid) ? "Show groups" : "Hide groups"}
+                                    onClick={() => toggleCommunity(entry.jid)}
+                                    className="rounded-button p-1.5 hover:bg-muted text-muted-foreground"
+                                >
+                                    <ChevronDown className={cn("h-4 w-4 transition-transform", collapsed.has(entry.jid) && "-rotate-90")} />
+                                </button>
+                                <button
+                                    title="Community info"
+                                    onClick={() => setCommunityId(entry.jid)}
+                                    className="flex flex-1 min-w-0 items-center gap-2 rounded-button px-1.5 py-1 text-left hover:bg-muted"
+                                >
+                                    <Network className="h-4 w-4 shrink-0 text-primary" />
+                                    <span className="flex-1 truncate text-sm font-bold">{entry.name}</span>
+                                    {collapsed.has(entry.jid) && entry.unread > 0 && (
+                                        <span className="text-xs font-bold text-[#00a884]">{entry.unread}</span>
+                                    )}
+                                </button>
                             </div>
-                            </ContextMenuTrigger>
-                            <ContextMenuContent className="w-48">
-                                <ContextMenuItem onSelect={() => applyChatAction(chat, "pin", !chat.pinnedAt)}>
-                                    <Pin className="h-4 w-4" /> {chat.pinnedAt ? "Unpin" : "Pin"}
-                                </ContextMenuItem>
-                                <ContextMenuItem onSelect={() => applyChatAction(chat, "archive", !chat.archived)}>
-                                    <Archive className="h-4 w-4" /> {chat.archived ? "Unarchive" : "Archive"}
-                                </ContextMenuItem>
-                                <ContextMenuSeparator />
-                                {chat.muteMode !== "off" ? (
-                                    <ContextMenuItem onSelect={() => applyChatAction(chat, "mute", "off")}>
-                                        <VolumeX className="h-4 w-4" /> Unmute
-                                    </ContextMenuItem>
-                                ) : (
-                                    <ContextMenuSub>
-                                        <ContextMenuSubTrigger><VolumeX className="h-4 w-4" /> Mute</ContextMenuSubTrigger>
-                                        <ContextMenuSubContent className="w-40">
-                                            <ContextMenuItem onSelect={() => applyChatAction(chat, "mute", "8h")}>8 hours</ContextMenuItem>
-                                            <ContextMenuItem onSelect={() => applyChatAction(chat, "mute", "1w")}>1 week</ContextMenuItem>
-                                            <ContextMenuItem onSelect={() => applyChatAction(chat, "mute", "forever")}>Always</ContextMenuItem>
-                                        </ContextMenuSubContent>
-                                    </ContextMenuSub>
-                                )}
-                            </ContextMenuContent>
-                        </ContextMenu>
+                            {!collapsed.has(entry.jid) && <div className="space-y-1 pl-3">{entry.chats.map((chat) => renderChat(chat, true))}</div>}
+                        </div>
                     ))}
                 </div>
             )}
             </div>
                     <NewGroupDialog open={newGroupOpen} onOpenChange={setNewGroupOpen} />
             <JoinGroupDialog open={joinGroupOpen} onOpenChange={setJoinGroupOpen} />
+            <NewCommunityDialog open={newCommunityOpen} onOpenChange={setNewCommunityOpen} onCreated={setCommunityId} />
+            <CommunitySheet
+                communityId={communityId}
+                onClose={() => setCommunityId(null)}
+                onOpenGroup={(jid) => {
+                    const target = chats.find(chat => chat.id === jid)
+                    if (!target) {
+                        toast.error("That chat is no longer in your list")
+                        return
+                    }
+                    setCommunityId(null)
+                    onChatSelect(target)
+                }}
+            />
             <StarredSheet
                 open={starredOpen}
                 onClose={() => setStarredOpen(false)}

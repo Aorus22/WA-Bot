@@ -214,12 +214,17 @@ func (w *WhatsAppClient) SendText(ctx context.Context, to, text string, isAutoma
 }
 
 // sendMessage is whatsmeow's SendMessage plus the chat's disappearing timer
-// on every message that can carry one.
+// on every message that can carry one. A post to a community goes to its
+// announcement group.
 func (w *WhatsAppClient) sendMessage(ctx context.Context, to waTypes.JID, msg *waProto.Message, extra ...whatsmeow.SendRequestExtra) (whatsmeow.SendResponse, error) {
+	to = w.postTarget(to)
 	if lookup, ok := w.logger.(DisappearingLookup); ok {
 		if secs := lookup.ChatDisappearingSecs(to.ToNonAD().String()); secs > 0 {
 			stampExpiration(msg, secs)
 		}
+	}
+	if w.groupKind(to).IsAnnouncement {
+		stampSecret(msg)
 	}
 	return w.client.SendMessage(ctx, to, msg, extra...)
 }
@@ -602,6 +607,7 @@ func (w *WhatsAppClient) DeleteMessage(ctx context.Context, to string, msgID str
 	if err != nil {
 		return err
 	}
+	targetJID = w.postTarget(targetJID)
 	senderJID := w.client.Store.ID.ToNonAD()
 	_, err = w.sendMessage(ctx, targetJID, w.client.BuildRevoke(targetJID, senderJID, msgID))
 	return err
@@ -612,6 +618,7 @@ func (w *WhatsAppClient) EditMessage(ctx context.Context, to string, msgID strin
 	if err != nil {
 		return err
 	}
+	targetJID = w.postTarget(targetJID)
 	_, err = w.sendMessage(ctx, targetJID, w.client.BuildEdit(targetJID, msgID, &waProto.Message{
 		Conversation: proto.String(newText),
 	}))
@@ -625,6 +632,13 @@ func (w *WhatsAppClient) ReplyMessage(ctx context.Context, to string, msgID stri
 func (w *WhatsAppClient) ReplyMessageWithMentions(ctx context.Context, to, msgID, participant, text string, mentions []string) error {
 	targetJID, err := waTypes.ParseJID(to)
 	if err != nil {
+		return err
+	}
+
+	targetJID = w.postTarget(targetJID)
+	if kind := w.groupKind(targetJID); kind.IsAnnouncement && kind.ReadOnly {
+		// Members cannot post announcements, but they can comment on them.
+		_, err := w.SendComment(ctx, targetJID.String(), msgID, participant, text, mentions, false)
 		return err
 	}
 
@@ -1024,7 +1038,11 @@ func (w *WhatsAppClient) GetProfilePictureInfo(ctx context.Context, jid string) 
 		return "", err
 	}
 
-	info, err := w.client.GetProfilePictureInfo(ctx, targetJID, nil)
+	var params *whatsmeow.GetProfilePictureParams
+	if w.groupKind(targetJID).IsCommunity {
+		params = &whatsmeow.GetProfilePictureParams{IsCommunity: true}
+	}
+	info, err := w.client.GetProfilePictureInfo(ctx, targetJID, params)
 	if err != nil {
 		return "", err
 	}
@@ -1146,6 +1164,10 @@ func (w *WhatsAppClient) SendReaction(ctx context.Context, to, msgID, emoji, aut
 	targetJID, err := waTypes.ParseJID(to)
 	if err != nil {
 		return err
+	}
+	targetJID = w.postTarget(targetJID)
+	if w.groupKind(targetJID).IsAnnouncement {
+		return w.sendAnnouncementReaction(ctx, targetJID, msgID, emoji, authorJID)
 	}
 	author := waTypes.EmptyJID
 	if authorJID != "" && authorJID != "me" {

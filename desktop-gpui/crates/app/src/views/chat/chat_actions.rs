@@ -154,6 +154,10 @@ impl ChatView {
                     mute_mode: "off".to_string(),
                     muted_until: None,
                     disappearing_secs: 0,
+                    community_jid: String::new(),
+                    community_name: String::new(),
+                    is_announcement: false,
+                    read_only: false,
                 });
                 store.chats_version = store.chats_version.wrapping_add(1);
             }
@@ -351,6 +355,29 @@ impl ChatView {
 
         let participants: Vec<String> = self.new_group_selected.iter().cloned().collect();
         self.is_creating_group = true;
+        if let Some(community_id) = self.new_group_community.clone() {
+            Self::run_request(
+                cx,
+                move |client| async move {
+                    client.create_community_group(&community_id, &name, &participants).await
+                },
+                |this, result, cx| {
+                    this.is_creating_group = false;
+                    match result {
+                        Ok(community) => {
+                            this.close_new_group(cx);
+                            this.new_group_name.clear();
+                            this.new_group_selected.clear();
+                            toast::success("Group created", cx);
+                            this.apply_community(community, cx);
+                        }
+                        Err(err) => toast::error(format!("Failed to create group: {err}"), cx),
+                    }
+                },
+            );
+            cx.notify();
+            return;
+        }
 
         let base_url = if cx.has_global::<AuthState>() {
             AuthState::global(cx).base_url.clone()
@@ -414,7 +441,7 @@ impl ChatView {
             async move {
                 let client = HttpClient::new(&base_url);
                 let res = TOKIO_RT
-                    .spawn(async move { client.join_group(&link).await })
+                    .spawn(async move { client.join_group_with_link(&link).await })
                     .await;
 
                 let _ = cx_handle.update(|cx: &mut App| {
@@ -499,10 +526,31 @@ impl ChatView {
         .detach();
     }
 
+    /// Open the new group dialog; with a community, the group is created inside it.
+    pub(crate) fn open_new_group(&mut self, community: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+        self.header_menu = None;
+        self.add_members_for = None;
+        self.new_group_community = community;
+        self.new_group_selected.clear();
+        self.is_new_group_open = true;
+        if let Some(field) = self.new_group_field.as_ref() {
+            field.focus(window, cx);
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn close_new_group(&mut self, cx: &mut Context<Self>) {
+        self.is_new_group_open = false;
+        self.add_members_for = None;
+        self.new_group_community = None;
+        cx.notify();
+    }
+
     /// Open the contact picker to add members to the open group.
     pub fn open_add_members(&mut self, chat_id: String, cx: &mut Context<Self>) {
         self.header_menu = None;
         self.new_group_selected.clear();
+        self.new_group_community = None;
         self.add_members_for = Some(chat_id);
         self.is_new_group_open = true;
         cx.notify();

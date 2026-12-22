@@ -37,6 +37,17 @@ pub struct Chat {
     /// Disappearing-messages timer in seconds; 0 = off.
     #[serde(default)]
     pub disappearing_secs: u32,
+    /// The community this group belongs to, empty when it belongs to none.
+    #[serde(default)]
+    pub community_jid: String,
+    #[serde(default)]
+    pub community_name: String,
+    /// The announcement group of its community.
+    #[serde(default)]
+    pub is_announcement: bool,
+    /// Only admins can send here, and this account is not one.
+    #[serde(default)]
+    pub read_only: bool,
 }
 
 fn default_mute_mode() -> String {

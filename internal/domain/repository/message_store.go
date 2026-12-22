@@ -281,6 +281,13 @@ type Chat struct {
 	HasUnreadMention  bool   `json:"hasUnreadMention"`
 	// DisappearingSecs is the chat's disappearing-messages timer (0 = off).
 	DisappearingSecs uint32 `json:"disappearingSecs,omitempty"`
+	// CommunityJID and CommunityName are the community a group is linked to.
+	CommunityJID  string `json:"communityJid,omitempty"`
+	CommunityName string `json:"communityName,omitempty"`
+	// IsAnnouncement marks a community's announcement group.
+	IsAnnouncement bool `json:"isAnnouncement,omitempty"`
+	// ReadOnly is set when only admins may post and this account is not one.
+	ReadOnly bool `json:"readOnly,omitempty"`
 }
 
 type Contact struct {
@@ -514,6 +521,10 @@ func (s *MessageStore) initLocked() error {
 		if _, err := s.db.Exec(query); err != nil {
 			return fmt.Errorf("failed to create table: %w", err)
 		}
+	}
+
+	if err := s.initGroupTables(); err != nil {
+		return fmt.Errorf("failed to create group tables: %w", err)
 	}
 
 	// Migration: Add is_automatic column if it doesn't exist
@@ -1076,10 +1087,18 @@ func (s *MessageStore) GetChats() ([]Chat, error) {
 			g.pinned_at,
 			g.mute_mode,
 			g.muted_until,
-			g.ephemeral_secs
+			g.ephemeral_secs,
+			COALESCE(gc.community_jid, ''),
+			COALESCE(parent.name, ''),
+			COALESCE(gc.is_announcement, 0),
+			COALESCE(gc.announce, 0),
+			COALESCE(gc.own_role, '')
                 FROM grouped_chats g
                 LEFT JOIN chat_last_messages lm ON lm.target_id = g.target_id
                 LEFT JOIN messages last_message ON last_message.id = lm.message_id
+                LEFT JOIN group_cache gc ON gc.jid = g.target_id
+                LEFT JOIN group_cache parent ON parent.jid = gc.community_jid AND gc.community_jid <> ''
+                WHERE COALESCE(gc.is_community, 0) = 0
                 ORDER BY g.last_time DESC
         `
 
@@ -1092,7 +1111,8 @@ func (s *MessageStore) GetChats() ([]Chat, error) {
 	var chats []Chat
 	for rows.Next() {
 		var chat Chat
-		var isActive, isGroup, archived int
+		var isActive, isGroup, archived, isAnnouncement, announce int
+		var ownRole string
 		var pinnedAt, mutedUntil sql.NullInt64
 		err := rows.Scan(
 			&chat.ID,
@@ -1111,6 +1131,11 @@ func (s *MessageStore) GetChats() ([]Chat, error) {
 			&chat.MuteMode,
 			&mutedUntil,
 			&chat.DisappearingSecs,
+			&chat.CommunityJID,
+			&chat.CommunityName,
+			&isAnnouncement,
+			&announce,
+			&ownRole,
 		)
 		if err != nil {
 			return nil, err
@@ -1118,6 +1143,8 @@ func (s *MessageStore) GetChats() ([]Chat, error) {
 		chat.IsActive = isActive == 1
 		chat.IsGroup = isGroup == 1
 		chat.Archived = archived == 1
+		chat.IsAnnouncement = isAnnouncement == 1
+		chat.ReadOnly = readOnlyRole(announce == 1, ownRole)
 		if pinnedAt.Valid && pinnedAt.Int64 > 0 {
 			v := pinnedAt.Int64
 			chat.PinnedAt = &v

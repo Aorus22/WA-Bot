@@ -172,7 +172,15 @@ func NormalizeInviteLink(link string) string {
 
 // BuildGroupCache converts a whatsmeow GroupInfo into the cached snapshot,
 // resolving our own role from the participant list.
-func BuildGroupCache(info *waTypes.GroupInfo, ownJID waTypes.JID) *repository.GroupCache {
+func BuildGroupCache(info *waTypes.GroupInfo, ownJIDs ...waTypes.JID) *repository.GroupCache {
+	isOwn := func(jid waTypes.JID) bool {
+		for _, own := range ownJIDs {
+			if own.User != "" && jid.User == own.User {
+				return true
+			}
+		}
+		return false
+	}
 	cache := &repository.GroupCache{
 		JID:          info.JID.String(),
 		Name:         info.Name,
@@ -181,6 +189,12 @@ func BuildGroupCache(info *waTypes.GroupInfo, ownJID waTypes.JID) *repository.Gr
 		Locked:       info.IsLocked,
 		Announce:     info.IsAnnounce,
 		JoinApproval: info.GroupMembershipApprovalMode.IsJoinApprovalRequired,
+
+		IsCommunity:    info.IsParent,
+		IsAnnouncement: info.IsDefaultSubGroup,
+	}
+	if !info.LinkedParentJID.IsEmpty() {
+		cache.CommunityJID = info.LinkedParentJID.String()
 	}
 	if info.MemberAddMode == waTypes.GroupMemberAddModeAdmin {
 		cache.MemberAddMode = "admin_add"
@@ -199,7 +213,7 @@ func BuildGroupCache(info *waTypes.GroupInfo, ownJID waTypes.JID) *repository.Gr
 		if !p.PhoneNumber.IsEmpty() {
 			entry.JID = p.PhoneNumber.String()
 		}
-		if p.JID.User == ownJID.User || p.LID.User == ownJID.User || p.PhoneNumber.User == ownJID.User {
+		if isOwn(p.JID) || isOwn(p.LID) || isOwn(p.PhoneNumber) {
 			switch {
 			case p.IsSuperAdmin:
 				cache.OwnRole = "superadmin"

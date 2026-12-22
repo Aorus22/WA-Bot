@@ -40,9 +40,7 @@ impl ChatView {
                 crate::components::overlay::Modal::new("new-group-in")
                     .on_dismiss(move |_, cx| {
                         let _ = entity.update(cx, |this, cx| {
-                            this.is_new_group_open = false;
-                            this.add_members_for = None;
-                            cx.notify();
+                            this.close_new_group(cx);
                         });
                     })
                     .render(
@@ -66,9 +64,7 @@ impl ChatView {
                                             .hover(|s| s.bg(theme.muted.opacity(0.5)))
                                             .child(svg().data(X_SVG).size(px(16.0)).text_color(muted_text))
                                             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
-                                                this.is_new_group_open = false;
-                                                this.add_members_for = None;
-                                                cx.notify();
+                                                this.close_new_group(cx);
                                             })),
                                     ),
                             )
@@ -142,9 +138,7 @@ impl ChatView {
                                             .text_color(text_color)
                                             .child("Cancel")
                                             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
-                                                this.is_new_group_open = false;
-                                                this.add_members_for = None;
-                                                cx.notify();
+                                                this.close_new_group(cx);
                                             })),
                                     )
                                     .child(

@@ -9,7 +9,7 @@ use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 use tokio_tungstenite::tungstenite::Message as TungsteniteMessage;
 
-use crate::dto::{ChatState, Message, ReactionEntry};
+use crate::dto::{ChatState, GroupCache, Message, ReactionEntry};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct WsMessage {
@@ -103,7 +103,8 @@ pub enum WsEvent {
         reason: String,
     },
     GroupUpdated {
-        jid: String,
+        chat_id: String,
+        group: Option<Box<GroupCache>>,
     },
     StatusNew {
         sender: String,
@@ -368,12 +369,12 @@ impl WsMessage {
                     .to_string(),
             },
             "group_updated" => WsEvent::GroupUpdated {
-                jid: self
+                chat_id: self.chat_id_field(),
+                group: self
                     .payload
-                    .get("jid")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or_default()
-                    .to_string(),
+                    .get("group")
+                    .and_then(|g| serde_json::from_value(g.clone()).ok())
+                    .map(Box::new),
             },
             "status_new" => WsEvent::StatusNew {
                 sender: self

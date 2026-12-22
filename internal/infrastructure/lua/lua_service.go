@@ -233,6 +233,7 @@ func (s *LuaService) newLuaState(ctx context.Context) *lua.LState {
 	L.SetGlobal("set_state", L.NewFunction(s.luaSetState))
 	L.SetGlobal("get_groups", L.NewFunction(s.luaGetGroups))
 	L.SetGlobal("get_participants", L.NewFunction(s.luaGetParticipants))
+	s.registerCommunities(L)
 	L.SetGlobal("get_duration", L.NewFunction(s.luaGetDuration))
 	L.SetGlobal("get_mime_type", L.NewFunction(s.luaGetMimeType))
 	L.SetGlobal("json_decode", L.NewFunction(s.luaJSONDecode))
@@ -1101,15 +1102,7 @@ func (s *LuaService) TestTrigger(ctx context.Context, pattern, script, message s
 		L.Push(lua.LString("https://instagram.com/mock"))
 		return 1
 	}))
-	L.SetGlobal("get_groups", L.NewFunction(func(L *lua.LState) int {
-		t := L.NewTable()
-		g := L.NewTable()
-		L.RawSet(g, lua.LString("jid"), lua.LString("12345@g.us"))
-		L.RawSet(g, lua.LString("name"), lua.LString("Test Group"))
-		L.RawSet(t, lua.LNumber(1), g)
-		L.Push(t)
-		return 1
-	}))
+	registerCommunityStubs(L, func(line string) { actions = append(actions, line) })
 	L.SetGlobal("get_participants", L.NewFunction(func(L *lua.LState) int {
 		t := L.NewTable()
 		p := L.NewTable()
@@ -1513,10 +1506,7 @@ func (s *LuaService) luaGetGroups(L *lua.LState) int {
 	}
 	table := L.NewTable()
 	for i, g := range groups {
-		gTable := L.NewTable()
-		L.RawSet(gTable, lua.LString("jid"), lua.LString(g.JID.String()))
-		L.RawSet(gTable, lua.LString("name"), lua.LString(g.Name))
-		L.RawSet(table, lua.LNumber(i+1), gTable)
+		L.RawSet(table, lua.LNumber(i+1), groupTable(L, g))
 	}
 	L.Push(table)
 	return 1

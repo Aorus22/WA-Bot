@@ -25,6 +25,8 @@ impl ChatView {
         } else {
             "http://127.0.0.1:3000/api".to_string()
         };
+        let notice = self.composer_notice(cx);
+        let read_only = self.read_only_chat(cx).is_some();
         // No bar behind the pill: it floats over the chat, as in WhatsApp Web.
         v_flex()
             .relative()
@@ -140,18 +142,22 @@ impl ChatView {
             })
             // The full attachment review is rendered above the composer.
             // Preview card for the link being typed
-            .children(self.render_compose_link_preview(cx))
+            .children(if notice.is_none() { self.render_compose_link_preview(cx) } else { None })
             // Attach (+) menu, emoji and sticker panels
-            .children(self.render_attach_panel(
-                theme,
-                border_color,
-                card_bg,
-                primary_color,
-                text_color,
-                muted_text,
-                window,
-                cx,
-            ))
+            .children(if read_only {
+                None
+            } else {
+                self.render_attach_panel(
+                    theme,
+                    border_color,
+                    card_bg,
+                    primary_color,
+                    text_color,
+                    muted_text,
+                    window,
+                    cx,
+                )
+            })
             .children({
                 let members = self.mention_candidates();
                 let selected = self.mention_index.min(members.len().saturating_sub(1));
@@ -212,6 +218,14 @@ impl ChatView {
             .when(self.pending_attachments.is_empty(), |el| el.child(if let Some(bar) = self.render_voice_bar(cx) {
                 // Recording a voice note: the bar takes the pill's place.
                 bar
+            } else if let Some(notice) = notice {
+                div()
+                    .px_4()
+                    .py_5()
+                    .text_center()
+                    .text_sm()
+                    .text_color(muted_text)
+                    .child(notice)
             } else {
                 let has_text = !self.compose_text.trim().is_empty();
                 let emoji_open = matches!(self.attach_panel, AttachPanel::Emoji | AttachPanel::Sticker);
@@ -263,7 +277,7 @@ impl ChatView {
                                 }
                             }))
                             // Attach: media, poll, location, contact...
-                            .child(
+                            .children((!read_only).then(|| {
                                 icon_button("btn-attach", attach_open)
                                     .tooltip(move |window, cx| Tooltip::new("Attach").build(window, cx))
                                     .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
@@ -272,10 +286,10 @@ impl ChatView {
                                     }))
                                     .child(svg().data(PAPERCLIP_SVG).size(px(20.0)).text_color(
                                         if attach_open { primary_color } else { muted_text }
-                                    )),
-                            )
+                                    ))
+                            }))
                             // Emoji and stickers
-                            .child(
+                            .children((!read_only).then(|| {
                                 icon_button("btn-emoji", emoji_open)
                                     .tooltip(move |window, cx| Tooltip::new("Emoji and stickers").build(window, cx))
                                     .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
@@ -288,8 +302,8 @@ impl ChatView {
                                     }))
                                     .child(svg().data(STICKER_SVG).size(px(20.0)).text_color(
                                         if emoji_open { primary_color } else { muted_text }
-                                    )),
-                            )
+                                    ))
+                            }))
                             .child({
                                 let state = self.compose_textarea.as_ref().expect("composer textarea initialized");
                                 let view = cx.entity();
@@ -308,8 +322,8 @@ impl ChatView {
                                         .into_any_element(),
                                 )
                             })
-                            // Send once there is something to send, mic otherwise.
-                            .child(if has_text {
+                            // Send once there is something to send, mic otherwise; comments are text only.
+                            .child(if has_text || read_only {
                                 icon_button_base("btn-send")
                                     .bg(primary_color)
                                     .hover(|h| h.opacity(0.85))

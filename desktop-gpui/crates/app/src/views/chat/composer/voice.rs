@@ -7,7 +7,7 @@ impl ChatView {
     /// at once and the clock starts when the microphone answers.
     pub(crate) fn start_voice_recording(&mut self, cx: &mut Context<Self>) {
         let Some(chat_id) = self.selected_chat_id.clone() else { return };
-        if self.voice.is_some() {
+        if self.voice.is_some() || self.read_only_chat(cx).is_some() {
             return;
         }
         self.voice_seq = self.voice_seq.wrapping_add(1);

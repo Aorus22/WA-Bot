@@ -8,6 +8,7 @@ import { FileText, Image as ImageIcon, Link as LinkIcon, Video, File, Loader2, H
 import { toast } from "sonner"
 import { cn } from "@/lib/utils"
 import { useChatStore } from "@/stores/chatStore"
+import { chatTitle } from "./communityList"
 import { GroupMembersTab } from "./GroupPanels"
 import { DISAPPEARING_OPTIONS, disappearingTimerLabel } from "./disappearing"
 import { BoxedList } from "@/components/ui/boxed-list"
@@ -184,11 +185,11 @@ export function ChatInfoSheetModal({
 				<div className="flex items-center justify-center gap-4 py-4 px-4 border-b border-border/40 bg-muted/5 shrink-0">
 					<Avatar className="h-14 w-14 border-2 border-background shadow-lg flex-shrink-0">
 						<AvatarImage src={getAvatarUrl(chat)} />
-						<AvatarFallback className="text-xl bg-primary/10 text-primary font-bold">{chat.name.charAt(0).toUpperCase()}</AvatarFallback>
+						<AvatarFallback className="text-xl bg-primary/10 text-primary font-bold">{chatTitle(chat).charAt(0).toUpperCase()}</AvatarFallback>
 					</Avatar>
 					<div className="flex flex-col min-w-0">
-						<h2 className="text-base font-bold leading-tight truncate">{chat.name}</h2>
-						<p className="text-[11px] font-medium text-muted-foreground truncate">{chat.id}</p>
+						<h2 className="text-base font-bold leading-tight truncate">{chatTitle(chat)}</h2>
+						<p className="text-[11px] font-medium text-muted-foreground truncate">{chat.communityName || chat.id}</p>
 					</div>
 				</div>
 
