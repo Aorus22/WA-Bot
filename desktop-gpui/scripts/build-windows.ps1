@@ -16,7 +16,9 @@ New-Item -ItemType Directory -Force -Path "$OutputDir\database" | Out-Null
 New-Item -ItemType Directory -Force -Path "$OutputDir\media" | Out-Null
 
 Write-Host "==> [1/3] Building Go backend (Windows release)..." -ForegroundColor Cyan
+Push-Location "$RootDir\core"
 go build -trimpath -ldflags "-s -w" -o "$RootDir\wa-bot-backend.exe" ./cmd/api
+Pop-Location
 Copy-Item -Force "$RootDir\wa-bot-backend.exe" "$OutputDir\be\wa-bot-backend.exe"
 Copy-Item -Force "$RootDir\wa-bot-backend.exe" "$OutputDir\wa-bot-backend.exe"
 

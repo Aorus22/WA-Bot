@@ -1,6 +1,6 @@
 name: GHCR Server Image
 
-# Manual only. Builds Dockerfile.Server from the dispatched ref and pushes to GHCR
+# Manual only. Builds core/Dockerfile from the dispatched ref and pushes to GHCR
 # with both :latest and :sha-<short> tags.
 #   gh workflow run "GHCR Server Image" --ref main
 
@@ -46,7 +46,7 @@ jobs:
         uses: docker/build-push-action@v5
         with:
           context: .
-          file: Dockerfile.Server
+          file: core/Dockerfile
           push: true
           tags: |
             ${{ steps.meta.outputs.latest }}

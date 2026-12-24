@@ -6,7 +6,7 @@
   "scripts": {
     "start": "electron .",
     "dev": "NODE_ENV=development electron .",
-    "build:be": "cd ../ && go build -o wa-bot-backend ./cmd/api/main.go",
+    "build:be": "cd ../core && go build -o ../wa-bot-backend ./cmd/api/main.go",
     "build:fe": "cd ../web && npm run build",
     "build": "electron-builder --win --mac --linux",
     "build:win": "electron-builder --win",

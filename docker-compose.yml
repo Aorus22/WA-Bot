@@ -2,7 +2,7 @@ services:
   api:
     build:
       context: .
-      dockerfile: Dockerfile.Server
+      dockerfile: core/Dockerfile
     container_name: wa-bot-api
     restart: always
     volumes:
@@ -21,17 +21,6 @@ services:
     depends_on:
       - lightpanda
       - redis
-
-  frontend:
-    build:
-      context: .
-      dockerfile: Dockerfile.fe
-    container_name: wa-bot-fe
-    restart: always
-    ports:
-      - "80:80"
-    depends_on:
-      - api
 
   lightpanda:
     image: lightpanda/browser:nightly

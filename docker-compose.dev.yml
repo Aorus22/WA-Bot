@@ -2,7 +2,7 @@ services:
   api:
     build:
       context: .
-      dockerfile: Dockerfile.dev
+      dockerfile: core/Dockerfile.dev
     container_name: wa-bot-api-dev
     network_mode: host
     volumes:
@@ -37,7 +37,7 @@ services:
   frontend:
     build:
       context: ./web
-      dockerfile: ../Dockerfile.fe.dev
+      dockerfile: Dockerfile.dev
     container_name: wa-bot-fe-dev
     network_mode: host
     volumes:

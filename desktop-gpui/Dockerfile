@@ -2,7 +2,7 @@
 # cargo-chef builder image.
 #
 # Extract the built AppImage locally:
-#   docker build -f Dockerfile.GPUI-Linux --target export --output type=local,dest=desktop-gpui/dist .
+#   docker build -f desktop-gpui/Dockerfile --target export --output type=local,dest=desktop-gpui/dist .
 
 ARG BUILDER_IMAGE=ghcr.io/aorus22/wa-bot-gpui-builder:latest
 FROM ${BUILDER_IMAGE} AS builder

@@ -75,7 +75,7 @@ FROM base AS builder
 WORKDIR /opt/wabot-build
 
 # Pre-download Go modules
-COPY go.mod go.sum ./
+COPY core/go.mod core/go.sum ./
 RUN go mod download
 
 # Pre-cook Rust dependencies (release + test/dev profiles)

@@ -5,10 +5,11 @@ WORKDIR /app
 
 RUN apk add --no-cache gcc musl-dev sqlite-dev
 
-COPY go.mod go.sum ./
+COPY core/go.mod core/go.sum ./
 RUN go mod download
 
-COPY . .
+COPY core/ ./
+COPY bin/ ./bin/
 
 RUN --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=1 GOOS=linux GOARCH=amd64 go build -o wa-bot ./cmd/api

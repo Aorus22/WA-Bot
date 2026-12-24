@@ -42,7 +42,7 @@ jobs:
         uses: docker/build-push-action@v5
         with:
           context: .
-          file: Dockerfile.Builder-GPUI-Linux
+          file: desktop-gpui/Dockerfile.builder
           push: true
           tags: ghcr.io/aorus22/wa-bot-gpui-builder:latest
           cache-from: type=gha

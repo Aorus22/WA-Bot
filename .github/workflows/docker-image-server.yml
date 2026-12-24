@@ -2,7 +2,7 @@ name: Docker Image Server
 
 # Manual only. Nothing is built or pushed just because you pushed a commit.
 #   gh workflow run "Docker Image Server" -f confirm=YES
-# Builds Dockerfile.Server from the dispatched ref and pushes to Docker Hub.
+# Builds core/Dockerfile from the dispatched ref and pushes to Docker Hub.
 
 on:
   workflow_dispatch:
@@ -45,7 +45,7 @@ jobs:
         uses: docker/build-push-action@v5
         with:
           context: .
-          file: Dockerfile.Server
+          file: core/Dockerfile
           load: true
           tags: ${{ secrets.DOCKER_IMAGE }}
           cache-from: type=local,src=/tmp/.buildx-cache
