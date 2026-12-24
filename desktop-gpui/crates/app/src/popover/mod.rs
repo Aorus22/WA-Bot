@@ -224,7 +224,7 @@ const CARD_DEADLINE: Duration = Duration::from_secs(3);
 const POINTER_TIMEOUT: Duration = Duration::from_millis(120);
 
 pub fn is_open(cx: &App) -> bool {
-    cx.has_global::<PopoverState>() && cx.global::<PopoverState>().backdrop.is_some()
+    cx.has_global::<PopoverState>() && cx.global::<PopoverState>().generation != 0
 }
 
 pub fn set_card(cx: &mut App, handle: AnyWindowHandle) {
@@ -320,9 +320,7 @@ fn request_card(cx: &mut App, open_card: &OpenCard, pointer: Option<(f32, f32)>,
 
 /// Start a popover session: open the backdrop and, once the pointer is known
 /// (or after a short timeout), ask `open_card` to create the card window.
-/// `false` when the backdrop could not be created (the compositor has no
-/// layer-shell), so the caller can fall back to a regular window.
-pub fn open(cx: &mut App, open_card: OpenCard) -> bool {
+pub fn open(cx: &mut App, open_card: OpenCard, fallback: impl FnOnce(&mut App) + 'static) {
     if !cx.has_global::<PopoverState>() {
         cx.set_global(PopoverState::default());
     }
@@ -349,23 +347,41 @@ pub fn open(cx: &mut App, open_card: OpenCard) -> bool {
         kind: WindowKind::LayerShell(backdrop_layer_options()),
         ..Default::default()
     };
-    match cx.open_window(options, move |_, cx| {
+    cx.global_mut::<PopoverState>().generation = generation;
+    let pending = cx.open_window(options, move |_, cx| {
         cx.new(|_| Backdrop { open_card: backdrop_card })
-    }) {
-        Ok(handle) => {
-            *cx.global_mut::<PopoverState>() = PopoverState {
-                backdrop: Some(handle.into()),
-                generation,
-                started: Some(Instant::now()),
-                ..Default::default()
-            };
-        }
-        Err(e) => {
-            log(&format!("backdrop failed: {e:?}"));
-            return false;
-        }
-    }
+    });
+    cx.spawn(async move |cx| {
+        let result = pending.await;
+        cx.update(|cx| {
+            if cx.global::<PopoverState>().generation != generation {
+                if let Ok(handle) = result {
+                    remove(cx, handle.into());
+                }
+                return;
+            }
+            match result {
+                Ok(handle) => {
+                    let state = cx.global_mut::<PopoverState>();
+                    state.backdrop = Some(handle.into());
+                    state.started = Some(Instant::now());
+                    schedule_card(cx, open_card, generation, screen);
+                }
+                Err(e) => {
+                    log(&format!("backdrop failed: {e:?}"));
+                    disable(cx);
+                    fallback(cx);
+                }
+            }
+        });
+    }).detach();
+}
 
+pub fn generation(cx: &App) -> u64 {
+    cx.global::<PopoverState>().generation
+}
+
+fn schedule_card(cx: &mut App, open_card: OpenCard, generation: u64, screen: (f32, f32)) {
     // Known button position: open the card right away.
     if let Some(cached) = load_pointer() {
         request_card(cx, &open_card, Some(cached), screen);
@@ -399,7 +415,6 @@ pub fn open(cx: &mut App, open_card: OpenCard) -> bool {
         });
     })
     .detach();
-    true
 }
 
 /// Leave popover mode for good: the compositor cannot show the card, so the

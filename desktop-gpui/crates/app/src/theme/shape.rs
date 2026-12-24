@@ -8,6 +8,7 @@ pub enum AppearanceStyle {
     Default,
     Adwaita,
     WinUi,
+    Tahoe,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -244,6 +245,31 @@ impl ShapeTokens {
             AppearanceStyle::Default => Self::DEFAULT,
             AppearanceStyle::Adwaita => Self::ADWAITA,
             AppearanceStyle::WinUi => Self::WINUI,
+            AppearanceStyle::Tahoe => Self {
+                widget_radius: 16.0,
+                widget_radius_lg: 22.0,
+                radius_group: 20.0,
+                radius_control: 16.0,
+                radius_card: 20.0,
+                radius_row: 16.0,
+                radius_nav_item: 22.0,
+                radius_button: 22.0,
+                radius_menu_item: 10.0,
+                radius_toggle_selected: 10.0,
+                radius_input: 22.0,
+                radius_field: 18.0,
+                header_height: 54.0,
+                radius_bubble: 19.0,
+                radius_bubble_tail: 7.0,
+                radius_popover: 22.0,
+                radius_menu_surface: 18.0,
+                radius_window: 22.0,
+                titlebar_height: 48.0,
+                titlebar_control_size: 28.0,
+                transition_ms: 140,
+                shadows: true,
+                ..Self::ADWAITA
+            },
         }
     }
 

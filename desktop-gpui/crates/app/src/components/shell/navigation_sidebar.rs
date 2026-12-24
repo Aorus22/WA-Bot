@@ -1,4 +1,4 @@
-//! Navigation sidebar 1:1 with web client NavigationSidebar.tsx.
+//! App navigation rail. Its outer width stays fixed across appearance profiles.
 
 use std::time::Duration;
 
@@ -44,9 +44,9 @@ impl RenderOnce for NavigationSidebar {
             "/chat"
         };
 
-        v_flex()
+        let rail = v_flex()
             .id("nav-sidebar")
-            .w(px(SIDEBAR_WIDTH))
+            .when(!surface.is_tahoe(), |rail| rail.w(px(SIDEBAR_WIDTH)))
             .h_full()
             .bg(background)
             .border_r_1()
@@ -56,7 +56,12 @@ impl RenderOnce for NavigationSidebar {
             .flex_shrink_0()
             // The navigation rail always spans full window height so switching
             // between Chat and titlebar pages never shifts it vertically.
-            .when(framed, |s| {
+            .when(surface.is_tahoe(), |rail| {
+                rail.w_full().py(px(10.)).rounded(px(20.)).border_1()
+                    .bg(surface.glass(surface.control_fill))
+                    .shadow(vec![surface.sidebar_rim()])
+            })
+            .when(framed && !surface.is_tahoe(), |s| {
                 s.rounded_tl(px(shape.radius_window))
                     .rounded_bl(px(shape.radius_window))
             })
@@ -65,6 +70,7 @@ impl RenderOnce for NavigationSidebar {
                 // Top nav items
                 v_flex()
                     .gap_3()
+                    .when(surface.is_tahoe(), |items| items.gap(px(6.)))
                     .items_center()
                     .w_full()
                     .child(Self::render_item("Chats", "/chat", IconName::Inbox, current_prefix == "/chat", AppRoute::Chat, cx))
@@ -82,7 +88,13 @@ impl RenderOnce for NavigationSidebar {
                     .w_full()
                     .items_center()
                     .child(Self::render_item("Settings", "/settings", IconName::Settings, current_prefix == "/settings", AppRoute::Settings, cx)),
-            )
+            );
+        if surface.is_tahoe() {
+            div().w(px(SIDEBAR_WIDTH)).h_full().flex_shrink_0()
+                .p(px(8.)).child(rail).into_any_element()
+        } else {
+            rail.into_any_element()
+        }
     }
 }
 
@@ -121,10 +133,17 @@ impl NavigationSidebar {
             div().into_any_element()
         };
 
+        let (selected, stroke, selected_hover) = surface.sidebar_selection();
         let button = div()
             .id(label)
             .p_3()
             .rounded(px(shape.radius_nav_item))
+            .when(surface.is_tahoe(), |s| {
+                s.size(px(40.)).p_0().flex().items_center().justify_center()
+                    .rounded(px(9.)).border_1()
+                    .border_color(if is_active { stroke } else { gpui::transparent_black() })
+                    .when(is_active, |s| s.shadow(vec![surface.sidebar_rim()]))
+            })
             .cursor_pointer()
             .tooltip(move |window, cx| Tooltip::new(label).build(window, cx))
             .on_click(move |_, _, cx| {
@@ -140,7 +159,9 @@ impl NavigationSidebar {
             .child(Icon::new(icon));
 
         let button: AnyElement = if is_active {
-            let (bg, from_fg, to_fg, hover_bg) = if shape.styled {
+            let (bg, from_fg, to_fg, hover_bg) = if surface.is_tahoe() {
+                (selected, theme.muted_foreground, theme.foreground, selected_hover)
+            } else if shape.styled {
                 (
                     surface.navigation_selected,
                     theme.muted_foreground,

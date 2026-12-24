@@ -118,6 +118,7 @@ pub struct ThemeManager {
     pub window_blur_enabled: bool,
     pub gtk_style: bool,
     pub winui_style: bool,
+    pub tahoe_style: bool,
     pub shape: ShapeTokens,
     pub surface: SurfaceTokens,
     /// The active preset's font family before applying an appearance style.
@@ -156,9 +157,12 @@ impl ThemeManager {
             SettingsThemeMode::System | SettingsThemeMode::Unknown => preset.is_dark(),
         };
         // WinUI wins if an older or manually edited settings file enables both.
-        let winui_style = settings.winui_style;
-        let gtk_style = settings.gtk_style && !winui_style;
-        let style = if winui_style {
+        let tahoe_style = settings.tahoe_style;
+        let winui_style = settings.winui_style && !tahoe_style;
+        let gtk_style = settings.gtk_style && !winui_style && !tahoe_style;
+        let style = if tahoe_style {
+            AppearanceStyle::Tahoe
+        } else if winui_style {
             AppearanceStyle::WinUi
         } else if gtk_style {
             AppearanceStyle::Adwaita
@@ -182,6 +186,7 @@ impl ThemeManager {
             window_blur_enabled: settings.window_blur_enabled,
             gtk_style,
             winui_style,
+            tahoe_style,
             shape: ShapeTokens::for_style(style),
             surface,
             original_font_family: None,
@@ -232,7 +237,7 @@ impl ThemeManager {
                 GpuiThemeMode::Light
             };
             Theme::change(gpui_mode, window, cx);
-            if self.gtk_style || self.winui_style {
+            if self.shape.styled {
                 self.original_font_family = Some(Theme::global(cx).font_family.clone());
             }
             self.sync_font_size(cx);
@@ -258,7 +263,7 @@ impl ThemeManager {
         };
         Theme::change(gpui_mode, window, cx);
         self.refresh_surfaces();
-        if self.gtk_style || self.winui_style {
+        if self.shape.styled {
             self.original_font_family = Some(Theme::global(cx).font_family.clone());
         }
         self.sync_font_size(cx);
@@ -275,13 +280,13 @@ impl ThemeManager {
     /// becomes the window's rem size (16px at 100%). Loading a theme resets it,
     /// so this runs after every `Theme::change`.
     pub fn sync_font_size(&mut self, cx: &mut App) {
-        let preferences = self.gtk_style.then(gtk::preferences);
+        let preferences = self.shape.adwaita.then(gtk::preferences);
         let gtk_font = preferences.as_ref().and_then(|prefs| prefs.font.as_ref());
-        let styled = self.gtk_style || self.winui_style;
+        let styled = self.shape.styled;
         if styled && self.original_font_family.is_none() {
             self.original_font_family = Some(Theme::global(cx).font_family.clone());
         }
-        let font_family = if self.gtk_style {
+        let font_family = if self.shape.adwaita {
             gtk_font.map(|font| gpui::SharedString::from(font.family.as_str()))
         } else if self.winui_style {
             let family = if cfg!(target_os = "windows") { "Segoe UI Variable" } else { "Selawik" };
@@ -292,7 +297,7 @@ impl ThemeManager {
         let base_font_px = gtk_font
             .map(|font| font.size_points * (4.0 / 3.0))
             .unwrap_or(16.0);
-        let gtk_style = self.gtk_style;
+        let gtk_style = self.shape.adwaita;
         let winui_style = self.winui_style;
         let font_size = gpui::px(base_font_px * self.ui_font_scale as f32 / 100.0);
         let radius = gpui::px(self.shape.widget_radius);
@@ -305,6 +310,7 @@ impl ThemeManager {
 
         Theme::update(cx, |theme| {
             theme.adwaita = gtk_style;
+            theme.tahoe = self.tahoe_style;
             theme.winui = winui_style;
             theme.winui_colors = gpui_component::theme::WinUiColors {
                 strong_stroke: surface.strong_stroke,
@@ -376,6 +382,8 @@ impl ThemeManager {
                 .unwrap_or(true);
         self.shape.transition_ms = if self.winui_style {
             167
+        } else if self.tahoe_style && !reduce_motion {
+            140
         } else if gtk_style && !reduce_motion {
             200
         } else {
@@ -482,7 +490,9 @@ impl ThemeManager {
     }
 
     pub fn appearance_style(&self) -> AppearanceStyle {
-        if self.winui_style {
+        if self.tahoe_style {
+            AppearanceStyle::Tahoe
+        } else if self.winui_style {
             AppearanceStyle::WinUi
         } else if self.gtk_style {
             AppearanceStyle::Adwaita
@@ -492,7 +502,7 @@ impl ThemeManager {
     }
 
     pub fn effective_window_blur_enabled(&self) -> bool {
-        self.window_blur_enabled || self.winui_style
+        !self.tahoe_style && (self.window_blur_enabled || self.winui_style)
     }
 
     pub fn change_appearance_style(&mut self, style: AppearanceStyle, cx: &mut App) {
@@ -521,6 +531,7 @@ impl ThemeManager {
         }
         self.gtk_style = style == AppearanceStyle::Adwaita;
         self.winui_style = style == AppearanceStyle::WinUi;
+        self.tahoe_style = style == AppearanceStyle::Tahoe;
         self.shape = ShapeTokens::for_style(style);
         self.refresh_surfaces();
         self.sync_font_size(cx);
@@ -528,6 +539,7 @@ impl ThemeManager {
         if let Ok(mut settings) = DesktopSettings::load() {
             settings.gtk_style = self.gtk_style;
             settings.winui_style = self.winui_style;
+            settings.tahoe_style = self.tahoe_style;
             let _ = settings.save();
         }
 
@@ -566,7 +578,7 @@ impl ThemeManager {
             (
                 this.gtk_key != key,
                 this.active_preset.name == GTK_PRESET_NAME,
-                this.gtk_style,
+                this.shape.adwaita,
             )
         };
         if !changed {
@@ -613,6 +625,14 @@ impl ThemeManager {
 
     pub fn apply_gtk_style(enabled: bool, cx: &mut App) {
         cx.update_global::<Self, _>(|this, cx| this.change_gtk_style(enabled, cx));
+    }
+
+    pub fn apply_tahoe_style(enabled: bool, cx: &mut App) {
+        cx.update_global::<Self, _>(|this, cx| {
+            if enabled || this.tahoe_style {
+                this.change_appearance_style(if enabled { AppearanceStyle::Tahoe } else { AppearanceStyle::Default }, cx);
+            }
+        });
     }
 
     pub fn apply_winui_style(enabled: bool, cx: &mut App) {

@@ -1,4 +1,5 @@
 use crate::views::chat::*;
+use crate::theme::surface::SurfaceExt;
 
 impl ChatView {
     /// Title row, new/join group actions, search box and filter chips.
@@ -10,7 +11,8 @@ impl ChatView {
     ) -> AnyElement {
         let theme = *cx.app_theme();
         let radius_button = px(cx.shape().radius_button);
-                let text_color = theme.foreground;
+        let surface = cx.surface();
+        let text_color = theme.foreground;
         let muted_text = theme.muted_foreground;
         // The chat list page fills the window, so the window controls sit over
         // the right end of its header.
@@ -71,6 +73,7 @@ impl ChatView {
             .px_4()
             .pb_3()
             .gap_3()
+            .when(surface.is_tahoe(), |header| header.px(px(12.)).gap(px(4.)).pb(px(6.)))
             // Top Row: Title + Action Icons
             .child(
                 h_flex()
@@ -85,6 +88,7 @@ impl ChatView {
                             .child(
                                 div()
                                     .text_2xl()
+                                    .when(surface.is_tahoe(), |label| label.text_size(px(21.)))
                                     .font_weight(FontWeight::BOLD)
                                     .text_color(text_color)
                                     .child("Messages"),
@@ -148,7 +152,14 @@ impl ChatView {
             .children(
                 self.search_field
                     .as_ref()
-                    .map(|field| field.element(&theme, cx.shape(), Some(SEARCH_SVG))),
+                    .map(|field| {
+                        field.element(&theme, cx.shape(), Some(SEARCH_SVG))
+                            .when(surface.is_tahoe(), |search| {
+                                search.rounded(px(18.)).border_1().border_color(surface.control_stroke)
+                                    .bg(surface.glass(surface.control_fill))
+                                    .shadow(vec![surface.sidebar_rim()])
+                            })
+                    }),
             )
             .into_any_element()
     }

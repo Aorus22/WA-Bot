@@ -8,6 +8,8 @@ use std::collections::HashSet;
 use std::ops::Range;
 use gpui::prelude::FluentBuilder as _;
 use gpui::*;
+#[cfg(test)]
+use core::prelude::v1::test;
 use wabot_backend_client::client::HttpClient;
 use wabot_backend_client::dto::{CallType, Chat, GroupCache, LinkPreview, Message, MessageReceipt, PinnedMessage, ReactionEntry};
 use wabot_backend_client::multipart::SendMediaBuilder;

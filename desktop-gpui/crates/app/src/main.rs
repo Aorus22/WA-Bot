@@ -4,10 +4,10 @@ use std::borrow::Cow;
 use std::rc::Rc;
 use std::sync::Arc;
 use gpui::{
-    point, px, size, AnyWindowHandle, App, AppContext, Application, BorrowAppContext, Bounds, Styled, TitlebarOptions,
+    point, px, size, App, AppContext, Application, BorrowAppContext, Bounds, Styled, TitlebarOptions,
     WindowBounds, WindowDecorations, WindowKind, WindowOptions,
 };
-use gpui_reqwest_client::ReqwestClient;
+mod asset_http;
 use wabot_app::{
     components::{connection_banner::ConnectionState, toast::ToastBus},
     backend, popover, window_material,
@@ -61,7 +61,7 @@ fn main() {
 
     let _tokio_guard = TOKIO_RT.enter();
 
-    let http_client = Arc::new(ReqwestClient::user_agent("wabot/1.0").expect("Failed to create HTTP client"));
+    let http_client = Arc::new(asset_http::AssetClient::new().expect("Failed to create HTTP client"));
 
     Application::with_platform(gpui_platform::current_platform(false))
         .with_http_client(http_client)
@@ -187,7 +187,8 @@ fn main() {
 
             // Opens the UI window: a normal window, or (popover mode) a
             // layer-shell surface next to the panel button.
-            let open_ui = move |cx: &mut App, placement: Option<popover::Placement>| -> Option<AnyWindowHandle> {
+            let open_ui = move |cx: &mut App, placement: Option<popover::Placement>| {
+                let session = placement.as_ref().map(|_| popover::generation(cx));
                 let window_options = if let Some(placement) = placement {
                     WindowOptions {
                         window_bounds: Some(WindowBounds::Windowed(Bounds {
@@ -213,7 +214,7 @@ fn main() {
                         ),
                         window_decorations: Some(WindowDecorations::Client),
                         titlebar: Some(TitlebarOptions {
-                            title: Some("WA Bot Desktop".into()),
+                            title: Some(if cfg!(feature = "hot-reload") { "WA Bot Desktop · Dev" } else { "WA Bot Desktop" }.into()),
                             appears_transparent: true,
                             ..Default::default()
                         }),
@@ -221,7 +222,7 @@ fn main() {
                     }
                 };
 
-                let window_res = cx.open_window(window_options, |window, cx| {
+                let window_res = cx.open_window(window_options, move |window, cx| {
                 #[cfg(target_os = "windows")]
                 {
                     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -293,17 +294,33 @@ fn main() {
                 }
                 });
 
-                match window_res {
-                    Ok(window) => {
-                        cx.global_mut::<ToastBus>().set_window(window.into());
-                        eprintln!("[UI] Window opened successfully!");
-                        Some(window.into())
-                    }
-                    Err(e) => {
-                        eprintln!("[UI ERROR] Failed to open window: {e:?}");
-                        None
-                    }
-                }
+                cx.spawn(async move |cx| {
+                    let result = window_res.await;
+                    cx.update(|cx| {
+                        if session.is_some_and(|id| id != popover::generation(cx)) {
+                            if let Ok(window) = result {
+                                let _ = window.update(cx, |_, window, _| window.remove_window());
+                            }
+                            return;
+                        }
+                        match result {
+                            Ok(window) => {
+                                cx.global_mut::<ToastBus>().set_window(window.into());
+                                if session.is_some() {
+                                    popover::set_card(cx, window.into());
+                                }
+                            }
+                            Err(e) => {
+                                eprintln!("[UI ERROR] Failed to open window: {e:?}");
+                                if session.is_some() {
+                                    popover::close_all(cx);
+                                } else {
+                                    cx.quit();
+                                }
+                            }
+                        }
+                    });
+                }).detach();
             };
 
             let open_ui = Rc::new(open_ui);
@@ -319,17 +336,12 @@ fn main() {
                         return;
                     }
                     let card_ui = open_ui.clone();
-                    let shown = popover::open(
+                    let fallback = open_ui.clone();
+                    popover::open(
                         cx,
-                        Rc::new(move |cx, placement| match card_ui(cx, Some(placement)) {
-                            Some(handle) => popover::set_card(cx, handle),
-                            None => popover::close_all(cx),
-                        }),
+                        Rc::new(move |cx, placement| card_ui(cx, Some(placement))),
+                        move |cx| fallback(cx, None),
                     );
-                    if !shown {
-                        popover::disable(cx);
-                        open_ui(cx, None);
-                    }
                 }
             };
 
@@ -355,8 +367,8 @@ fn main() {
                 if want_toggle {
                     toggle_popover(cx);
                 }
-            } else if open_ui(cx, None).is_none() {
-                std::process::exit(1);
+            } else {
+                open_ui(cx, None);
             }
 
             if let Some(rx) = signal_rx {

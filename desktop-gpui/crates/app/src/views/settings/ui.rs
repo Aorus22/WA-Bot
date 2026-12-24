@@ -179,6 +179,7 @@ impl Render for SettingsView {
         let window_blur_enabled = theme_mgr.effective_window_blur_enabled();
         let gtk_style = theme_mgr.gtk_style;
         let winui_style = theme_mgr.winui_style;
+        let tahoe_style = theme_mgr.tahoe_style;
 
         let (active_theme_label, active_swatch) = {
             let active = &theme_mgr.active_preset;
@@ -215,7 +216,9 @@ impl Render for SettingsView {
             .id("settings-root")
             .relative()
             .size_full()
-            .bg(if cx.shape().adwaita {
+            .bg(if tahoe_style {
+                cx.surface().page_background
+            } else if cx.shape().adwaita {
                 cx.surface().view
             } else {
                 window_material::glass_fill(theme.background, window_transparency)
@@ -231,7 +234,9 @@ impl Render for SettingsView {
             .size_full()
             .overflow_y_scroll()
             .track_scroll(&self.settings_scroll_handle)
-            .bg(if cx.shape().adwaita {
+            .bg(if tahoe_style {
+                cx.surface().page_background
+            } else if cx.shape().adwaita {
                 cx.surface().view
             } else {
                 window_material::glass_fill(theme.background, window_transparency)
@@ -390,7 +395,7 @@ impl Render for SettingsView {
                                                                         div()
                                                                             .text_xs()
                                                                             .text_color(muted_text)
-                                                                            .child("Adjust how much of the desktop shows through"),
+                                                                            .child(if tahoe_style { "Tahoe uses a solid window background" } else { "Adjust how much of the desktop shows through" }),
                                                                     ),
                                                             ),
                                                     )
@@ -405,10 +410,11 @@ impl Render for SettingsView {
                                                                     .text_xs()
                                                                     .text_color(muted_text)
                                                                     .text_align(TextAlign::Right)
-                                                                    .child(format!("{window_transparency}%")),
+                                                                    .child(if tahoe_style { "0%".to_owned() } else { format!("{window_transparency}%") }),
                                                             )
                                                             .child(
                                                                 Slider::new(&self.window_transparency_slider)
+                                                                    .disabled(tahoe_style)
                                                                     .flex_1(),
                                                             ),
                                                     ),
@@ -554,14 +560,14 @@ impl Render for SettingsView {
                                                                 div()
                                                                     .text_xs()
                                                                     .text_color(muted_text)
-                                                                    .child(if winui_style { "Acrylic blur is enabled by WinUI style" } else { "Blur strength is controlled by COSMIC" }),
+                                                                    .child(if tahoe_style { "Tahoe keeps the desktop hidden" } else if winui_style { "Acrylic blur is enabled by WinUI style" } else { "Blur strength is controlled by COSMIC" }),
                                                             ),
                                                     ),
                                             )
                                             .child(
                                                 Switch::new("window-backdrop-blur")
                                                     .checked(window_blur_enabled)
-                                                    .disabled(winui_style)
+                                                    .disabled(winui_style || tahoe_style)
                                                     .on_change(|enabled, _, cx| {
                                                         ThemeManager::apply_window_blur_enabled(*enabled, cx);
                                                     }),
@@ -652,6 +658,50 @@ impl Render for SettingsView {
                                                     .checked(winui_style)
                                                     .on_change(|enabled, _, cx| {
                                                         ThemeManager::apply_winui_style(*enabled, cx);
+                                                    }),
+                                            ),
+                                    )
+                                    .divider(border_color)
+                                    // Row: Tahoe glass
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .flex_row()
+                                            .items_center()
+                                            .justify_between()
+                                            .px_4()
+                                            .py_3()
+                                            .child(
+                                                div()
+                                                    .flex()
+                                                    .flex_row()
+                                                    .items_center()
+                                                    .gap_3()
+                                                    .child(Icon::new(IconName::Palette).text_color(muted_text))
+                                                    .child(
+                                                        div()
+                                                            .flex()
+                                                            .flex_col()
+                                                            .child(
+                                                                div()
+                                                                    .text_sm()
+                                                                    .font_weight(FontWeight::MEDIUM)
+                                                                    .text_color(text_color)
+                                                                    .child("Tahoe glass"),
+                                                            )
+                                                            .child(
+                                                                div()
+                                                                    .text_xs()
+                                                                    .text_color(muted_text)
+                                                                    .child("Rounded controls, translucent panels and soft highlights in your theme colours"),
+                                                            ),
+                                                    ),
+                                            )
+                                            .child(
+                                                Switch::new("tahoe-style")
+                                                    .checked(tahoe_style)
+                                                    .on_change(|enabled, _, cx| {
+                                                        ThemeManager::apply_tahoe_style(*enabled, cx);
                                                     }),
                                             ),
                                     )

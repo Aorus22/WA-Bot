@@ -317,7 +317,7 @@ impl ChatView {
                 .when(shape.adwaita && !is_from_me, |bubble| {
                     bubble.rounded_bl(px(shape.radius_bubble_tail))
                 })
-                .bg(final_bubble_bg)
+                .bg(if is_sticker { gpui::Background::from(final_bubble_bg) } else { surface.glass(final_bubble_bg) })
                 .when(shape.shadows, |b| b.shadow_sm())
                 .gap_1();
             if is_highlighted {
@@ -325,7 +325,7 @@ impl ChatView {
             } else if !is_sticker {
                 // Keep a 1px transparent border reserved so the arrival glow pulse
                 // animates only border color (zero layout shift).
-                bubble = bubble.border_1().border_color(rgba(0x00000000));
+                bubble = bubble.border_1().border_color(if surface.is_tahoe() { surface.card_stroke } else { gpui::transparent_black() });
             }
             let bubble = bubble
                 // Right-click opens Context Menu popover!

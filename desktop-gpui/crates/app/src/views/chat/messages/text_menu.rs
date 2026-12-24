@@ -15,12 +15,6 @@ impl ChatView {
         let shape = cx.shape();
         let surface = cx.surface();
         let hover_bg = surface.menu_hover;
-        macro_rules! styled_menu_row {
-            ($($args:tt)*) => {
-                menu_row($($args)*)
-                    .when(shape.styled, |row| row.px_3().py_1p5().rounded(px(shape.radius_menu_item)).overflow_hidden())
-            };
-        }
         let (muted_text, text_color) = (theme.muted_foreground, theme.foreground);
 
         let mut card = menu_surface(208.0, cx)
@@ -29,7 +23,7 @@ impl ChatView {
         if let Some(url) = request.link.clone() {
             card = card
                 .child(
-                    styled_menu_row!(window, cx, "tm-open", EXTERNAL_LINK_SVG, "Open in browser", muted_text, text_color, hover_bg)
+                    menu_row(window, cx, "tm-open", EXTERNAL_LINK_SVG, "Open in browser", muted_text, text_color, hover_bg)
                         .on_mouse_down(MouseButton::Left, cx.listener({
                             let url = url.clone();
                             move |this, _, _, cx| {
@@ -41,7 +35,7 @@ impl ChatView {
                         })),
                 )
                 .child(
-                    styled_menu_row!(window, cx, "tm-copy-link", LINK_SVG, "Copy link", muted_text, text_color, hover_bg)
+                    menu_row(window, cx, "tm-copy-link", LINK_SVG, "Copy link", muted_text, text_color, hover_bg)
                         .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
                             cx.write_to_clipboard(ClipboardItem::new_string(url.clone()));
@@ -53,7 +47,7 @@ impl ChatView {
         }
         if let Some(text) = request.selection.clone() {
             card = card.child(
-                styled_menu_row!(window, cx, "tm-copy", COPY_SVG, "Copy", muted_text, text_color, hover_bg)
+                menu_row(window, cx, "tm-copy", COPY_SVG, "Copy", muted_text, text_color, hover_bg)
                     .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
                         cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));

@@ -1,9 +1,11 @@
+use crate::theme::surface::SurfaceExt;
 use crate::views::chat::*;
 
 impl ChatView {
     /// Replaces the conversation header while messages are being selected.
     pub(crate) fn render_selection_bar(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let theme = *cx.app_theme();
+        let surface = cx.surface();
         let border_color = theme.border;
         let text_color = theme.foreground;
         let muted_text = theme.muted_foreground;
@@ -37,7 +39,13 @@ impl ChatView {
             .pr(px(controls_room))
             .gap_2()
             .items_center()
-            .border_b_1()
+            .when(!surface.is_tahoe(), |bar| bar.border_b_1())
+            .when(surface.is_tahoe(), |bar| {
+                bar.mt(px(8.)).mr(px(8.)).mb(px(6.))
+                    .h(px(46.)).pl(px(10.)).pr(px(controls_room + 4.))
+                    .rounded(px(20.)).border_1()
+                    .shadow(vec![surface.sidebar_rim()])
+            })
             .border_color(border_color.opacity(0.4))
             .bg(theme.muted.opacity(0.2))
             .child(

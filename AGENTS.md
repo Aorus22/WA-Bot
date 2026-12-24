@@ -22,7 +22,7 @@ For either release channel:
 - Every build is an explicit `gh workflow run` dispatch. Nothing is built automatically by a
   push. Before publishing an AppImage, run the CI gate by hand:
   `gh workflow run "Desktop GPUI" --ref <branch>`.
-- Build through CI only. Do not build or run Cargo tests locally; the user's local machine is resource constrained.
+- Build release artifacts through CI only. Local development builds, Cargo checks, and tests are allowed. Limit parallel jobs on the resource-constrained development machine.
 - Verify that CI succeeded and that the AppImage and `SHA256SUMS.txt` are attached. Report links to the release and AppImage.
 - Do not install the release or switch, pull, reset, or otherwise update the user's local checkout unless they explicitly ask. The user prefers to update their local installation themselves.
 - For `Aorus22/WA-Bot`, use the existing GitHub CLI authentication and the `Aorus22` account; switch accounts only if needed. Never ask the user to provide a token when `gh` is already authenticated.

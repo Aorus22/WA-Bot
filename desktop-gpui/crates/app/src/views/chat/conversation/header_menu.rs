@@ -46,12 +46,6 @@ impl ChatView {
         let muted_text = theme.muted_foreground;
         let hover_bg = surface.menu_hover;
         let danger: Hsla = rgb(0xef4444).into();
-        macro_rules! styled_menu_row {
-            ($($args:tt)*) => {
-                menu_row($($args)*)
-                    .when(shape.styled, |row| row.px_3().py_1p5().rounded(px(shape.radius_menu_item)).overflow_hidden())
-            };
-        }
 
         let chat: Option<Chat> = self.selected_chat_id.as_ref().and_then(|id| {
             cx.has_global::<ChatStore>()
@@ -67,7 +61,7 @@ impl ChatView {
             HeaderMenuKind::Call => {
                 menu = menu
                     .child(
-                        styled_menu_row!(window, cx, "hm-voice", PHONE_SVG, "Voice call", muted_text, text_color, hover_bg)
+                        menu_row(window, cx, "hm-voice", PHONE_SVG, "Voice call", muted_text, text_color, hover_bg)
                             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
                                 cx.stop_propagation();
                                 this.header_menu = None;
@@ -75,7 +69,7 @@ impl ChatView {
                             })),
                     )
                     .child(
-                        styled_menu_row!(window, cx, "hm-video", VIDEO_SVG, "Video call", muted_text, text_color, hover_bg)
+                        menu_row(window, cx, "hm-video", VIDEO_SVG, "Video call", muted_text, text_color, hover_bg)
                             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
                                 cx.stop_propagation();
                                 this.header_menu = None;
@@ -94,7 +88,7 @@ impl ChatView {
                 if can_add {
                     let cid = chat_id.clone();
                     menu = menu.child(
-                        styled_menu_row!(window, cx, "hm-add", PLUS_SVG, "Add member", muted_text, text_color, hover_bg)
+                        menu_row(window, cx, "hm-add", PLUS_SVG, "Add member", muted_text, text_color, hover_bg)
                             .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
                                 cx.stop_propagation();
                                 this.open_add_members(cid.clone(), cx);
@@ -103,7 +97,7 @@ impl ChatView {
                 }
                 menu = menu
                     .child(
-                        styled_menu_row!(
+                        menu_row(
                             window,
                             cx,
                             "hm-info",
@@ -122,7 +116,7 @@ impl ChatView {
                         })),
                     )
                     .child(
-                        styled_menu_row!(window, cx, "hm-search", SEARCH_SVG, "Search", muted_text, text_color, hover_bg)
+                        menu_row(window, cx, "hm-search", SEARCH_SVG, "Search", muted_text, text_color, hover_bg)
                             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| {
                                 cx.stop_propagation();
                                 this.header_menu = None;
@@ -130,7 +124,7 @@ impl ChatView {
                             })),
                     )
                     .child(
-                        styled_menu_row!(window, cx, "hm-select", CHECK_SVG, "Select messages", muted_text, text_color, hover_bg)
+                        menu_row(window, cx, "hm-select", CHECK_SVG, "Select messages", muted_text, text_color, hover_bg)
                             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
                                 cx.stop_propagation();
                                 this.enter_select_mode(None, cx);
@@ -141,7 +135,7 @@ impl ChatView {
                 if muted {
                     let cid = chat_id.clone();
                     menu = menu.child(
-                        styled_menu_row!(window, cx, "hm-unmute", VOLUME_X_SVG, "Unmute notifications", muted_text, text_color, hover_bg)
+                        menu_row(window, cx, "hm-unmute", VOLUME_X_SVG, "Unmute notifications", muted_text, text_color, hover_bg)
                             .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
                                 cx.stop_propagation();
                                 this.set_mute(cid.clone(), "off".to_string(), cx);
@@ -151,7 +145,7 @@ impl ChatView {
                     );
                 } else {
                     menu = menu.child(
-                        styled_menu_row!(window, cx, "hm-mute", VOLUME_X_SVG, "Mute notifications", muted_text, text_color, hover_bg)
+                        menu_row(window, cx, "hm-mute", VOLUME_X_SVG, "Mute notifications", muted_text, text_color, hover_bg)
                             .child(div().flex_1())
                             .child(svg().data(CHEVRON_RIGHT_SVG).size(px(13.0)).text_color(muted_text))
                             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
@@ -198,7 +192,7 @@ impl ChatView {
                 }
 
                 menu = menu.child(
-                    styled_menu_row!(window, cx, "hm-disappearing", HOURGLASS_SVG, "Disappearing messages", muted_text, text_color, hover_bg)
+                    menu_row(window, cx, "hm-disappearing", HOURGLASS_SVG, "Disappearing messages", muted_text, text_color, hover_bg)
                         .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
                             cx.stop_propagation();
                             this.header_menu = None;
@@ -212,14 +206,14 @@ impl ChatView {
                     let (cid, name) = (chat_id.clone(), chat.name.clone());
                     menu = menu
                         .child(
-                            styled_menu_row!(window, cx, "hm-export", DOWNLOAD_SVG, "Export chat", muted_text, text_color, hover_bg)
+                            menu_row(window, cx, "hm-export", DOWNLOAD_SVG, "Export chat", muted_text, text_color, hover_bg)
                                 .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
                                     cx.stop_propagation();
                                     this.export_chat(cid.clone(), name.clone(), cx);
                                 })),
                         )
                         .child(
-                            styled_menu_row!(window, cx, "hm-close", X_SVG, "Close chat", muted_text, text_color, hover_bg)
+                            menu_row(window, cx, "hm-close", X_SVG, "Close chat", muted_text, text_color, hover_bg)
                                 .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
                                     cx.stop_propagation();
                                     this.header_menu = None;
@@ -233,7 +227,7 @@ impl ChatView {
                     let cid = chat_id.clone();
                     let confirming = menu_state.confirm_exit;
                     menu = menu.child(menu_separator(border_color)).child(
-                        styled_menu_row!(
+                        menu_row(
                             window,
                             cx,
                             "hm-exit",
@@ -260,21 +254,21 @@ impl ChatView {
             HeaderMenuKind::Sidebar => {
                 menu = menu
                     .child(
-                        styled_menu_row!(window, cx, "sm-new-group", USERS_SVG, "New group", muted_text, text_color, hover_bg)
+                        menu_row(window, cx, "sm-new-group", USERS_SVG, "New group", muted_text, text_color, hover_bg)
                             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| {
                                 cx.stop_propagation();
                                 this.open_new_group(None, window, cx);
                             })),
                     )
                     .child(
-                        styled_menu_row!(window, cx, "sm-new-community", NETWORK_SVG, "New community", muted_text, text_color, hover_bg)
+                        menu_row(window, cx, "sm-new-community", NETWORK_SVG, "New community", muted_text, text_color, hover_bg)
                             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| {
                                 cx.stop_propagation();
                                 this.open_new_community(window, cx);
                             })),
                     )
                     .child(
-                        styled_menu_row!(window, cx, "sm-join", LINK_SVG, "Join group via link", muted_text, text_color, hover_bg)
+                        menu_row(window, cx, "sm-join", LINK_SVG, "Join group via link", muted_text, text_color, hover_bg)
                             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| {
                                 cx.stop_propagation();
                                 this.header_menu = None;
@@ -286,7 +280,7 @@ impl ChatView {
                             })),
                     )
                     .child(
-                        styled_menu_row!(window, cx, "sm-starred", STAR_SVG, "Starred messages", muted_text, text_color, hover_bg)
+                        menu_row(window, cx, "sm-starred", STAR_SVG, "Starred messages", muted_text, text_color, hover_bg)
                             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
                                 cx.stop_propagation();
                                 this.header_menu = None;
@@ -294,14 +288,14 @@ impl ChatView {
                             })),
                     )
                     .child(
-                        styled_menu_row!(window, cx, "sm-select", CHECK_SVG, "Select chats", muted_text, text_color, hover_bg)
+                        menu_row(window, cx, "sm-select", CHECK_SVG, "Select chats", muted_text, text_color, hover_bg)
                             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
                                 cx.stop_propagation();
                                 this.enter_chat_select_mode(cx);
                             })),
                     )
                     .child(
-                        styled_menu_row!(window, cx, "sm-read-all", CHECK_CHECK_SVG, "Mark all as read", primary_color, text_color, hover_bg)
+                        menu_row(window, cx, "sm-read-all", CHECK_CHECK_SVG, "Mark all as read", primary_color, text_color, hover_bg)
                             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
                                 cx.stop_propagation();
                                 this.mark_all_read(cx);
@@ -309,7 +303,7 @@ impl ChatView {
                     )
                     .child(menu_separator(border_color))
                     .child(
-                        styled_menu_row!(window, cx, "sm-logout", ARROW_LEFT_SVG, "Log out", danger, danger, hover_bg)
+                        menu_row(window, cx, "sm-logout", ARROW_LEFT_SVG, "Log out", danger, danger, hover_bg)
                             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| {
                                 cx.stop_propagation();
                                 this.open_logout(window, cx);

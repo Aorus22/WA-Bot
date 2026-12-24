@@ -940,11 +940,13 @@ impl RenderOnce for QuestionnaireChoice {
             })
             .children(self.children);
 
+        let os = cx.platform_info().os;
         let default_shortcut = || {
             let Some(shortcut) = shortcut.clone() else {
                 return gpui::Empty.into_any_element();
             };
-            let Ok(keystroke) = gpui::Keystroke::parse(&shortcut.to_lowercase()) else {
+            let shortcut = shortcut.to_lowercase();
+            let Ok(keystroke) = gpui::Keystroke::parse_with_os(&shortcut, os) else {
                 return gpui::Empty.into_any_element();
             };
             Kbd::new(keystroke)

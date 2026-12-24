@@ -20,15 +20,24 @@ impl ChatView {
             surface.chat_sidebar_backdrop
         };
         let border = surface.chat_sidebar_border;
-        let sidebar = v_flex()
+        let slot = v_flex()
             .w(px(self.sidebar_width))
             .when(pages, |el| el.w_full())
             .when(!show_list, |el| el.hidden())
             .h_full()
+            .flex_shrink_0()
+            .when(surface.is_tahoe(), |slot| slot.py(px(8.)).pr(px(8.)));
+        let panel = v_flex()
+            .size_full()
+            .min_h_0()
             .border_r_1()
             .border_color(border)
             .bg(background)
             .flex_shrink_0()
+            .when(surface.is_tahoe(), |panel| {
+                panel.rounded(px(20.)).border_1().overflow_hidden()
+                    .shadow(vec![surface.sidebar_rim()])
+            })
             // Sidebar Header
             .child(self.render_sidebar_header(cx, pages, has_selection))
             // Archived is always the first row in the conversation list.
@@ -36,6 +45,7 @@ impl ChatView {
             .children(self.render_pinned_label(cx, pinned_count))
             // Chat Scroll List (Uniform 72px item height strictly enforced) with scrollbar
             .child(self.render_chat_list(cx));
+        let sidebar = slot.child(panel);
         if pages || !show_list || !self.sidebar_animate {
             return sidebar.into_any_element();
         }

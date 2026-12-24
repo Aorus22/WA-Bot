@@ -21,13 +21,13 @@ wabot-backend-client = { path = "crates/backend-client" }
 
 # Exact pins — gpui is pre-1.0 with real breaking-change churn; every core dep
 # is pinned exactly and Cargo.lock is committed (Phase 1, plan 01-01).
-# gpui-pre and gpui-component MUST always be bumped together (see crates/app/Cargo.toml).
-gpui = { package = "gpui-pre", version = "=0.3.8" }
-gpui-reqwest-client = { package = "gpui-pre-reqwest-client", version = "=0.3.8" }
+# Keep the official GPUI crates in sync with the vendored component library.
+gpui = "=0.3.0"
+gpui_http_client = "=0.3.0"
 gpui-component = "=0.7.1"
-gpui-kit-assets = "=0.7.1"
+gpui-kit-assets = "=1.1.0"
 raw-window-handle = "=0.6.2"
-tokio = { version = "=1.53.1", features = [
+tokio = { version = "=1.53.4", features = [
     "rt-multi-thread",
     "process",
     "macros",

@@ -25,7 +25,8 @@ impl ChatView {
         let framed = !crate::popover::is_popover(cx) && window_material::is_framed_window(window);
         let viewport_width = f32::from(window.viewport_size().width);
         let sheet_width = (viewport_width * 0.70).min(SHEET_WIDTH).max(240.0);
-        let media_width = (sheet_width - 72.0).clamp(180.0, 240.0);
+        let inset = if surface.is_tahoe() { 12.0 } else { 0.0 };
+        let media_width = (sheet_width - 72.0 - 2.0 * inset).clamp(140.0, 240.0);
         let media_height = (media_width * 0.82).clamp(150.0, 205.0);
         let base_url = Self::compose_base_url(cx);
         let media_base = base_url.clone();
@@ -90,7 +91,8 @@ impl ChatView {
                     .child(
                         v_flex()
                             .min_w_0()
-                            .child(div().text_sm().text_color(text_color).child(name))
+                            .flex_1()
+                            .child(div().text_sm().truncate().text_color(text_color).child(name))
                             .children(at.map(|at| {
                                 div().text_xs().text_color(muted_text).child(format_receipt_time(at))
                             })),
@@ -105,6 +107,7 @@ impl ChatView {
                 .px_4()
                 .pt_4()
                 .pb_1()
+                .when(surface.is_tahoe(), |label| label.px(px(8.)).pb(px(8.)))
                 .child(svg().data(tick).size(px(16.0)).text_color(tick_color))
                 .child(div().text_sm().text_color(muted_text).child(label))
         };
@@ -130,7 +133,8 @@ impl ChatView {
                 }))
         };
 
-        let mut body = v_flex().flex_shrink_0().pb_4();
+        // Inset the content, keeping the scrollbar at the edge of the drawer.
+        let mut body = v_flex().w_full().flex_shrink_0().px(px(inset)).pb_4();
 
         if let Some(message) = message.as_ref() {
             let text = MessageBubbleHelper::decode_content(&message.content);
@@ -271,9 +275,15 @@ impl ChatView {
                     .pr(px(crate::components::titlebar::controls_room(cx) + 8.0))
                     .gap_3()
                     .items_center()
-                    .border_b_1()
+                    .when(!surface.is_tahoe(), |bar| bar.border_b_1())
+                    .when(surface.is_tahoe(), |bar| {
+                        bar.mx(px(inset)).mt(px(8.)).mb(px(6.)).h(px(46.))
+                            .pl(px(8.)).gap(px(6.)).rounded(px(20.)).border_1()
+                            .shadow(vec![surface.sidebar_rim()])
+                    })
                     .border_color(sheet_border)
                     .bg(surface.headerbar)
+                    .when(surface.is_tahoe(), |bar| bar.bg(surface.glass(surface.control_fill)))
                     .child(
                         div()
                             .id("btn-close-message-info")
@@ -287,6 +297,7 @@ impl ChatView {
                     )
                     .child(
                         div()
+                            .min_w_0().truncate()
                             .text_base()
                             .font_weight(FontWeight::BOLD)
                             .text_color(text_color)

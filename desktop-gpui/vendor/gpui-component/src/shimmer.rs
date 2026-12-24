@@ -278,7 +278,7 @@ impl ShimmerGlyphs {
         let text_align = window.text_style().text_align;
         let mut line_origin = bounds.origin;
 
-        window.paint_layer(bounds, |window| {
+        window.paint_layer(|window| {
             for wrapped_line in layout.line_layouts() {
                 let line = &wrapped_line.unwrapped_layout;
                 let baseline_offset = point(
@@ -354,14 +354,6 @@ impl ShimmerGlyphs {
                 line_origin.y += wrapped_line.size(line_height).height;
             }
         });
-    }
-}
-
-impl IntoElement for ShimmerGlyphs {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
     }
 }
 

@@ -27,12 +27,6 @@ impl ChatView {
             let menu_pos = ctx.position;
             let hover_bg = surface.menu_hover;
             let danger: Hsla = rgb(0xef4444).into();
-            macro_rules! styled_menu_row {
-                ($($args:tt)*) => {
-                    menu_row($($args)*)
-                        .when(shape.styled, |row| row.px_3().py_1p5().rounded(px(shape.radius_menu_item)).overflow_hidden())
-                };
-            }
 
             let mut menu = menu_surface(232.0, cx)
                 .when(shape.styled && !shape.winui, |menu| menu.shadow_sm())
@@ -42,7 +36,7 @@ impl ChatView {
             if unread > 0 {
                 let cid = chat_id.clone();
                 menu = menu.child(
-                    styled_menu_row!(window, cx, "cm-read", CHECK_CHECK_SVG, "Mark as read", primary_color, text_color, hover_bg)
+                    menu_row(window, cx, "cm-read", CHECK_CHECK_SVG, "Mark as read", primary_color, text_color, hover_bg)
                         .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
                             this.mark_chat_read_action(cid.clone(), cx);
@@ -56,7 +50,7 @@ impl ChatView {
             {
                 let cid = chat_id.clone();
                 menu = menu.child(
-                    styled_menu_row!(
+                    menu_row(
                             window,
                             cx,
                         "cm-archive",
@@ -79,7 +73,7 @@ impl ChatView {
             if is_muted {
                 let cid = chat_id.clone();
                 menu = menu.child(
-                    styled_menu_row!(window, cx, "cm-unmute", VOLUME_X_SVG, "Unmute notifications", muted_text, text_color, hover_bg)
+                    menu_row(window, cx, "cm-unmute", VOLUME_X_SVG, "Unmute notifications", muted_text, text_color, hover_bg)
                         .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
                             this.set_mute(cid.clone(), "off".to_string(), cx);
@@ -89,7 +83,7 @@ impl ChatView {
                 );
             } else {
                 menu = menu.child(
-                    styled_menu_row!(window, cx, "cm-mute", VOLUME_X_SVG, "Mute notifications", muted_text, text_color, hover_bg)
+                    menu_row(window, cx, "cm-mute", VOLUME_X_SVG, "Mute notifications", muted_text, text_color, hover_bg)
                         .child(div().flex_1())
                         .child(svg().data(CHEVRON_RIGHT_SVG).size(px(13.0)).text_color(muted_text))
                         .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
@@ -139,7 +133,7 @@ impl ChatView {
             {
                 let cid = chat_id.clone();
                 menu = menu.child(
-                    styled_menu_row!(
+                    menu_row(
                             window,
                             cx,
                         "cm-pin",
@@ -164,7 +158,7 @@ impl ChatView {
                 menu = menu
                     .child(menu_separator(border_color))
                     .child(
-                        styled_menu_row!(
+                        menu_row(
                             window,
                             cx,
                             "cm-exit",

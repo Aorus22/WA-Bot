@@ -56,7 +56,7 @@ impl ChatView {
             // Copy for text selected in the conversation. The window's own copy
             // action only fires with focus inside the root, which a click on a
             // bubble does not give it.
-            if key.modifiers.secondary() && !key.modifiers.shift && !key.modifiers.alt && key.key == "c" {
+            if key.modifiers.secondary(cx) && !key.modifiers.shift && !key.modifiers.alt && key.key == "c" {
                 let selected = gpui_base::TextSelection::selected_text(window, cx);
                 if !selected.trim().is_empty() {
                     cx.write_to_clipboard(ClipboardItem::new_string(selected.trim().to_string()));

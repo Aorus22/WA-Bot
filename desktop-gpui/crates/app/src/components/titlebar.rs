@@ -177,7 +177,8 @@ fn control_buttons(window: &Window, cx: &App) -> gpui::Div {
                             .justify_center()
                             .size(px(shape.titlebar_control_size))
                             .rounded_full()
-                            .bg(theme.foreground.opacity(0.10))
+                            .bg(surface.glass(theme.foreground.opacity(0.10)))
+                            .when(surface.is_tahoe(), |b| b.border_1().border_color(surface.control_stroke))
                             .text_color(theme.foreground)
                             .hover(|s| s.bg(hover_bg))
                             .child(
@@ -213,7 +214,8 @@ fn control_buttons(window: &Window, cx: &App) -> gpui::Div {
                             .justify_center()
                             .size(px(shape.titlebar_control_size))
                             .rounded_full()
-                            .bg(theme.foreground.opacity(0.10))
+                            .bg(surface.glass(theme.foreground.opacity(0.10)))
+                            .when(surface.is_tahoe(), |b| b.border_1().border_color(surface.control_stroke))
                             .text_color(theme.foreground)
                             .hover(|s| s.bg(hover_bg))
                             .child(
@@ -253,7 +255,8 @@ fn control_buttons(window: &Window, cx: &App) -> gpui::Div {
                             .justify_center()
                             .size(px(shape.titlebar_control_size))
                             .rounded_full()
-                            .bg(theme.foreground.opacity(0.10))
+                            .bg(surface.glass(theme.foreground.opacity(0.10)))
+                            .when(surface.is_tahoe(), |b| b.border_1().border_color(surface.control_stroke))
                             .text_color(theme.foreground)
                             .hover(|s| s.bg(rgb(0xe81123)).text_color(rgb(0xffffff)))
                             .child(
@@ -289,6 +292,9 @@ pub fn controls_overlay(window: &Window, cx: &App) -> gpui::AnyElement {
         .right_0()
         .h(px(cx.shape().header_height))
         .w(px(controls_width(cx.shape().winui)))
+        .when(cx.surface().is_tahoe(), |controls| {
+            controls.top(px(8.)).right(px(14.)).h(px(46.))
+        })
         .items_center()
         .occlude()
         .when(!cx.shape().winui, |s| {

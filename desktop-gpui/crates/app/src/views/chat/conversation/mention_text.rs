@@ -10,7 +10,7 @@ use std::rc::Rc;
 use gpui::{
     App, BorderStyle, Bounds, Corners, CursorStyle, Edges, Element, ElementId, FontWeight,
     GlobalElementId, Hitbox, HitboxBehavior, HighlightStyle, Hsla, InspectorElementId,
-    IntoElement, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point,
+    LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point,
     SharedString, StrikethroughStyle, StyledText, Subscription, TextLayout, TextRun, TextStyle,
     UnderlineStyle, Window, px, transparent_black, FontStyle,
 };
@@ -329,14 +329,6 @@ fn selection_rects(layout: &TextLayout, text: &str, range: Range<usize>) -> Vec<
         }
     }
     rects
-}
-
-impl IntoElement for MentionText {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
 }
 
 impl Element for MentionText {

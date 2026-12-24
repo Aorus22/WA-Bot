@@ -9,7 +9,7 @@ use std::panic::Location;
 use std::rc::Rc;
 
 use gpui::{
-    App, Axis, Bounds, ContentMask, Element, ElementId, GlobalElementId, Hitbox, IntoElement,
+    App, Axis, Bounds, ContentMask, Element, ElementId, GlobalElementId, Hitbox,
     IsZero as _, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
     OngoingScroll, Position, ScrollWheelEvent, Style, TouchPhase, Window, relative,
 };
@@ -40,14 +40,6 @@ impl CarouselScrollMask {
 
     pub(super) fn id(mut self, id: impl Into<ElementId>) -> Self {
         self.id = id.into();
-        self
-    }
-}
-
-impl IntoElement for CarouselScrollMask {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
         self
     }
 }
@@ -267,7 +259,7 @@ mod tests {
     use std::{cell::Cell, rc::Rc};
 
     use gpui::{
-        AppContext as _, Axis, Context, Entity, InteractiveElement as _, IntoElement, Modifiers,
+        AppContext as _, Axis, Context, Entity, InteractiveElement as _, Modifiers,
         MouseButton, ParentElement as _, Render, ScrollDelta, ScrollHandle, ScrollWheelEvent,
         StatefulInteractiveElement as _, Styled as _, TestAppContext, TouchPhase,
         VisualTestContext, Window, div, point, px,

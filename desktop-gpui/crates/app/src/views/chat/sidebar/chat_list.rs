@@ -11,7 +11,7 @@ impl ChatView {
         let theme = *cx.app_theme();
         let shape = cx.shape();
         let surface = cx.surface();
-        let radius_card = px(shape.radius_row);
+        let radius_card = px(if surface.is_tahoe() { 9. } else { shape.radius_row });
         let text_color = theme.foreground;
         if !self.archived_mode && self.search_query.is_empty() {
             Some(
@@ -19,6 +19,7 @@ impl ChatView {
                     .id("btn-archived-row")
                     .mx_2()
                     .mt_2()
+                    .when(surface.is_tahoe(), |row| row.mt_0())
                     .px_3()
                     .py_2p5()
                     .rounded(radius_card)
@@ -35,11 +36,11 @@ impl ChatView {
                             .w(px(32.0))
                             .h(px(32.0))
                             .rounded_full()
-                            .bg(rgba(0x00a88420))
+                            .bg(if surface.is_tahoe() { surface.control_fill } else { rgba(0x00a88420).into() })
                             .flex()
                             .items_center()
                             .justify_center()
-                            .child(svg().data(ARCHIVE_SVG).size(px(16.0)).text_color(rgb(0x00a884))),
+                            .child(svg().data(ARCHIVE_SVG).size(px(16.0)).text_color(if surface.is_tahoe() { theme.primary } else { rgb(0x00a884).into() })),
                     )
                     .child(
                         div()
@@ -54,7 +55,7 @@ impl ChatView {
                             div()
                                 .text_xs()
                                 .font_weight(FontWeight::BOLD)
-                                .text_color(rgb(0x00a884))
+                                .text_color(if surface.is_tahoe() { theme.primary } else { rgb(0x00a884).into() })
                                 .child(format!("{}", archived_count)),
                         )
                     } else {
@@ -116,6 +117,30 @@ impl ChatView {
                             .gap_2()
                             .child(crate::components::motion::spinning(Icon::new(IconName::LoaderCircle).size(px(24.))))
                             .child(div().text_xs().text_color(muted_text).child("Loading conversations..."))
+                    )
+                    .into_any_element()
+            } else if self.cached_filtered_chats.is_empty() && !ChatStore::global(cx).chats_loaded {
+                v_flex()
+                    .size_full()
+                    .items_center()
+                    .py_12()
+                    .gap_3()
+                    .child(div().text_sm().text_color(muted_text).child("Couldn’t load conversations"))
+                    .child(
+                        div()
+                            .id("retry-conversations")
+                            .cursor_pointer()
+                            .rounded_full()
+                            .px_4()
+                            .py_2()
+                            .bg(theme.primary)
+                            .text_color(theme.primary_foreground)
+                            .text_sm()
+                            .child("Try again")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.load_chats(cx);
+                                cx.notify();
+                            })),
                     )
                     .into_any_element()
             } else if self.cached_filtered_chats.is_empty() {
@@ -215,7 +240,12 @@ impl ChatView {
                                 let formatted_time = Self::format_chat_time(chat.last_time);
                                 let unread = chat.unread;
 
-                                let radius_card = px(shape.radius_row);
+                                let radius_card = px(if surface.is_tahoe() { 9. } else { shape.radius_row });
+                                let (selected, stroke, selected_hover) = if surface.is_tahoe() {
+                                    surface.sidebar_selection()
+                                } else {
+                                    (surface.chat_list_selected, surface.card_stroke, surface.chat_list_selected_hover)
+                                };
                                 let card = h_flex()
                                     .id(SharedString::from(chat.id.clone()))
                                     .w_full()
@@ -229,8 +259,12 @@ impl ChatView {
                                     .items_center()
                                     .cursor_pointer()
                                     .relative()
-                                    .bg(if is_selected { surface.chat_list_selected } else { rgba(0x00000000).into() })
-                                    .hover(|s| s.bg(if is_selected { surface.chat_list_selected_hover } else { surface.chat_list_hover }))
+                                    .bg(if is_selected { gpui::Background::from(selected) } else { gpui::Background::from(gpui::transparent_black()) })
+                                    .when(surface.is_tahoe(), |s| {
+                                        s.border_1().border_color(if is_selected { stroke } else { transparent_black() })
+                                            .when(is_selected, |row| row.shadow(vec![surface.sidebar_rim()]))
+                                    })
+                                    .hover(|s| s.bg(if is_selected { selected_hover } else { surface.chat_list_hover }))
                                     .when(shape.winui && is_selected, |s| {
                                         // Fluent's selection pill on the list item's leading edge.
                                         s.child(
@@ -427,7 +461,7 @@ impl ChatView {
                                             .child(
                                                 div()
                                                     .text_xs()
-                                                    .text_color(if unread > 0 { rgb(0x00a884).into() } else { muted_text })
+                                                    .text_color(if unread > 0 && surface.is_tahoe() { theme.primary } else if unread > 0 { rgb(0x00a884).into() } else { muted_text })
                                                     .font_weight(if unread > 0 { FontWeight::BOLD } else { FontWeight::NORMAL })
                                                     .child(formatted_time),
                                             )
@@ -443,10 +477,10 @@ impl ChatView {
                                                                     .size(px(UNREAD_BADGE_SIZE))
                                                                     .flex_shrink_0()
                                                                     .rounded_full()
-                                                                    .bg(rgb(0x00a884))
+                                                                    .bg(if surface.is_tahoe() { theme.primary } else { rgb(0x00a884).into() })
                                                                     .text_xs()
                                                                     .font_weight(FontWeight::BOLD)
-                                                                    .text_color(rgb(0x111b21))
+                                                                    .text_color(if surface.is_tahoe() { theme.primary_foreground } else { rgb(0x111b21).into() })
                                                                     .flex()
                                                                     .items_center()
                                                                     .justify_center()
@@ -460,10 +494,10 @@ impl ChatView {
                                                                 .h(px(UNREAD_BADGE_SIZE))
                                                                 .min_w(px(UNREAD_BADGE_SIZE))
                                                                 .rounded_full()
-                                                                .bg(rgb(0x00a884))
+                                                                .bg(if surface.is_tahoe() { theme.primary } else { rgb(0x00a884).into() })
                                                                 .text_xs()
                                                                 .font_weight(FontWeight::BOLD)
-                                                                .text_color(rgb(0x111b21))
+                                                                .text_color(if surface.is_tahoe() { theme.primary_foreground } else { rgb(0x111b21).into() })
                                                                 .flex()
                                                                 .items_center()
                                                                 .justify_center()
@@ -571,10 +605,10 @@ impl ChatView {
                             .min_w(px(UNREAD_BADGE_SIZE))
                             .flex_shrink_0()
                             .rounded_full()
-                            .bg(rgb(0x00a884))
+                            .bg(if surface.is_tahoe() { theme.primary } else { rgb(0x00a884).into() })
                             .text_xs()
                             .font_weight(FontWeight::BOLD)
-                            .text_color(rgb(0x111b21))
+                            .text_color(if surface.is_tahoe() { theme.primary_foreground } else { rgb(0x111b21).into() })
                             .flex()
                             .items_center()
                             .justify_center()

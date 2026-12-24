@@ -116,19 +116,13 @@ impl ChatView {
         let shape = cx.shape();
         let surface = cx.surface();
         let hover_bg = surface.menu_hover;
-        macro_rules! styled_menu_row {
-            ($($args:tt)*) => {
-                menu_row($($args)*)
-                    .when(shape.styled, |row| row.px_3().py_1p5().rounded(px(shape.radius_menu_item)).overflow_hidden())
-            };
-        }
         let (muted_text, text_color) = (theme.muted_foreground, theme.foreground);
 
         let card = menu_surface(208.0, cx)
             .when(shape.styled && !shape.winui, |menu| menu.shadow_sm())
                 .when(shape.winui, |menu| menu.shadow(crate::theme::shape::flyout_shadow()))
             .child(
-                styled_menu_row!(window, cx, "im-copy", COPY_SVG, "Copy image", muted_text, text_color, hover_bg)
+                menu_row(window, cx, "im-copy", COPY_SVG, "Copy image", muted_text, text_color, hover_bg)
                     .on_mouse_down(MouseButton::Left, cx.listener({
                         let url = menu.url.clone();
                         move |this, _, _, cx| {
@@ -140,7 +134,7 @@ impl ChatView {
                     })),
             )
             .child(
-                styled_menu_row!(window, cx, "im-save", DOWNLOAD_SVG, "Save image as…", muted_text, text_color, hover_bg)
+                menu_row(window, cx, "im-save", DOWNLOAD_SVG, "Save image as…", muted_text, text_color, hover_bg)
                     .on_mouse_down(MouseButton::Left, cx.listener({
                         let (url, name) = (menu.url.clone(), menu.file_name.clone());
                         move |this, _, _, cx| {

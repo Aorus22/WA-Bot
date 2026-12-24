@@ -720,7 +720,8 @@ impl RenderOnce for Button {
             .when(self.border_corners.bottom_right, |this| {
                 this.rounded_br(rounding)
             })
-            .when((self.variant.is_default() || self.outline) && !cx.theme().adwaita, |this| {
+            .when((self.variant.is_default() || self.outline) && !cx.theme().adwaita
+                || (cx.theme().tahoe && matches!(self.variant, ButtonVariant::Default | ButtonVariant::Secondary)), |this| {
                 this.when(self.border_edges.left, |this| this.border_l_1())
                     .when(self.border_edges.right, |this| this.border_r_1())
                     .when(self.border_edges.top, |this| this.border_t_1())
@@ -1125,6 +1126,24 @@ impl ButtonVariant {
     fn adwaita_style(&self, state: ButtonStyleState, cx: &mut App) -> ButtonVariantStyle {
         let foreground = cx.theme().foreground;
         let black = Hsla::from(gpui::rgb(0x000000));
+        if cx.theme().tahoe && matches!(self, Self::Default | Self::Secondary) {
+            let (fill, rim) = match state {
+                ButtonStyleState::Normal => (0.08, 0.14),
+                ButtonStyleState::Hovered => (0.13, 0.22),
+                ButtonStyleState::Active => (0.18, 0.26),
+            };
+            return ButtonVariantStyle {
+                bg: gpui::linear_gradient(
+                    180.,
+                    gpui::linear_color_stop(foreground.opacity(fill + 0.07), 0.),
+                    gpui::linear_color_stop(foreground.opacity(fill), 1.),
+                ).into(),
+                border: foreground.opacity(rim),
+                fg: foreground,
+                underline: self.underline(cx),
+                shadow: false,
+            };
+        }
         let tint = match state {
             ButtonStyleState::Normal => 0.10,
             ButtonStyleState::Hovered => 0.15,

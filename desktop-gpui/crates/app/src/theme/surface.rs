@@ -396,6 +396,8 @@ impl SurfaceTokens {
             surface.chat_list_hover = tokens.chat.map(|chat| chat.list_hover).unwrap_or(tokens.muted.opacity(0.65));
         } else if style == AppearanceStyle::WinUi {
             surface.apply_fluent(tokens, is_dark, window_transparency);
+        } else if style == AppearanceStyle::Tahoe {
+            surface.apply_tahoe(tokens, is_dark);
         }
         // Overlay surfaces (dialogs, popovers, menus) must always be 100% opaque
         // so underlying text/borders never bleed through regardless of theme or
@@ -406,6 +408,86 @@ impl SurfaceTokens {
         surface.popover_backdrop = opaque(surface.popover_backdrop);
         surface.menu_surface = opaque(surface.menu_surface);
         surface
+    }
+
+    pub fn is_tahoe(&self) -> bool {
+        self.style == AppearanceStyle::Tahoe
+    }
+
+    /// Match the selected navigation rows in GTK glass-components.css.
+    pub fn sidebar_selection(&self) -> (Hsla, Hsla, Hsla) {
+        let tint = if self.window.l < 0.5 { gpui::white() } else { gpui::black() };
+        (tint.opacity(0.14), tint.opacity(0.16), tint.opacity(0.19))
+    }
+
+    pub fn sidebar_rim(&self) -> gpui::BoxShadow {
+        gpui::BoxShadow::new(gpui::px(0.), gpui::px(1.), gpui::white().opacity(0.12)).inset()
+    }
+
+    /// A top-lit fill shared by cards, selected rows and the message field.
+    pub fn glass(&self, fill: Hsla) -> gpui::Background {
+        if !self.is_tahoe() {
+            return fill.into();
+        }
+        let white = Hsla::from(gpui::rgb(0xffffff));
+        let mut top = opaque(fill).mix_oklab(white, 0.93);
+        top.a = (fill.a + 0.07).min(1.0);
+        gpui::linear_gradient(
+            180.,
+            gpui::linear_color_stop(top, 0.),
+            gpui::linear_color_stop(fill, 1.),
+        )
+    }
+
+    fn apply_tahoe(&mut self, tokens: &ActiveTokens, dark: bool) {
+        // The glass layers blend with this solid tint, never with the desktop.
+        let base = opaque(self.window).mix_oklab(opaque(tokens.primary), 0.96);
+        let ink = opaque(tokens.foreground);
+        let clear = base.opacity(0.);
+        let rim = ink.opacity(if dark { 0.14 } else { 0.11 });
+        let hover = ink.opacity(if dark { 0.09 } else { 0.06 });
+        let selected = tokens.primary.opacity(if dark { 0.26 } else { 0.16 });
+        self.window_fill = opaque(base);
+        self.window_fill_backdrop = self.window_fill;
+        self.page_background = clear;
+        self.chat_view = self.dialog;
+        self.conversation_background = self.dialog;
+        self.composer_background = clear;
+        self.titlebar_background = ink.opacity(0.035);
+        self.chat_header = self.titlebar_background;
+        self.titlebar_backdrop = clear;
+        self.chat_header_backdrop = clear;
+        self.chat_sidebar_background = ink.opacity(0.045);
+        self.chat_sidebar_backdrop = ink.opacity(0.025);
+        self.navigation_sidebar_background = base.opacity(0.32);
+        self.navigation_sidebar_backdrop = base.opacity(0.22);
+        self.border = rim;
+        self.sidebar_border = rim;
+        self.titlebar_border = rim;
+        self.chat_sidebar_border = rim;
+        self.navigation_sidebar_border = rim;
+        self.card = opaque(self.view).mix_oklab(ink, if dark { 0.92 } else { 0.98 }).opacity(0.86);
+        self.card_stroke = rim;
+        self.control_fill = ink.opacity(0.08);
+        self.control_stroke = rim;
+        self.control_hover = ink.opacity(0.13);
+        self.row_hover = hover;
+        self.row_active = selected;
+        self.active_toggle_bg = selected;
+        self.navigation_hover = hover;
+        self.navigation_selected = selected;
+        self.navigation_selected_hover = tokens.primary.opacity(0.32);
+        self.chat_list_hover = hover;
+        self.chat_list_selected = selected;
+        self.chat_list_selected_hover = self.navigation_selected_hover;
+        self.chat_header_hover = hover;
+        self.composer_action_hover = hover;
+        self.composer_action_active = selected;
+        self.composer_field_fill = self.card;
+        self.composer_field_border = ink.opacity(0.18);
+        self.menu_border = rim;
+        self.sheet_border = rim;
+        self.fg_muted = ink.opacity(0.72);
     }
 
     /// Windows 11 layers with the exact values of WinUI's theme resources
@@ -563,6 +645,27 @@ mod tests {
 
     fn tokens(name: &str) -> ActiveTokens {
         ActiveTokens::from_preset(find_preset(name).expect("theme preset exists"))
+    }
+
+    #[test]
+    fn tahoe_keeps_glass_behind_opaque_overlays() {
+        for (name, dark) in [("default-dark", true), ("default-light", false)] {
+            let palette = tokens(name);
+            let glass = SurfaceTokens::for_style(&palette, dark, None, AppearanceStyle::Tahoe, 0);
+            let adjusted = SurfaceTokens::for_style(
+                &palette, dark, None, AppearanceStyle::Tahoe, 40,
+            );
+            for surface in [glass, adjusted] {
+                assert_eq!(surface.window_fill.a, 1.);
+                assert_eq!(surface.window_fill_backdrop.a, 1.);
+            }
+            assert_eq!(glass.page_background.a, 0.);
+            assert_eq!(glass.conversation_background.a, 1.);
+            assert!(glass.card.a > 0.75 && glass.card.a < 1.);
+            for surface in [glass.popover, glass.dialog, glass.menu_surface] {
+                assert_eq!(surface.a, 1.);
+            }
+        }
     }
 
     #[test]

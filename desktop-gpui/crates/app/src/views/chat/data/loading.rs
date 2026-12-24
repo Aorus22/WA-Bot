@@ -49,16 +49,30 @@ impl ChatView {
             let cx_handle = cx.clone();
             async move {
                 let client = HttpClient::new(&base_url);
-                let res = TOKIO_RT.spawn(async move { client.get_chats().await }).await;
+                let result = TOKIO_RT.spawn(async move {
+                    for delay in [1, 3] {
+                        match client.get_chats().await {
+                            Ok(chats) => return Ok(chats),
+                            Err(error) => {
+                                eprintln!("[chats] Load failed, retrying in {delay}s: {error}");
+                                tokio::time::sleep(std::time::Duration::from_secs(delay)).await;
+                            }
+                        }
+                    }
+                    client.get_chats().await
+                }).await;
 
                 let _ = cx_handle.update(|cx: &mut App| {
                     if let Some(view) = view_weak.upgrade() {
                         view.update(cx, |this, cx| {
                             this.is_loading_chats = false;
-                            if let Ok(Ok(chats)) = res {
-                                if cx.has_global::<ChatStore>() {
+                            match result {
+                                Ok(Ok(chats)) => {
+                                    eprintln!("[chats] Loaded {} conversations", chats.len());
                                     ChatStore::global_mut(cx).set_chats(chats);
                                 }
+                                Ok(Err(error)) => eprintln!("[chats] Load failed: {error}"),
+                                Err(error) => eprintln!("[chats] Task failed: {error}"),
                             }
                             cx.notify();
                         });

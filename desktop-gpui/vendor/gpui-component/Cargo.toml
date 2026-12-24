@@ -289,21 +289,23 @@ version = "0.4.38"
 version = "2.1.0"
 
 [dependencies.gpui]
-version = "=0.3.8"
-package = "gpui-pre"
+version = "=0.3.0"
 
 [dependencies.gpui-base]
-version = "0.7.1"
+version = "=1.1.0"
 
 [dependencies.gpui-component-macros]
-version = "0.7.1"
+version = "=1.1.0"
+
+[dependencies.jiff]
+version = "1.0"
 
 [dependencies.gpui-kit-assets]
-version = "0.7.1"
+version = "=1.1.0"
 
 [dependencies.gpui_macros]
-version = "=0.3.8"
-package = "gpui-pre-macros"
+version = "=0.3.0"
+package = "gpui-macros"
 
 [dependencies.instant]
 version = "0.1"
@@ -366,8 +368,8 @@ version = "0.1"
 version = "1"
 
 [dependencies.sum-tree]
-version = "=0.3.8"
-package = "gpui-pre-sum-tree"
+version = "=0.3.0"
+package = "gpui_sum_tree"
 
 [dependencies.tracing]
 version = "0.1.41"
@@ -376,9 +378,8 @@ version = "0.1.41"
 version = "1.10"
 
 [dev-dependencies.gpui]
-version = "=0.3.8"
+version = "=0.3.0"
 features = ["test-support"]
-package = "gpui-pre"
 
 [dev-dependencies.indoc]
 version = "2"

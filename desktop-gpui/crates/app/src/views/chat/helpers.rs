@@ -180,13 +180,14 @@ pub(crate) fn preview_resource(url: &str) -> Resource {
 }
 
 
-/// Card that holds a context menu's rows, in WhatsApp Web's style.
+/// Inset the hover targets so their corners follow the menu outline.
 pub(crate) fn menu_surface<T>(width: f32, cx: &Context<T>) -> Div {
     let shape = cx.shape();
     let surface = cx.surface();
     v_flex()
         .w(px(width))
         .py_2()
+        .when(shape.adwaita, |menu| menu.p(px(6.)))
         .rounded(px(shape.radius_menu_surface))
         .bg(surface.menu_surface)
         .border_1()
@@ -265,15 +266,28 @@ pub(crate) fn menu_row(
     text_color: Hsla,
     hover_bg: Hsla,
 ) -> Stateful<Div> {
+    let shape = cx.shape();
+    let radius = px(if shape.styled { shape.radius_menu_item } else { 0. });
+    let row = h_flex()
+        .id(id)
+        .cursor_pointer()
+        .items_center()
+        .px_5().py_2p5().gap_4()
+        .when(shape.styled, |row| {
+            row.px_3().py_1p5().rounded(radius).overflow_hidden()
+        })
+        .when(shape.adwaita, |row| {
+            row.px(px(10.)).py(px(5.)).min_h(px(30.)).gap(px(10.))
+        });
     with_hover_fade(
-        h_flex().id(id).cursor_pointer().px_5().py_2p5().gap_4().items_center(),
+        row,
         id,
         hover_bg,
-        px(0.0),
+        radius,
         window,
         cx,
     )
-    .child(svg().data(icon).size(px(17.0)).text_color(icon_color))
+    .child(svg().data(icon).size(px(if shape.adwaita { 16. } else { 17. })).text_color(icon_color))
     .child(div().text_sm().text_color(text_color).child(label))
 }
 
