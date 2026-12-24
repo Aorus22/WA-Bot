@@ -77,7 +77,7 @@ impl ChatView {
             let cx_handle = cx.clone();
             async move {
                 let client = HttpClient::new(&base_url);
-                let res = TOKIO_RT.spawn(async move { client.download_bytes(&url).await }).await;
+                let res = crate::runtime::spawn(async move { client.download_bytes(&url).await }).await;
                 let _ = cx_handle.update(|cx: &mut App| match res {
                     Ok(Ok(bytes)) => match sniff_image_format(&bytes) {
                         Some(format) => match write_image_to_clipboard(format, &bytes, cx) {
@@ -119,8 +119,6 @@ impl ChatView {
         let (muted_text, text_color) = (theme.muted_foreground, theme.foreground);
 
         let card = menu_surface(208.0, cx)
-            .when(shape.styled && !shape.winui, |menu| menu.shadow_sm())
-                .when(shape.winui, |menu| menu.shadow(crate::theme::shape::flyout_shadow()))
             .child(
                 menu_row(window, cx, "im-copy", COPY_SVG, "Copy image", muted_text, text_color, hover_bg)
                     .on_mouse_down(MouseButton::Left, cx.listener({

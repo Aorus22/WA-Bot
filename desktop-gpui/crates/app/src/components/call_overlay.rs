@@ -18,7 +18,6 @@ use crate::state::call::{format_duration, now_millis, CallManager};
 use crate::state::chat::ChatStore;
 use crate::theme::manager::{ActiveTokens, AppThemeExt};
 use crate::theme::surface::SurfaceExt;
-use crate::TOKIO_RT;
 
 /// Async action currently in flight, used to disable the controls.
 #[derive(Clone, Copy, PartialEq)]
@@ -164,8 +163,7 @@ impl CallOverlayView {
             let cx_handle = cx.clone();
             async move {
                 let call_id = id.clone();
-                let res = TOKIO_RT
-                    .spawn(async move { HttpClient::new(&base_url).hangup_call(&call_id).await })
+                let res = crate::runtime::spawn(async move { HttpClient::new(&base_url).hangup_call(&call_id).await })
                     .await;
 
                 let _ = cx_handle.update(|cx: &mut App| {
@@ -220,8 +218,7 @@ impl CallOverlayView {
             async move {
                 let enabling = !video_on;
                 let call_id = id.clone();
-                let res = TOKIO_RT
-                    .spawn(async move {
+                let res = crate::runtime::spawn(async move {
                         let client = HttpClient::new(&base_url);
                         if enabling {
                             client.start_video(&call_id).await
@@ -273,8 +270,7 @@ impl CallOverlayView {
             let cx_handle = cx.clone();
             async move {
                 let call_id = id.clone();
-                let res = TOKIO_RT
-                    .spawn(async move { HttpClient::new(&base_url).answer_call(&call_id).await })
+                let res = crate::runtime::spawn(async move { HttpClient::new(&base_url).answer_call(&call_id).await })
                     .await;
 
                 let _ = cx_handle.update(|cx: &mut App| {
@@ -316,8 +312,7 @@ impl CallOverlayView {
             let cx_handle = cx.clone();
             async move {
                 let call_id = id.clone();
-                let res = TOKIO_RT
-                    .spawn(async move { HttpClient::new(&base_url).reject_call(&call_id).await })
+                let res = crate::runtime::spawn(async move { HttpClient::new(&base_url).reject_call(&call_id).await })
                     .await;
 
                 let _ = cx_handle.update(|cx: &mut App| {
@@ -359,8 +354,7 @@ impl CallOverlayView {
             let cx_handle = cx.clone();
             async move {
                 let call_id = id.clone();
-                let res = TOKIO_RT
-                    .spawn(async move {
+                let res = crate::runtime::spawn(async move {
                         let client = HttpClient::new(&base_url);
                         if accept {
                             client.accept_video(&call_id).await

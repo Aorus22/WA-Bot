@@ -79,7 +79,7 @@ impl ChatView {
             let cx_handle = cx.clone();
             async move {
                 let client = HttpClient::new(&base_url);
-                let res = TOKIO_RT.spawn(async move { client.get_chat_media(&chat_id, Some(30), None).await }).await;
+                let res = crate::runtime::spawn(async move { client.get_chat_media(&chat_id, Some(30), None).await }).await;
 
                 let _ = cx_handle.update(|cx: &mut App| {
                     if let Some(view) = view_weak.upgrade() {
@@ -114,7 +114,7 @@ impl ChatView {
             let cx_handle = cx.clone();
             async move {
                 let client = HttpClient::new(&base_url);
-                let res = TOKIO_RT.spawn(async move { client.get_chat_docs(&chat_id, Some(30), None).await }).await;
+                let res = crate::runtime::spawn(async move { client.get_chat_docs(&chat_id, Some(30), None).await }).await;
 
                 let _ = cx_handle.update(|cx: &mut App| {
                     if let Some(view) = view_weak.upgrade() {
@@ -148,7 +148,7 @@ impl ChatView {
             let cx_handle = cx.clone();
             async move {
                 let client = HttpClient::new(&base_url);
-                let res = TOKIO_RT.spawn(async move { client.get_chat_links(&chat_id, Some(30), None).await }).await;
+                let res = crate::runtime::spawn(async move { client.get_chat_links(&chat_id, Some(30), None).await }).await;
 
                 let _ = cx_handle.update(|cx: &mut App| {
                     if let Some(view) = view_weak.upgrade() {

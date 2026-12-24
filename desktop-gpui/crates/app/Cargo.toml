@@ -18,39 +18,47 @@ path = "src/main.rs"
 hot-reload = ["gpui/hot-reload"]
 
 [dependencies]
-
 gpui = { workspace = true }
-# glibc malloc keeps one arena per thread and holds on to what image decoding
-# freed there; mimalloc hands it back.
-mimalloc = "=0.1.52"
 gpui-base = "=1.1.0"
 futures-util = { workspace = true, features = ["io"] }
 gpui_http_client = { workspace = true }
-gpui_platform = { version = "=0.3.0", features = ["font-kit", "wayland", "x11"] }
 gpui-component = { workspace = true }
 chrono = { version = "=0.4.45", default-features = false, features = ["clock"] }
 gpui-kit-assets = { workspace = true }
 raw-window-handle = { workspace = true }
-wabot-supervisor = { workspace = true }
 wabot-settings = { workspace = true }
 wabot-backend-client = { workspace = true }
-tokio = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 qrcode = { workspace = true }
 anyhow = { workspace = true }
 flume = { workspace = true }
 parking_lot = { workspace = true }
+sha2 = "=0.10.9"
+semver = "=1.0.28"
+# Video frames handed to gpui as RenderImage (gpui uses the same version).
+image = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# glibc malloc keeps one arena per thread and holds on to what image decoding
+# freed there; mimalloc hands it back.
+mimalloc = "=0.1.52"
+gpui_platform = { version = "=0.3.0", features = ["font-kit", "wayland", "x11"] }
+wabot-supervisor = { workspace = true }
+tokio = { workspace = true }
 notify-rust = { workspace = true }
 tempfile = { workspace = true }
 # In-app updater (GitHub Releases): blocking HTTP, checksum and version compare.
 reqwest = { workspace = true }
-sha2 = "=0.10.9"
-semver = "=1.0.28"
 # Microphone capture for voice notes (ALSA on Linux, which the .deb already depends on).
 cpal = "=0.15.3"
-# Video frames handed to gpui as RenderImage (gpui uses the same version).
-image = { workspace = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "=0.2.128"
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+web-sys = { version = "0.3", features = ["Window"] }
+web-time = "1.1"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 arboard = { workspace = true }

@@ -125,8 +125,7 @@ impl ChatView {
             let q_async = q_fetch.clone();
             async move {
                 let client = HttpClient::new(&base_url);
-                let res = TOKIO_RT
-                    .spawn(async move { client.search_messages(&cid_async, &q_async, Some(50)).await })
+                let res = crate::runtime::spawn(async move { client.search_messages(&cid_async, &q_async, Some(50)).await })
                     .await;
 
                 let _ = cx_handle.update(|cx: &mut App| {
@@ -169,7 +168,7 @@ impl ChatView {
             let cx_handle = cx.clone();
             let mid_clone = mid_flash.clone();
             async move {
-                tokio::time::sleep(tokio::time::Duration::from_millis(2500)).await;
+                crate::runtime::sleep(std::time::Duration::from_millis(2500)).await;
                 let _ = cx_handle.update(|cx: &mut App| {
                     if let Some(view) = view_weak.upgrade() {
                         view.update(cx, |this, cx| {
@@ -215,8 +214,7 @@ impl ChatView {
             let target_mid_async = target_mid.clone();
             async move {
                 let client = HttpClient::new(&base_url);
-                let res = TOKIO_RT
-                    .spawn(async move { client.get_message_context(&cid_async, &target_mid_async, Some(50)).await })
+                let res = crate::runtime::spawn(async move { client.get_message_context(&cid_async, &target_mid_async, Some(50)).await })
                     .await;
 
                 let _ = cx_handle.update(|cx: &mut App| {

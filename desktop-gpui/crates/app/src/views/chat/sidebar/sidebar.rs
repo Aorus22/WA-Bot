@@ -26,7 +26,7 @@ impl ChatView {
             .when(!show_list, |el| el.hidden())
             .h_full()
             .flex_shrink_0()
-            .when(surface.is_tahoe(), |slot| slot.py(px(8.)).pr(px(8.)));
+            .when(cx.design_system().chrome.floating_panels, |slot| slot.py(px(8.)).pr(px(8.)));
         let panel = v_flex()
             .size_full()
             .min_h_0()
@@ -34,7 +34,7 @@ impl ChatView {
             .border_color(border)
             .bg(background)
             .flex_shrink_0()
-            .when(surface.is_tahoe(), |panel| {
+            .when(cx.design_system().chrome.floating_panels, |panel| {
                 panel.rounded(px(20.)).border_1().overflow_hidden()
                     .shadow(vec![surface.sidebar_rim()])
             })

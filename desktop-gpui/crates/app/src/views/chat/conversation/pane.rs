@@ -21,7 +21,7 @@ impl ChatView {
             .h_full()
             .overflow_hidden()
             .when(!show_right, |el| el.hidden())
-            .bg(if surface.is_tahoe() { surface.page_background } else { surface.conversation_background })
+            .bg(if cx.design_system().chat.pane_uses_page_bg { surface.page_background } else { surface.conversation_background })
             .when(framed, |s| {
                 s.rounded_tr(px(window_material::corner_radius(cx)))
                     .rounded_br(px(window_material::corner_radius(cx)))

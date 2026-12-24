@@ -9,6 +9,7 @@ use crate::components::ui::h_flex;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 use crate::icons::{MAXIMIZE_SVG, MINIMIZE_SVG, RESTORE_SVG, X_SVG};
+use crate::theme::design_system::{DesignSystemExt, WindowControlStyle};
 use crate::theme::manager::AppThemeExt;
 use crate::theme::shape::ShapeExt;
 use crate::theme::surface::SurfaceExt;
@@ -146,18 +147,23 @@ fn control_buttons(window: &Window, cx: &App) -> gpui::Div {
     let theme = cx.app_theme();
     let shape = cx.shape();
     let surface = cx.surface();
+    let chrome = cx.design_system().chrome;
     let hover_bg = surface.control_hover;
     let is_max = is_window_maximized(window);
     let framed = window_material::is_framed_window(window);
-    let winui = shape.winui;
-    let (min_w, max_w, close_w) = if winui {
-        (WINUI_BUTTON_WIDTH, WINUI_BUTTON_WIDTH, WINUI_BUTTON_WIDTH)
-    } else {
-        (MINIMIZE_WIDTH, MAXIMIZE_WIDTH, CLOSE_WIDTH)
+    let circular = matches!(
+        chrome.window_controls,
+        WindowControlStyle::Circular | WindowControlStyle::CircularOutlined
+    );
+    let outlined = chrome.window_controls == WindowControlStyle::CircularOutlined;
+    let (min_w, max_w, close_w) = match chrome.window_control_width {
+        Some(w) => (w, w, w),
+        None => (MINIMIZE_WIDTH, MAXIMIZE_WIDTH, CLOSE_WIDTH),
     };
-    let glyph = if winui { 10.0 } else { 12.0 };
-    let close_glyph = if winui { 12.0 } else { 13.0 };
-    let close_hover = if winui { WINUI_CLOSE_HOVER } else { 0xe81123 };
+    let compact = chrome.window_control_width.is_some();
+    let glyph = if compact { 10.0 } else { 12.0 };
+    let close_glyph = if compact { 12.0 } else { 13.0 };
+    let close_hover = if compact { WINUI_CLOSE_HOVER } else { 0xe81123 };
     h_flex()
         .items_center()
         .h_full()
@@ -169,7 +175,7 @@ fn control_buttons(window: &Window, cx: &App) -> gpui::Div {
                 .justify_center()
                 .w(px(min_w))
                 .h_full()
-                .when(shape.adwaita, |s| {
+                .when(circular, |s| {
                     s.child(
                         div()
                             .flex()
@@ -178,7 +184,7 @@ fn control_buttons(window: &Window, cx: &App) -> gpui::Div {
                             .size(px(shape.titlebar_control_size))
                             .rounded_full()
                             .bg(surface.glass(theme.foreground.opacity(0.10)))
-                            .when(surface.is_tahoe(), |b| b.border_1().border_color(surface.control_stroke))
+                            .when(outlined, |b| b.border_1().border_color(surface.control_stroke))
                             .text_color(theme.foreground)
                             .hover(|s| s.bg(hover_bg))
                             .child(
@@ -189,7 +195,7 @@ fn control_buttons(window: &Window, cx: &App) -> gpui::Div {
                             ),
                     )
                 })
-                .when(!shape.adwaita, |s| {
+                .when(!circular, |s| {
                     s.hover(|s| s.bg(hover_bg))
                         .child(svg().data(MINIMIZE_SVG).size(px(glyph)).text_color(theme.foreground))
                 })
@@ -206,7 +212,7 @@ fn control_buttons(window: &Window, cx: &App) -> gpui::Div {
                 .justify_center()
                 .w(px(max_w))
                 .h_full()
-                .when(shape.adwaita, |s| {
+                .when(circular, |s| {
                     s.child(
                         div()
                             .flex()
@@ -215,7 +221,7 @@ fn control_buttons(window: &Window, cx: &App) -> gpui::Div {
                             .size(px(shape.titlebar_control_size))
                             .rounded_full()
                             .bg(surface.glass(theme.foreground.opacity(0.10)))
-                            .when(surface.is_tahoe(), |b| b.border_1().border_color(surface.control_stroke))
+                            .when(outlined, |b| b.border_1().border_color(surface.control_stroke))
                             .text_color(theme.foreground)
                             .hover(|s| s.bg(hover_bg))
                             .child(
@@ -226,7 +232,7 @@ fn control_buttons(window: &Window, cx: &App) -> gpui::Div {
                             ),
                     )
                 })
-                .when(!shape.adwaita, |s| {
+                .when(!circular, |s| {
                     s.hover(|s| s.bg(hover_bg)).child(
                         svg()
                             .data(if is_max { RESTORE_SVG } else { MAXIMIZE_SVG })
@@ -247,7 +253,7 @@ fn control_buttons(window: &Window, cx: &App) -> gpui::Div {
                 .justify_center()
                 .w(px(close_w))
                 .h_full()
-                .when(shape.adwaita, |s| {
+                .when(circular, |s| {
                     s.child(
                         div()
                             .flex()
@@ -256,7 +262,7 @@ fn control_buttons(window: &Window, cx: &App) -> gpui::Div {
                             .size(px(shape.titlebar_control_size))
                             .rounded_full()
                             .bg(surface.glass(theme.foreground.opacity(0.10)))
-                            .when(surface.is_tahoe(), |b| b.border_1().border_color(surface.control_stroke))
+                            .when(outlined, |b| b.border_1().border_color(surface.control_stroke))
                             .text_color(theme.foreground)
                             .hover(|s| s.bg(rgb(0xe81123)).text_color(rgb(0xffffff)))
                             .child(
@@ -267,7 +273,7 @@ fn control_buttons(window: &Window, cx: &App) -> gpui::Div {
                             ),
                     )
                 })
-                .when(!shape.adwaita, |s| {
+                .when(!circular, |s| {
                     s.when(framed, |s| s.rounded_tr(px(shape.radius_window)))
                         .hover(|s| s.bg(rgb(close_hover)).text_color(rgb(0xffffff)))
                         .child(svg().data(X_SVG).size(px(close_glyph)).text_color(theme.foreground))
@@ -282,23 +288,23 @@ fn control_buttons(window: &Window, cx: &App) -> gpui::Div {
 /// The window controls, set into the top right corner over the page, after a
 /// thin separator. The page's own header leaves `CONTROLS_WIDTH` free there.
 pub fn controls_overlay(window: &Window, cx: &App) -> gpui::AnyElement {
-    if crate::popover::is_popover(cx) {
+    if crate::popover::is_popover(cx) || !cx.design_system().chrome.show_window_controls {
         return div().into_any_element();
     }
-    let theme = cx.app_theme();
+    let chrome = cx.design_system().chrome;
     h_flex()
         .absolute()
         .top_0()
         .right_0()
         .h(px(cx.shape().header_height))
-        .w(px(controls_width(cx.shape().winui)))
-        .when(cx.surface().is_tahoe(), |controls| {
-            controls.top(px(8.)).right(px(14.)).h(px(46.))
+        .w(px(controls_width(chrome.window_control_width.is_some())))
+        .when_some(chrome.controls_overlay_inset, |controls, (top, right, height)| {
+            controls.top(px(top)).right(px(right)).h(px(height))
         })
         .items_center()
         .occlude()
-        .when(!cx.shape().winui, |s| {
-            s.child(div().w(px(1.0)).h(px(24.0)).bg(if cx.shape().adwaita { cx.surface().border } else { theme.border.opacity(0.7) }))
+        .when(chrome.controls_separator, |s| {
+            s.child(div().w(px(1.0)).h(px(24.0)).bg(cx.surface().border.opacity(0.7)))
         })
         .child(control_buttons(window, cx))
         .into_any_element()
@@ -340,6 +346,7 @@ impl RenderOnce for AppTitleBar {
         };
         let border = surface.titlebar_border;
 
+        let compact_label = cx.design_system().chrome.titlebar_compact_label;
         h_flex()
             .id("app-titlebar")
             .w_full()
@@ -359,8 +366,8 @@ impl RenderOnce for AppTitleBar {
             .child(
                 h_flex().items_center().gap_2().child(
                     div()
-                        .when(!shape.winui, |s| s.text_sm().font_weight(gpui::FontWeight::SEMIBOLD))
-                        .when(shape.winui, |s| s.text_xs().font_weight(gpui::FontWeight::NORMAL))
+                        .when(!compact_label, |s| s.text_sm().font_weight(gpui::FontWeight::SEMIBOLD))
+                        .when(compact_label, |s| s.text_xs().font_weight(gpui::FontWeight::NORMAL))
                         .text_color(theme.foreground)
                         .opacity(if window_active { 1.0 } else { surface.titlebar_unfocused_opacity })
                         .child("WA Bot"),

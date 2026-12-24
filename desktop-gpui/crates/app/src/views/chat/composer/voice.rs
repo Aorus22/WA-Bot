@@ -18,7 +18,7 @@ impl ChatView {
         cx.spawn(move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let cx_handle = cx.clone();
             async move {
-                let res = TOKIO_RT.spawn_blocking(VoiceRecorder::start).await;
+                let res = crate::runtime::spawn_blocking(VoiceRecorder::start).await;
                 let _ = cx_handle.update(|cx: &mut App| {
                     let Some(view) = this.upgrade() else { return };
                     view.update(cx, |this, cx| {
@@ -92,7 +92,7 @@ impl ChatView {
         cx.spawn(move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let cx_handle = cx.clone();
             async move {
-                let Ok(recording) = TOKIO_RT.spawn_blocking(move || recorder.finish()).await else {
+                let Ok(recording) = crate::runtime::spawn_blocking(move || recorder.finish()).await else {
                     let _ = cx_handle.update(|cx: &mut App| toast::error("Perekaman gagal disimpan", cx));
                     return;
                 };
@@ -120,8 +120,7 @@ impl ChatView {
 
                 let client = HttpClient::new(&base_url);
                 let (target, seconds, wav) = (chat_id.clone(), recording.seconds as f64, recording.wav);
-                let res = TOKIO_RT
-                    .spawn(async move {
+                let res = crate::runtime::spawn(async move {
                         client.send_audio(&target, wav, "voice-note.wav", true, Some(seconds), None).await
                     })
                     .await;

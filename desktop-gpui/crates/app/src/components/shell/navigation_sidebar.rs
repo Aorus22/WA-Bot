@@ -10,6 +10,7 @@ use gpui::{
 use crate::components::ui::{v_flex, Icon, IconName, Tooltip};
 use crate::components::motion;
 use crate::router::{AppRoute, Router};
+use crate::theme::design_system::{DesignSystemExt, SelectionIndicator};
 use crate::theme::manager::AppThemeExt;
 use crate::theme::shape::ShapeExt;
 use crate::theme::surface::SurfaceExt;
@@ -30,6 +31,8 @@ impl RenderOnce for NavigationSidebar {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let shape = cx.shape();
         let surface = cx.surface();
+        let design = cx.design_system();
+        let chrome = design.chrome;
         let background = if window.is_window_active() {
             surface.navigation_sidebar_background
         } else {
@@ -46,7 +49,7 @@ impl RenderOnce for NavigationSidebar {
 
         let rail = v_flex()
             .id("nav-sidebar")
-            .when(!surface.is_tahoe(), |rail| rail.w(px(SIDEBAR_WIDTH)))
+            .when(!chrome.floating_rail, |rail| rail.w(px(SIDEBAR_WIDTH)))
             .h_full()
             .bg(background)
             .border_r_1()
@@ -56,12 +59,15 @@ impl RenderOnce for NavigationSidebar {
             .flex_shrink_0()
             // The navigation rail always spans full window height so switching
             // between Chat and titlebar pages never shifts it vertically.
-            .when(surface.is_tahoe(), |rail| {
-                rail.w_full().py(px(10.)).rounded(px(20.)).border_1()
+            .when(chrome.floating_rail, |rail| {
+                rail.w_full()
+                    .py(px(chrome.rail_padding_y))
+                    .rounded(px(chrome.rail_radius))
+                    .border_1()
                     .bg(surface.glass(surface.control_fill))
                     .shadow(vec![surface.sidebar_rim()])
             })
-            .when(framed && !surface.is_tahoe(), |s| {
+            .when(framed && !chrome.floating_rail, |s| {
                 s.rounded_tl(px(shape.radius_window))
                     .rounded_bl(px(shape.radius_window))
             })
@@ -69,8 +75,7 @@ impl RenderOnce for NavigationSidebar {
             .child(
                 // Top nav items
                 v_flex()
-                    .gap_3()
-                    .when(surface.is_tahoe(), |items| items.gap(px(6.)))
+                    .gap(px(chrome.rail_item_gap))
                     .items_center()
                     .w_full()
                     .child(Self::render_item("Chats", "/chat", IconName::Inbox, current_prefix == "/chat", AppRoute::Chat, cx))
@@ -89,9 +94,9 @@ impl RenderOnce for NavigationSidebar {
                     .items_center()
                     .child(Self::render_item("Settings", "/settings", IconName::Settings, current_prefix == "/settings", AppRoute::Settings, cx)),
             );
-        if surface.is_tahoe() {
+        if chrome.floating_rail {
             div().w(px(SIDEBAR_WIDTH)).h_full().flex_shrink_0()
-                .p(px(8.)).child(rail).into_any_element()
+                .p(px(chrome.rail_inset)).child(rail).into_any_element()
         } else {
             rail.into_any_element()
         }
@@ -110,19 +115,20 @@ impl NavigationSidebar {
         let theme = cx.app_theme();
         let shape = cx.shape();
         let surface = cx.surface();
+        let chrome = cx.design_system().chrome;
 
         // The active pill and its edge indicator ease in when an item becomes
         // active (id differs from the inactive one, so the animation restarts).
-        let indicator: AnyElement = if is_active && (!shape.styled || shape.winui) {
-            // Fluent's selection pill is 3x16 and fully rounded; stock is a 24px edge bar.
-            let (height, radius) = if shape.winui { (16., 1.5) } else { (24., 0.) };
+        let indicator: AnyElement = if is_active && chrome.nav_indicator != SelectionIndicator::None {
+            let leading_pill = chrome.nav_indicator == SelectionIndicator::LeadingPill;
+            let (height, left, radius) = if leading_pill { (16., 4., 1.5) } else { (24., 0., 0.) };
             div()
                 .absolute()
-                .left(px(if shape.winui { 4. } else { 0. }))
+                .left(px(left))
                 .w(px(3.))
                 .bg(theme.primary)
-                .when(shape.winui, |s| s.rounded(px(radius)))
-                .when(!shape.winui, |s| s.rounded_r_full())
+                .when(leading_pill, |s| s.rounded(px(radius)))
+                .when(!leading_pill, |s| s.rounded_r_full())
                 .with_animation(
                     (ElementId::from("nav-indicator"), label),
                     Animation::new(Duration::from_millis(180)).with_easing(motion::ease_out_cubic),
@@ -137,12 +143,16 @@ impl NavigationSidebar {
         let button = div()
             .id(label)
             .p_3()
-            .rounded(px(shape.radius_nav_item))
-            .when(surface.is_tahoe(), |s| {
-                s.size(px(40.)).p_0().flex().items_center().justify_center()
-                    .rounded(px(9.)).border_1()
+            .rounded(px(chrome.nav_item_radius))
+            .when_some(chrome.nav_item_size, |s, size| {
+                s.size(px(size)).p_0().flex().items_center().justify_center()
+            })
+            .when(chrome.nav_item_bordered, |s| {
+                s.border_1()
                     .border_color(if is_active { stroke } else { gpui::transparent_black() })
-                    .when(is_active, |s| s.shadow(vec![surface.sidebar_rim()]))
+            })
+            .when(chrome.nav_item_rim && is_active, |s| {
+                s.shadow(vec![surface.sidebar_rim()])
             })
             .cursor_pointer()
             .tooltip(move |window, cx| Tooltip::new(label).build(window, cx))
@@ -159,7 +169,7 @@ impl NavigationSidebar {
             .child(Icon::new(icon));
 
         let button: AnyElement = if is_active {
-            let (bg, from_fg, to_fg, hover_bg) = if surface.is_tahoe() {
+            let (bg, from_fg, to_fg, hover_bg) = if chrome.nav_item_rim {
                 (selected, theme.muted_foreground, theme.foreground, selected_hover)
             } else if shape.styled {
                 (

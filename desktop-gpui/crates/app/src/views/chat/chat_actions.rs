@@ -49,7 +49,7 @@ impl ChatView {
             let cx_handle = cx.clone();
             async move {
                 let client = HttpClient::new(&base_url);
-                let res = TOKIO_RT.spawn(async move {
+                let res = crate::runtime::spawn(async move {
                     if is_group {
                         client.create_group_call(&cid, &[], call_type).await
                     } else {
@@ -104,8 +104,7 @@ impl ChatView {
             let cx_handle = cx.clone();
             async move {
                 let client = HttpClient::new(&base_url);
-                let res = TOKIO_RT
-                    .spawn(async move { client.pin_chat(&target_chat, new_state).await })
+                let res = crate::runtime::spawn(async move { client.pin_chat(&target_chat, new_state).await })
                     .await;
 
                 let _ = cx_handle.update(|cx: &mut App| {
@@ -210,8 +209,7 @@ impl ChatView {
         let target = chat_id;
         cx.spawn(move |_this: WeakEntity<Self>, _cx: &mut AsyncApp| async move {
             let client = HttpClient::new(&base_url);
-            let _ = TOKIO_RT
-                .spawn(async move { client.mark_as_read_explicit(&target).await })
+            let _ = crate::runtime::spawn(async move { client.mark_as_read_explicit(&target).await })
                 .await;
         })
         .detach();
@@ -230,8 +228,7 @@ impl ChatView {
             let cx_handle = cx.clone();
             async move {
                 let client = HttpClient::new(&base_url);
-                let res = TOKIO_RT
-                    .spawn(async move { client.leave_group(&target).await })
+                let res = crate::runtime::spawn(async move { client.leave_group(&target).await })
                     .await;
                 let ok = matches!(res, Ok(Ok(_)));
                 let _ = cx_handle.update(|cx: &mut App| {
@@ -275,8 +272,7 @@ impl ChatView {
             let cx_handle = cx.clone();
             async move {
                 let client = HttpClient::new(&base_url);
-                let res = TOKIO_RT
-                    .spawn(async move { client.archive_chat(&target_chat, new_state).await })
+                let res = crate::runtime::spawn(async move { client.archive_chat(&target_chat, new_state).await })
                     .await;
 
                 let _ = cx_handle.update(|cx: &mut App| {
@@ -323,8 +319,7 @@ impl ChatView {
             let cx_handle = cx.clone();
             async move {
                 let client = HttpClient::new(&base_url);
-                let res = TOKIO_RT
-                    .spawn(async move { client.mute_chat(&target_chat, &target_mode).await })
+                let res = crate::runtime::spawn(async move { client.mute_chat(&target_chat, &target_mode).await })
                     .await;
 
                 let _ = cx_handle.update(|cx: &mut App| {
@@ -390,8 +385,7 @@ impl ChatView {
             let cx_handle = cx.clone();
             async move {
                 let client = HttpClient::new(&base_url);
-                let res = TOKIO_RT
-                    .spawn(async move { client.create_group(&name, &participants).await })
+                let res = crate::runtime::spawn(async move { client.create_group(&name, &participants).await })
                     .await;
 
                 let _ = cx_handle.update(|cx: &mut App| {
@@ -440,8 +434,7 @@ impl ChatView {
             let cx_handle = cx.clone();
             async move {
                 let client = HttpClient::new(&base_url);
-                let res = TOKIO_RT
-                    .spawn(async move { client.join_group_with_link(&link).await })
+                let res = crate::runtime::spawn(async move { client.join_group_with_link(&link).await })
                     .await;
 
                 let _ = cx_handle.update(|cx: &mut App| {
@@ -498,8 +491,7 @@ impl ChatView {
             async move {
                 let client = HttpClient::new(&base_url);
                 let gid = group_id.clone();
-                let res = TOKIO_RT
-                    .spawn(async move { client.update_group_participants(&gid, "add", &jids).await })
+                let res = crate::runtime::spawn(async move { client.update_group_participants(&gid, "add", &jids).await })
                     .await;
                 let _ = cx_handle.update(|cx: &mut App| {
                     if let Some(view) = this.upgrade() {
@@ -612,8 +604,7 @@ impl ChatView {
         cx.spawn(move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let cx_handle = cx.clone();
             async move {
-                let result = TOKIO_RT
-                    .spawn(async move {
+                let result = crate::runtime::spawn(async move {
                         let client = HttpClient::new(&base_url);
                         let mut all: Vec<Message> = Vec::new();
                         let mut before: Option<i64> = None;

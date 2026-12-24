@@ -45,8 +45,8 @@ pub fn local_day(ts: i64) -> i64 {
 
 /// Local day index of the current moment.
 pub fn today() -> i64 {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+    let now = crate::runtime::SystemTime::now()
+        .duration_since(crate::runtime::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0);
     local_day(now)

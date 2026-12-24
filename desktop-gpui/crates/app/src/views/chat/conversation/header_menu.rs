@@ -53,9 +53,7 @@ impl ChatView {
                 .flatten()
         });
 
-        let mut menu = menu_surface(252.0, cx)
-            .when(shape.styled && !shape.winui, |menu| menu.shadow_sm())
-                .when(shape.winui, |menu| menu.shadow(crate::theme::shape::flyout_shadow()));
+        let mut menu = menu_surface(252.0, cx);
 
         match menu_state.kind {
             HeaderMenuKind::Call => {
@@ -322,7 +320,7 @@ impl ChatView {
             move |_, cx| {
                 let _ = entity.update(cx, |this, cx| {
                     if let Some(open) = this.header_menu.take() {
-                        this.header_menu_dismissed = Some((open.kind, std::time::Instant::now()));
+                        this.header_menu_dismissed = Some((open.kind, crate::runtime::Instant::now()));
                     }
                     cx.notify();
                 });

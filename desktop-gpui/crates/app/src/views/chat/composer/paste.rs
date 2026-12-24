@@ -23,8 +23,8 @@ impl ChatView {
             return false;
         };
 
-        let stamp = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
+        let stamp = crate::runtime::SystemTime::now()
+            .duration_since(crate::runtime::UNIX_EPOCH)
             .map(|d| d.as_secs())
             .unwrap_or(0);
         let file_name = format!("pasted-image-{stamp}.{}", image.format.extension());

@@ -58,8 +58,8 @@ impl MessageBubbleHelper {
 
     /// Web's `formatDate`: "Today", "Yesterday" or "7 September 2026".
     pub fn format_date_label(timestamp: i64) -> String {
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
+        let now = crate::runtime::SystemTime::now()
+            .duration_since(crate::runtime::UNIX_EPOCH)
             .map(|d| d.as_millis() as i64)
             .unwrap_or(0);
         Self::format_date_label_at(timestamp, now)
@@ -148,43 +148,7 @@ impl MessageBubbleHelper {
     }
 
     pub fn decode_content(content: &str) -> String {
-        let t = content.trim();
-        if t.starts_with("{{md:") && t.ends_with("}}") {
-            let inner = &t[5..t.len() - 2];
-            // Simple base64 decoding helper
-            if let Ok(decoded) = Self::simple_base64_decode(inner) {
-                if let Ok(s) = String::from_utf8(decoded) {
-                    return s;
-                }
-            }
-            inner.to_string()
-        } else {
-            content.to_string()
-        }
-    }
-
-    fn simple_base64_decode(input: &str) -> Result<Vec<u8>, ()> {
-        const B64_TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-        let mut buf: u32 = 0;
-        let mut bits: u32 = 0;
-        let mut out = Vec::new();
-
-        for &b in input.as_bytes() {
-            if b == b'=' {
-                break;
-            }
-            let val = match B64_TABLE.iter().position(|&c| c == b) {
-                Some(p) => p as u32,
-                None => continue,
-            };
-            buf = (buf << 6) | val;
-            bits += 6;
-            if bits >= 8 {
-                bits -= 8;
-                out.push(((buf >> bits) & 0xFF) as u8);
-            }
-        }
-        Ok(out)
+        super::chat_shared::decode_content(content)
     }
 }
 

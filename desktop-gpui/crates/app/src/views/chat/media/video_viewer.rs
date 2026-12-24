@@ -58,8 +58,7 @@ impl ChatView {
             let cx = cx.clone();
             async move {
                 let probe_url = url.clone();
-                let info = TOKIO_RT
-                    .spawn_blocking(move || video_player::probe(&probe_url))
+                let info = crate::runtime::spawn_blocking(move || video_player::probe(&probe_url))
                     .await
                     .unwrap_or_else(|e| Err(e.to_string()));
                 cx.update(|cx: &mut App| {
@@ -91,7 +90,7 @@ impl ChatView {
             // Dropping the player stops ffmpeg and the sound; it can take a
             // moment, so it happens off the UI thread.
             if let Some(player) = video.player {
-                TOKIO_RT.spawn_blocking(move || drop(player));
+                crate::runtime::spawn_blocking(move || drop(player));
             }
         }
     }
@@ -114,13 +113,12 @@ impl ChatView {
         let source = video.source.clone();
         let volume = if video.muted { 0.0 } else { 1.0 };
         if let Some(old) = video.player.take() {
-            TOKIO_RT.spawn_blocking(move || drop(old));
+            crate::runtime::spawn_blocking(move || drop(old));
         }
         cx.spawn(move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let cx = cx.clone();
             async move {
-                let started = TOKIO_RT
-                    .spawn_blocking(move || VideoPlayer::start(&source, info, at, volume, paused))
+                let started = crate::runtime::spawn_blocking(move || VideoPlayer::start(&source, info, at, volume, paused))
                     .await
                     .unwrap_or_else(|e| Err(e.to_string()));
                 let alive = cx.update(|cx: &mut App| {
@@ -134,7 +132,7 @@ impl ChatView {
                             }
                             (Some(video), Err(error)) => video.error = Some(error),
                             (None, Ok(player)) => {
-                                TOKIO_RT.spawn_blocking(move || drop(player));
+                                crate::runtime::spawn_blocking(move || drop(player));
                                 return false;
                             }
                             (None, Err(_)) => return false,

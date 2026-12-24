@@ -118,7 +118,7 @@ pub(crate) fn estimate_render_image_bytes(img: &RenderImage) -> usize {
 pub(crate) struct ImageAssetBudget {
     max_bytes: usize,
     total_bytes: usize,
-    entries: VecDeque<(String, usize, std::time::Instant)>,
+    entries: VecDeque<(String, usize, crate::runtime::Instant)>,
 }
 
 impl Default for ImageAssetBudget {
@@ -148,7 +148,7 @@ impl ImageAssetBudget {
         bytes: usize,
         min_age: std::time::Duration,
     ) -> Vec<String> {
-        let now = std::time::Instant::now();
+        let now = crate::runtime::Instant::now();
         if let Some(pos) = self.entries.iter().position(|(u, _, _)| u == url) {
             if let Some((_, old_bytes, _)) = self.entries.remove(pos) {
                 self.total_bytes = self.total_bytes.saturating_sub(old_bytes);

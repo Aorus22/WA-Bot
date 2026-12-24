@@ -17,9 +17,7 @@ impl ChatView {
         let hover_bg = surface.menu_hover;
         let (muted_text, text_color) = (theme.muted_foreground, theme.foreground);
 
-        let mut card = menu_surface(208.0, cx)
-            .when(shape.styled && !shape.winui, |menu| menu.shadow_sm())
-                .when(shape.winui, |menu| menu.shadow(crate::theme::shape::flyout_shadow()));
+        let mut card = menu_surface(208.0, cx);
         if let Some(url) = request.link.clone() {
             card = card
                 .child(

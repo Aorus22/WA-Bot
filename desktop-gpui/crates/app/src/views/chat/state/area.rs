@@ -37,8 +37,8 @@ impl ChatAreaState {
 
     pub fn create_optimistic_message(&self, content: &str, current_user: &str) -> Option<Message> {
         let chat = self.active_chat.as_ref()?;
-        let now_ms = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
+        let now_ms = crate::runtime::SystemTime::now()
+            .duration_since(crate::runtime::UNIX_EPOCH)
             .unwrap_or_default()
             .as_millis() as i64;
 

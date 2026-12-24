@@ -18,7 +18,6 @@ use serde::{Deserialize, Serialize};
 use wabot_supervisor::{SpawnOptions, Supervisor};
 
 use self::process::BACKEND_PROCESS_NAME;
-use crate::TOKIO_RT;
 
 /// Logical identity written to `core.json`.
 pub const CORE_NAME: &str = "aorus22.wabot-core";
@@ -298,7 +297,7 @@ pub fn connect_or_start() -> Result<String, String> {
 /// Start the bundled backend with its data under [`data_dir`]. Returns the API
 /// base URL (`http://127.0.0.1:<port>/api`).
 pub fn start_bundled() -> Result<String, String> {
-    TOKIO_RT.block_on(spawn_bundled(None))
+    crate::runtime::block_on(spawn_bundled(None))
 }
 
 async fn spawn_bundled(preferred_port: Option<u16>) -> Result<String, String> {
@@ -350,7 +349,7 @@ pub async fn restart(api_url: &str) -> Result<String, String> {
         let _ = supervisor.stop(Duration::from_secs(5)).await;
     }
     if let Some(port) = port {
-        if TOKIO_RT.spawn_blocking(move || is_wabot_backend(port)).await.unwrap_or(false) {
+        if crate::runtime::spawn_blocking(move || is_wabot_backend(port)).await.unwrap_or(false) {
             if old_record.is_none() {
                 old_record = read_core(&path).filter(|record| record.port == port);
             }

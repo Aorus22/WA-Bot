@@ -1,3 +1,4 @@
+use crate::theme::design_system::{DesignSystemExt, SurfaceElevation};
 use crate::theme::surface::SurfaceExt;
 use crate::components::emoji_picker::EMOJI_FONT_FAMILY;
 use crate::views::chat::*;
@@ -12,6 +13,7 @@ impl ChatView {
     ) -> Option<impl IntoElement> {
         let theme = *cx.app_theme();
         let shape = cx.shape();
+        let menu_tokens = cx.design_system().menu;
         let surface = cx.surface();
         let border_color = surface.border;
         let text_color = theme.foreground;
@@ -58,20 +60,20 @@ impl ChatView {
                 }};
             }
 
-            // Seven 30px reaction targets share the menu’s inset content area.
-            let width = if shape.adwaita { 242. } else { 224. };
-            let reaction_size = if shape.adwaita { 30. } else { 34. };
-            let reaction_radius = px(if shape.adwaita { 15. } else { shape.radius_menu_item });
+            // Reaction targets share the menu's inset content area when inline.
+            let width = menu_tokens.width;
+            let reaction_size = menu_tokens.reaction_size;
+            let reaction_radius = px(menu_tokens.reaction_radius);
             let divider = || {
-                if shape.adwaita {
+                if menu_tokens.group_dividers {
                     div().h(px(1.)).mx(px(10.)).my(px(4.)).bg(surface.menu_border)
                 } else {
                     menu_separator(border_color)
                 }
             };
             let mut card = menu_surface(if picker_open { 308.0 } else { width }, cx)
-                .when(shape.adwaita, |menu| menu.shadow_md())
-                .when(shape.winui, |menu| menu.shadow(crate::theme::shape::flyout_shadow()));
+                .when(menu_tokens.elevation == SurfaceElevation::Medium, |menu| menu.shadow_md())
+                .when_some(menu_tokens.elevation.box_shadows(), |menu, shadows| menu.shadow(shadows));
             let mut pill = None;
             if picker_open {
                 // Full emoji list, opened from the pill's "+" or the React row.
@@ -128,14 +130,14 @@ impl ChatView {
                 // GTK and Tahoe keep reactions in the same surface as the actions.
                 let reactions = h_flex()
                         .items_center()
-                        .when(shape.adwaita, |bar| {
+                        .when(menu_tokens.inline_reactions, |bar| {
                             bar.w_full().justify_between().py(px(2.))
                         })
-                        .when(!shape.adwaita, |bar| {
+                        .when(!menu_tokens.inline_reactions, |bar| {
                             bar.px_2().py_1().gap_0p5().rounded_full()
                                 .bg(popover_bg).border_1().border_color(popover_border)
-                                .when(!shape.styled, |bar| bar.shadow_xl())
-                                .when(shape.winui, |bar| bar.shadow(crate::theme::shape::flyout_shadow()))
+                                .when(menu_tokens.elevation == SurfaceElevation::Stock, |bar| bar.shadow_xl())
+                                .when_some(menu_tokens.elevation.box_shadows(), |bar, shadows| bar.shadow(shadows))
                         })
                         .children(["👍", "❤️", "😂", "😮", "😢", "🙏"].into_iter().map(|emoji| {
                             let key = SharedString::from(format!("mm-react-{emoji}"));
@@ -148,7 +150,7 @@ impl ChatView {
                                 cx,
                             )
                                 .text_xl()
-                                .when(shape.adwaita, |button| button.text_size(px(19.)))
+                                .when_some(menu_tokens.reaction_font_size, |button, sz| button.text_size(px(sz)))
                                 .font_family(EMOJI_FONT_FAMILY)
                                 .child(emoji)
                                 .on_mouse_down(MouseButton::Left, react!(emoji, cx))
@@ -162,7 +164,7 @@ impl ChatView {
                                 window,
                                 cx,
                             )
-                                .when(shape.adwaita, |button| button.bg(surface.control_fill))
+                                .when(menu_tokens.add_reaction_filled, |button| button.bg(surface.control_fill))
                                 .child(svg().data(PLUS_SVG).size(px(16.0)).text_color(text_color))
                                 .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
                                     cx.stop_propagation();
@@ -172,7 +174,7 @@ impl ChatView {
                                     cx.notify();
                                 })),
                         );
-                if shape.adwaita {
+                if menu_tokens.inline_reactions {
                     card = card.child(reactions).child(divider());
                 } else {
                     pill = Some(reactions);
@@ -215,7 +217,7 @@ impl ChatView {
                     );
                 }
 
-                if shape.adwaita {
+                if menu_tokens.group_dividers {
                     card = card.child(divider());
                 }
 
@@ -291,7 +293,7 @@ impl ChatView {
                     && matches!(msg_obj.message_type.as_str(), "" | "text")
                     && !is_image_message(&msg_obj)
                     && msg_obj.revoked_at.is_none();
-                if shape.adwaita && (copyable || (has_media && (settled || is_sticker)) || can_edit) {
+                if menu_tokens.group_dividers && (copyable || (has_media && (settled || is_sticker)) || can_edit) {
                     card = card.child(divider());
                 }
 
@@ -370,7 +372,7 @@ impl ChatView {
                 // every selected message belongs to the current user.
                 if settled {
                     let danger = theme.destructive;
-                    let (icon, label, hover) = if shape.adwaita {
+                    let (icon, label, hover) = if menu_tokens.destructive_tinted {
                         (danger, danger, danger.opacity(0.12))
                     } else {
                         (muted_text, text_color, hover_bg)

@@ -12,7 +12,6 @@ use crate::components::ui::{h_flex, v_flex, Scrollbar};
 use crate::icons::*;
 use crate::theme::manager::AppThemeExt;
 use crate::theme::shape::ShapeExt;
-use crate::TOKIO_RT;
 
 use super::helpers::{
     api_base_url, compute_line_diff, extract_lua_code, format_hm_now, split_ai_markdown,
@@ -277,8 +276,7 @@ pub fn send_ai_prompt<V: 'static>(
         let cx_handle = cx.clone();
         async move {
             let client = HttpClient::new(&base_url);
-            let res = TOKIO_RT
-                .spawn(async move {
+            let res = crate::runtime::spawn(async move {
                     client
                         .chat_assistant(&trimmed, Some(&current_code), Some(&model))
                         .await

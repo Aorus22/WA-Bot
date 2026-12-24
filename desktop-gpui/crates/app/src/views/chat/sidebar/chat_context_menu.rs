@@ -28,9 +28,7 @@ impl ChatView {
             let hover_bg = surface.menu_hover;
             let danger: Hsla = rgb(0xef4444).into();
 
-            let mut menu = menu_surface(232.0, cx)
-                .when(shape.styled && !shape.winui, |menu| menu.shadow_sm())
-                .when(shape.winui, |menu| menu.shadow(crate::theme::shape::flyout_shadow()));
+            let mut menu = menu_surface(232.0, cx);
 
             // Mark as read (only while there is something unread)
             if unread > 0 {

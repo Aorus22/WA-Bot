@@ -259,7 +259,7 @@ impl ChatView {
                                 el.border_1().border_color(surface.composer_field_border)
                             })
                             .bg(surface.glass(surface.composer_field_fill))
-                            .when(surface.is_tahoe(), |el| el.shadow_sm())
+                            .when(cx.design_system().chrome.composer_shadow, |el| el.shadow_sm())
                             .items_center()
                             .gap_1()
                             .cursor_text()

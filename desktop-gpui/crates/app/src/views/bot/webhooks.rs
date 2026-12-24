@@ -18,7 +18,6 @@ use crate::router::{AppRoute, Router};
 use crate::theme::manager::AppThemeExt;
 use crate::theme::shape::ShapeExt;
 use crate::theme::surface::SurfaceExt;
-use crate::TOKIO_RT;
 
 use super::helpers::{
     api_base_url, edited_time_ago, format_hms_now, format_json_pretty, format_unix_local,
@@ -300,8 +299,7 @@ impl WebhooksView {
         cx.spawn(move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let cx_handle = cx.clone();
             async move {
-                let res = TOKIO_RT
-                    .spawn(async move { HttpClient::new(&base_url).get_webhooks().await })
+                let res = crate::runtime::spawn(async move { HttpClient::new(&base_url).get_webhooks().await })
                     .await;
                 let _ = cx_handle.update(|cx: &mut App| {
                     if let Some(view) = this.upgrade() {
@@ -358,8 +356,7 @@ impl WebhooksView {
         cx.spawn(move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let cx_handle = cx.clone();
             async move {
-                let res = TOKIO_RT
-                    .spawn(async move {
+                let res = crate::runtime::spawn(async move {
                         HttpClient::new(&base_url)
                             .get_webhook_logs(
                                 filter_id.as_deref(),
@@ -411,8 +408,7 @@ impl WebhooksView {
         cx.spawn(move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let cx_handle = cx.clone();
             async move {
-                let res = TOKIO_RT
-                    .spawn(async move { HttpClient::new(&base_url).delete_all_webhook_logs().await })
+                let res = crate::runtime::spawn(async move { HttpClient::new(&base_url).delete_all_webhook_logs().await })
                     .await;
                 let _ = cx_handle.update(|cx: &mut App| {
                     if let Some(view) = this.upgrade() {
@@ -616,8 +612,7 @@ impl WebhooksView {
         cx.spawn(move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let cx_handle = cx.clone();
             async move {
-                let res = TOKIO_RT
-                    .spawn(async move { HttpClient::new(&base_url).update_webhook(&id, &payload).await })
+                let res = crate::runtime::spawn(async move { HttpClient::new(&base_url).update_webhook(&id, &payload).await })
                     .await;
                 let _ = cx_handle.update(|cx: &mut App| {
                     if let Some(view) = this.upgrade() {
@@ -669,8 +664,7 @@ impl WebhooksView {
         cx.spawn(move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let cx_handle = cx.clone();
             async move {
-                let res = TOKIO_RT
-                    .spawn(async move { HttpClient::new(&base_url).delete_webhook(&id_clone).await })
+                let res = crate::runtime::spawn(async move { HttpClient::new(&base_url).delete_webhook(&id_clone).await })
                     .await;
                 let _ = cx_handle.update(|cx: &mut App| {
                     if let Some(view) = this.upgrade() {
@@ -713,8 +707,7 @@ impl WebhooksView {
         cx.spawn(move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let cx_handle = cx.clone();
             async move {
-                let res = TOKIO_RT
-                    .spawn(async move { HttpClient::new(&base_url).delete_all_webhooks().await })
+                let res = crate::runtime::spawn(async move { HttpClient::new(&base_url).delete_all_webhooks().await })
                     .await;
                 let _ = cx_handle.update(|cx: &mut App| {
                     if let Some(view) = this.upgrade() {
@@ -838,8 +831,7 @@ impl WebhooksView {
                         return;
                     }
                 };
-                let imported_count = TOKIO_RT
-                    .spawn(async move {
+                let imported_count = crate::runtime::spawn(async move {
                         let client = HttpClient::new(&base_url);
                         let key_field = ["sec", "ret"].concat();
                         let mut count = 0usize;
@@ -911,8 +903,7 @@ impl WebhooksView {
         cx.spawn(move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let cx_handle = cx.clone();
             async move {
-                let res = TOKIO_RT
-                    .spawn(async move {
+                let res = crate::runtime::spawn(async move {
                         let client = HttpClient::new(&base_url);
                         if let Some(id) = editing_id {
                             client.update_webhook(&id, &payload).await
@@ -1001,8 +992,7 @@ impl WebhooksView {
         cx.spawn(move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let cx_handle = cx.clone();
             async move {
-                let res = TOKIO_RT
-                    .spawn(async move {
+                let res = crate::runtime::spawn(async move {
                         HttpClient::new(&base_url)
                             .test_webhook(&path, &script, &method, &body)
                             .await

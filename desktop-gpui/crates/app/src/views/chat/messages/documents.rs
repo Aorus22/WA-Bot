@@ -169,8 +169,7 @@ impl ChatView {
                 };
 
                 let client = HttpClient::new(&base_url);
-                let res = TOKIO_RT
-                    .spawn(async move { client.download_bytes(&url).await })
+                let res = crate::runtime::spawn(async move { client.download_bytes(&url).await })
                     .await;
 
                 // The write happens outside `update`, where awaiting is not allowed.
@@ -179,8 +178,7 @@ impl ChatView {
                     Ok(Ok(bytes)) => {
                         downloaded = true;
                         let write_path = target.clone();
-                        TOKIO_RT
-                            .spawn_blocking(move || std::fs::write(&write_path, bytes).is_ok())
+                        crate::runtime::spawn_blocking(move || std::fs::write(&write_path, bytes).is_ok())
                             .await
                             .unwrap_or(false)
                     }

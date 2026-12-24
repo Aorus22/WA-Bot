@@ -5,7 +5,7 @@ use crate::views::chat::*;
 /// id is later reconciled with the server's real message id.
 #[derive(Clone, Debug)]
 pub(crate) struct FreshMessageArrival {
-    pub(crate) arrived_at: std::time::Instant,
+    pub(crate) arrived_at: crate::runtime::Instant,
     pub(crate) anim_key: SharedString,
 }
 
@@ -76,7 +76,7 @@ pub struct ChatView {
     /// accumulated time debt at high speed on animated GIFs/stickers.
     pub(crate) anim_epoch: u64,
     pub(crate) was_window_active: bool,
-    pub(crate) last_render_at: std::time::Instant,
+    pub(crate) last_render_at: crate::runtime::Instant,
 
     // Scroll handles for visual scrollbars (uniform_list and virtual list)
     pub chat_list_scroll_handle: UniformListScrollHandle,
@@ -93,7 +93,7 @@ pub struct ChatView {
     /// Typing bubble: (chat id, typist JID, name) shown last, kept for the exit animation.
     pub(crate) typing_shown: Option<(String, String, String)>,
     /// When the typing bubble started leaving (nobody is typing any more).
-    pub(crate) typing_left_at: Option<std::time::Instant>,
+    pub(crate) typing_left_at: Option<crate::runtime::Instant>,
     /// Counts typing sessions so each one replays the pop-in animation.
     pub(crate) typing_session: u32,
 
@@ -132,7 +132,7 @@ pub struct ChatView {
     pub(crate) header_press: Option<Point<Pixels>>,
     /// The header menu a click outside it just closed, and when. The button that
     /// opened it sees that same click right after, and must not reopen it.
-    pub(crate) header_menu_dismissed: Option<(HeaderMenuKind, std::time::Instant)>,
+    pub(crate) header_menu_dismissed: Option<(HeaderMenuKind, crate::runtime::Instant)>,
     /// When set, the contact picker adds members to this group instead of creating one.
     pub add_members_for: Option<String>,
     /// When set, the new group is created inside this community.
@@ -324,7 +324,7 @@ impl ChatView {
             was_info_sheet_open: false,
             anim_epoch: 0,
             was_window_active: true,
-            last_render_at: std::time::Instant::now(),
+            last_render_at: crate::runtime::Instant::now(),
 
             chat_list_scroll_handle: UniformListScrollHandle::new(),
             // At the bottom the list follows new messages by itself; scrolling
@@ -524,7 +524,7 @@ impl Render for ChatView {
         // or after compositor occlusion so GIFs/animated stickers do not speed
         // up while burning through accumulated frame-delay debt.
         let is_active = window.is_window_active();
-        let now = std::time::Instant::now();
+        let now = crate::runtime::Instant::now();
         let long_pause =
             now.saturating_duration_since(self.last_render_at) > std::time::Duration::from_millis(500);
         if is_active && (!self.was_window_active || long_pause) {
@@ -596,14 +596,7 @@ impl Render for ChatView {
                 .collect();
 
             // Sort: pinned first, then last_time descending
-            filtered.sort_by(|a, b| {
-                match (a.pinned_at, b.pinned_at) {
-                    (Some(pa), Some(pb)) => pb.cmp(&pa),
-                    (Some(_), None) => std::cmp::Ordering::Less,
-                    (None, Some(_)) => std::cmp::Ordering::Greater,
-                    (None, None) => b.last_time.cmp(&a.last_time),
-                }
-            });
+            crate::components::chat_shared::sort_chats(&mut filtered);
 
             self.cached_filtered_chats = filtered;
             self.last_filter_key = filter_key;

@@ -79,7 +79,7 @@ impl ChatView {
                 }
                 let client = HttpClient::new(&base_url);
                 let target = url.clone();
-                let res = TOKIO_RT.spawn(async move { client.get_link_preview(&target).await }).await;
+                let res = crate::runtime::spawn(async move { client.get_link_preview(&target).await }).await;
                 // 404 means nothing to scrape: remember that. Any other failure
                 // (offline, backend restarting) is not worth remembering.
                 let outcome = match res {

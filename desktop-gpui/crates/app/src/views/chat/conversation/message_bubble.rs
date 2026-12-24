@@ -113,7 +113,7 @@ impl ChatView {
             let link_color: Hsla = if is_dark_bg { rgb(0x53bdeb).into() } else { rgb(0x027eb5).into() };
             let (bubble_bg, bubble_text) = if is_sticker {
                 (rgba(0x00000000), if is_dark_bg { rgb(0xe9edef) } else { rgb(0x303030) })
-            } else if shape.adwaita {
+            } else if cx.design_system().chat.palette_bubbles {
                 if is_from_me {
                     (
                                             theme.accent.mix_oklab(surface.view, 0.20).into(),
@@ -311,10 +311,10 @@ impl ChatView {
                     .py_2()
             }
                 .rounded(px(shape.radius_bubble))
-                .when(shape.adwaita && is_from_me, |bubble| {
+                .when(cx.design_system().chat.tail_corner && is_from_me, |bubble| {
                     bubble.rounded_br(px(shape.radius_bubble_tail))
                 })
-                .when(shape.adwaita && !is_from_me, |bubble| {
+                .when(cx.design_system().chat.tail_corner && !is_from_me, |bubble| {
                     bubble.rounded_bl(px(shape.radius_bubble_tail))
                 })
                 .bg(if is_sticker { gpui::Background::from(final_bubble_bg) } else { surface.glass(final_bubble_bg) })
@@ -325,7 +325,7 @@ impl ChatView {
             } else if !is_sticker {
                 // Keep a 1px transparent border reserved so the arrival glow pulse
                 // animates only border color (zero layout shift).
-                bubble = bubble.border_1().border_color(if surface.is_tahoe() { surface.card_stroke } else { gpui::transparent_black() });
+                bubble = bubble.border_1().border_color(if cx.design_system().chat.bubble_bordered { surface.card_stroke } else { gpui::transparent_black() });
             }
             let bubble = bubble
                 // Right-click opens Context Menu popover!

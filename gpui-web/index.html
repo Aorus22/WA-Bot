@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>WA Bot · GPUI Web</title>
+<style>
+html,body {height:100%;margin:0;overflow:hidden;background:#211b1d;color:#fff3f6;font:16px system-ui}
+#status {position:fixed;inset:0;display:grid;place-items:center;pointer-events:none}
+</style>
+<body>
+<div id="status">Loading GPUI…</div>
+<script type="module">
+const status = document.querySelector('#status');
+try {
+  const {default: init} = await import('./wabot_web.js');
+  await init();
+  for (let i=0; i<200 && !document.querySelector('canvas'); i++) {
+    await new Promise(resolve=>setTimeout(resolve,50));
+  }
+  if (!document.querySelector('canvas')) throw new Error('GPUI canvas unavailable');
+  status.remove();
+} catch (error) {
+  status.textContent='Unable to start GPUI. Check WebGPU or WebGL2 support and reload.';
+  console.error(error);
+}
+</script>
+</body>
+</html>

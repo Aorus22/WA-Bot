@@ -215,8 +215,7 @@ fn trigger_qr_refresh(cx: &mut App) {
         cx.refresh_windows();
 
         cx.spawn(async move |cx| {
-            let res = crate::TOKIO_RT
-                .spawn(async move {
+            let res = crate::runtime::spawn(async move {
                     let client = wabot_backend_client::client::HttpClient::new(&base_url);
                     client.get_qr_code().await
                 })

@@ -134,7 +134,9 @@ impl TextField {
         leading: Option<&'static [u8]>,
         accent: Option<Hsla>,
     ) -> Div {
-        let fluent = shape.winui;
+        let fluent = crate::theme::design_system::DesignSystem::for_style(shape.style())
+            .chrome
+            .text_field_bottom_accent;
         let dark_text = text.l < 0.5;
         let (fill, border) = if fluent {
             // Fluent TextBox: raised fill with a 1px control stroke.

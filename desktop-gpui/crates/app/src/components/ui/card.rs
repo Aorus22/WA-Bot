@@ -3,6 +3,7 @@
 use gpui::{AnyElement, App, Div, Hsla, IntoElement, ParentElement, RenderOnce, Styled, Window, div, px};
 use gpui::prelude::FluentBuilder as _;
 
+use crate::theme::design_system::DesignSystemExt;
 use crate::theme::manager::ThemeManager;
 use crate::theme::shape::ShapeExt;
 
@@ -12,13 +13,15 @@ pub fn card(cx: &App) -> Div {
     let shape = theme.shape;
     let surfaces = theme.surface;
 
+    let chrome = cx.design_system().chrome;
+
     div()
         .w_full()
         .rounded(px(shape.radius_card))
         .bg(surfaces.glass(surfaces.card))
         .border_1()
-        .border_color(if shape.winui { surfaces.card_stroke } else { surfaces.border })
-        .when(shape.shadows && !shape.winui, |card| card.shadow_sm())
+        .border_color(if chrome.card_uses_card_stroke { surfaces.card_stroke } else { surfaces.border })
+        .when(shape.shadows && chrome.card_drop_shadow, |card| card.shadow_sm())
 }
 
 /// A clipped card for grouped settings and related rows.
@@ -64,7 +67,7 @@ impl RenderOnce for SettingsGroup {
         let theme = ThemeManager::global(cx);
         let shape = theme.shape;
         let surfaces = theme.surface;
-        if shape.winui {
+        if cx.design_system().chrome.split_settings_rows {
             div()
                 .w_full()
                 .flex()

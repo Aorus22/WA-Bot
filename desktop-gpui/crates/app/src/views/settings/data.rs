@@ -187,7 +187,7 @@ impl SettingsView {
             let cx_handle = cx.clone();
             async move {
                 let client = HttpClient::new(&base_url);
-                let res = TOKIO_RT.spawn(async move { client.get_settings().await }).await;
+                let res = crate::runtime::spawn(async move { client.get_settings().await }).await;
 
                 let _ = cx_handle.update(|cx: &mut App| {
                     if let Some(view) = view_weak.upgrade() {
@@ -232,7 +232,7 @@ impl SettingsView {
             let cx_handle = cx.clone();
             async move {
                 let client = HttpClient::new(&base_url);
-                let res = TOKIO_RT.spawn(async move { client.get_history_sync_status().await }).await;
+                let res = crate::runtime::spawn(async move { client.get_history_sync_status().await }).await;
 
                 let _ = cx_handle.update(|cx: &mut App| {
                     if let Some(view) = view_weak.upgrade() {
@@ -264,8 +264,7 @@ impl SettingsView {
         cx.spawn(move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let cx_handle = cx.clone();
             async move {
-                let res = TOKIO_RT
-                    .spawn(async move { HttpClient::new(&base_url).get_storage_usage().await })
+                let res = crate::runtime::spawn(async move { HttpClient::new(&base_url).get_storage_usage().await })
                     .await;
                 let _ = cx_handle.update(|cx: &mut App| {
                     if let (Some(view), Ok(Ok(usage))) = (this.upgrade(), res) {
@@ -286,8 +285,7 @@ impl SettingsView {
         cx.spawn(move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let cx_handle = cx.clone();
             async move {
-                let res = TOKIO_RT
-                    .spawn(async move { HttpClient::new(&base_url).get_history_media_status().await })
+                let res = crate::runtime::spawn(async move { HttpClient::new(&base_url).get_history_media_status().await })
                     .await;
                 let _ = cx_handle.update(|cx: &mut App| {
                     if let Some(view) = this.upgrade() {
@@ -324,8 +322,7 @@ impl SettingsView {
                     }) else {
                         break;
                     };
-                    let res = TOKIO_RT
-                        .spawn(async move { HttpClient::new(&base_url).get_history_media_status().await })
+                    let res = crate::runtime::spawn(async move { HttpClient::new(&base_url).get_history_media_status().await })
                         .await;
                     let Ok(Ok(status)) = res else { continue };
                     let running = history_media::is_active(&status.state);
@@ -386,8 +383,7 @@ impl SettingsView {
         cx.spawn(move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let cx_handle = cx.clone();
             async move {
-                let res = TOKIO_RT
-                    .spawn(async move { HttpClient::new(&base_url).start_history_media(&request).await })
+                let res = crate::runtime::spawn(async move { HttpClient::new(&base_url).start_history_media(&request).await })
                     .await;
                 let _ = cx_handle.update(|cx: &mut App| {
                     if let Some(view) = this.upgrade() {
@@ -442,8 +438,7 @@ impl SettingsView {
         cx.spawn(move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let cx_handle = cx.clone();
             async move {
-                let res = TOKIO_RT
-                    .spawn(async move { HttpClient::new(&base_url).cancel_history_media().await })
+                let res = crate::runtime::spawn(async move { HttpClient::new(&base_url).cancel_history_media().await })
                     .await;
                 let _ = cx_handle.update(|cx: &mut App| {
                     if let Some(view) = this.upgrade() {
@@ -483,8 +478,7 @@ impl SettingsView {
             let view_weak = this;
             let cx_handle = cx.clone();
             async move {
-                let outcome = TOKIO_RT
-                    .spawn(async move {
+                let outcome = crate::runtime::spawn(async move {
                         let url = crate::backend::restart(&base_url).await?;
                         // The session reconnects on its own; wait for the API to say so.
                         let client = HttpClient::new(&url);
@@ -494,7 +488,7 @@ impl SettingsView {
                                 status = Some(found);
                                 break;
                             }
-                            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                            crate::runtime::sleep(std::time::Duration::from_millis(500)).await;
                         }
                         Ok::<_, String>((url, status))
                     })
@@ -551,8 +545,7 @@ impl SettingsView {
         cx.spawn(move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let cx_handle = cx.clone();
             async move {
-                let result = TOKIO_RT
-                    .spawn_blocking(updater::check)
+                let result = crate::runtime::spawn_blocking(updater::check)
                     .await
                     .unwrap_or_else(|e| Err(e.to_string()));
                 let _ = cx_handle.update(|cx: &mut App| {
@@ -582,12 +575,12 @@ impl SettingsView {
         cx.spawn(move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let cx_handle = cx.clone();
             async move {
-                let worker = TOKIO_RT.spawn_blocking(move || {
+                let worker = crate::runtime::spawn_blocking(move || {
                     updater::download_and_install(&info, &progress.0, &progress.1)
                 });
                 // Repaint the percentage while the blocking download runs.
                 while !worker.is_finished() {
-                    TOKIO_RT.spawn(tokio::time::sleep(std::time::Duration::from_millis(200))).await.ok();
+                    crate::runtime::spawn(crate::runtime::sleep(std::time::Duration::from_millis(200))).await.ok();
                     let alive = cx_handle.update(|cx: &mut App| match this.upgrade() {
                         Some(view) => {
                             view.update(cx, |_, cx| cx.notify());
@@ -645,8 +638,7 @@ impl SettingsView {
                     }) else {
                         break;
                     };
-                    let res = TOKIO_RT
-                        .spawn(async move { HttpClient::new(&base_url).get_history_sync_status().await })
+                    let res = crate::runtime::spawn(async move { HttpClient::new(&base_url).get_history_sync_status().await })
                         .await;
                     let Ok(Ok(status)) = res else { continue };
                     let running = history_sync::is_active(&status.state);
@@ -706,7 +698,7 @@ impl SettingsView {
             let cx_handle = cx.clone();
             async move {
                 let client = HttpClient::new(&base_url);
-                let res = TOKIO_RT.spawn(async move { client.start_history_sync(&request).await }).await;
+                let res = crate::runtime::spawn(async move { client.start_history_sync(&request).await }).await;
 
                 let _ = cx_handle.update(|cx: &mut App| {
                     if let Some(view) = view_weak.upgrade() {
@@ -770,8 +762,7 @@ impl SettingsView {
             let view_weak = this;
             let cx_handle = cx.clone();
             async move {
-                let res = TOKIO_RT
-                    .spawn(async move { HttpClient::new(&base_url).cancel_history_sync().await })
+                let res = crate::runtime::spawn(async move { HttpClient::new(&base_url).cancel_history_sync().await })
                     .await;
                 let _ = cx_handle.update(|cx: &mut App| {
                     if let Some(view) = view_weak.upgrade() {
@@ -822,7 +813,7 @@ impl SettingsView {
             let cx_handle = cx.clone();
             async move {
                 let client = HttpClient::new(&base_url);
-                let res = TOKIO_RT.spawn(async move { client.update_settings(&data).await }).await;
+                let res = crate::runtime::spawn(async move { client.update_settings(&data).await }).await;
 
                 let _ = cx_handle.update(|cx: &mut App| {
                     if let Some(view) = view_weak.upgrade() {
@@ -870,7 +861,7 @@ impl SettingsView {
             let cx_handle = cx.clone();
             async move {
                 let client = HttpClient::new(&base_url);
-                let res = TOKIO_RT.spawn(async move { client.update_settings(&data).await }).await;
+                let res = crate::runtime::spawn(async move { client.update_settings(&data).await }).await;
                 let _ = cx_handle.update(|cx: &mut App| {
                     if let Some(view) = this.upgrade() {
                         view.update(cx, |this, cx| {
@@ -912,7 +903,7 @@ impl SettingsView {
             let cx_handle = cx.clone();
             async move {
                 let client = HttpClient::new(&base_url);
-                let res = TOKIO_RT.spawn(async move { client.update_settings(&data).await }).await;
+                let res = crate::runtime::spawn(async move { client.update_settings(&data).await }).await;
 
                 let _ = cx_handle.update(|cx: &mut App| {
                     if let Some(view) = view_weak.upgrade() {
@@ -964,7 +955,7 @@ impl SettingsView {
             let cx_handle = cx.clone();
             async move {
                 let client = HttpClient::new(&base_url);
-                let res = TOKIO_RT.spawn(async move { client.update_settings(&data).await }).await;
+                let res = crate::runtime::spawn(async move { client.update_settings(&data).await }).await;
 
                 let _ = cx_handle.update(|cx: &mut App| {
                     if let Some(view) = view_weak.upgrade() {
@@ -1165,21 +1156,18 @@ impl SettingsView {
         cx.spawn(move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let cx_handle = cx.clone();
             async move {
-                let status = TOKIO_RT
-                    .spawn({
+                let status = crate::runtime::spawn({
                         let base_url = base_url.clone();
                         async move { HttpClient::new(&base_url).get_backup_status().await }
                     })
                     .await;
-                let restore = TOKIO_RT
-                    .spawn({
+                let restore = crate::runtime::spawn({
                         let base_url = base_url.clone();
                         async move { HttpClient::new(&base_url).get_restore_status().await }
                     })
                     .await;
                 let list = match target {
-                    Some(target) => TOKIO_RT
-                        .spawn(async move { HttpClient::new(&base_url).list_backups(&target).await })
+                    Some(target) => crate::runtime::spawn(async move { HttpClient::new(&base_url).list_backups(&target).await })
                         .await
                         .ok()
                         .and_then(|r| r.ok()),
@@ -1261,8 +1249,7 @@ impl SettingsView {
             let cx_handle = cx.clone();
             async move {
                 let request = BackupRequest { target, keep: backup::KEEP_BACKUPS };
-                let res = TOKIO_RT
-                    .spawn(async move { HttpClient::new(&base_url).start_backup(&request).await })
+                let res = crate::runtime::spawn(async move { HttpClient::new(&base_url).start_backup(&request).await })
                     .await;
                 let _ = cx_handle.update(|cx: &mut App| {
                     if let Some(view) = this.upgrade() {
@@ -1304,8 +1291,7 @@ impl SettingsView {
             let cx_handle = cx.clone();
             async move {
                 let request = RestoreRequest { target, account, id };
-                let res = TOKIO_RT
-                    .spawn(async move { HttpClient::new(&base_url).start_restore(&request).await })
+                let res = crate::runtime::spawn(async move { HttpClient::new(&base_url).start_restore(&request).await })
                     .await;
                 let _ = cx_handle.update(|cx: &mut App| {
                     if let Some(view) = this.upgrade() {
@@ -1348,8 +1334,7 @@ impl SettingsView {
                     }) else {
                         break;
                     };
-                    let res = TOKIO_RT
-                        .spawn(async move { HttpClient::new(&base_url).get_restore_status().await })
+                    let res = crate::runtime::spawn(async move { HttpClient::new(&base_url).get_restore_status().await })
                         .await;
                     let Ok(Ok(status)) = res else { continue };
                     let running = status.running;
@@ -1395,8 +1380,7 @@ impl SettingsView {
                     }) else {
                         break;
                     };
-                    let res = TOKIO_RT
-                        .spawn(async move { HttpClient::new(&base_url).get_backup_status().await })
+                    let res = crate::runtime::spawn(async move { HttpClient::new(&base_url).get_backup_status().await })
                         .await;
                     let Ok(Ok(status)) = res else { continue };
                     let running = status.running;

@@ -17,7 +17,6 @@ use crate::theme::manager::AppThemeExt;
 use crate::theme::shape::ShapeExt;
 use crate::theme::surface::SurfaceExt;
 use crate::window_material;
-use crate::TOKIO_RT;
 
 const PAGE_SIZE: usize = 25;
 
@@ -231,7 +230,7 @@ impl CallsView {
             let cx_handle = cx.clone();
             async move {
                 let client = HttpClient::new(&base_url);
-                let res = TOKIO_RT.spawn(async move {
+                let res = crate::runtime::spawn(async move {
                     client.get_call_history(Some(&filter_api)).await
                 }).await;
 
@@ -295,8 +294,7 @@ impl CallsView {
             async move {
                 let call_target = target.clone();
                 let request_type = call_type.clone();
-                let res = TOKIO_RT
-                    .spawn(async move {
+                let res = crate::runtime::spawn(async move {
                         let client = HttpClient::new(&base_url);
                         client.create_call(&call_target, request_type).await
                     })

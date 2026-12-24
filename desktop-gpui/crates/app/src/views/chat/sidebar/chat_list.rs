@@ -1,3 +1,5 @@
+use crate::components::chat_shared::{chat_row, ChatRowStyle};
+use crate::theme::design_system::{DesignSystemExt, SelectionIndicator};
 use crate::views::chat::*;
 use crate::theme::surface::SurfaceExt;
 
@@ -9,17 +11,17 @@ impl ChatView {
         archived_count: usize,
     ) -> Option<impl IntoElement> {
         let theme = *cx.app_theme();
-        let shape = cx.shape();
+        let design = cx.design_system();
         let surface = cx.surface();
-        let radius_card = px(if surface.is_tahoe() { 9. } else { shape.radius_row });
+        let radius_card = px(design.chat.row_radius);
+        let accent = design.chat.accent(&theme);
         let text_color = theme.foreground;
         if !self.archived_mode && self.search_query.is_empty() {
             Some(
                 h_flex()
                     .id("btn-archived-row")
                     .mx_2()
-                    .mt_2()
-                    .when(surface.is_tahoe(), |row| row.mt_0())
+                    .mt(px(design.chat.archive_top_margin))
                     .px_3()
                     .py_2p5()
                     .rounded(radius_card)
@@ -36,11 +38,11 @@ impl ChatView {
                             .w(px(32.0))
                             .h(px(32.0))
                             .rounded_full()
-                            .bg(if surface.is_tahoe() { surface.control_fill } else { rgba(0x00a88420).into() })
+                            .bg(design.chat.archive_icon_bg(&surface))
                             .flex()
                             .items_center()
                             .justify_center()
-                            .child(svg().data(ARCHIVE_SVG).size(px(16.0)).text_color(if surface.is_tahoe() { theme.primary } else { rgb(0x00a884).into() })),
+                            .child(svg().data(ARCHIVE_SVG).size(px(16.0)).text_color(accent)),
                     )
                     .child(
                         div()
@@ -55,7 +57,7 @@ impl ChatView {
                             div()
                                 .text_xs()
                                 .font_weight(FontWeight::BOLD)
-                                .text_color(if surface.is_tahoe() { theme.primary } else { rgb(0x00a884).into() })
+                                .text_color(accent)
                                 .child(format!("{}", archived_count)),
                         )
                     } else {
@@ -184,7 +186,6 @@ impl ChatView {
                     self.cached_chat_entries.len(),
                     cx.processor(|this, range: Range<usize>, _window, cx| {
                         let theme = cx.app_theme();
-                        let shape = cx.shape();
                         let surface = cx.surface();
                         let muted_text = theme.muted_foreground;
                         let text_color = theme.foreground;
@@ -240,33 +241,25 @@ impl ChatView {
                                 let formatted_time = Self::format_chat_time(chat.last_time);
                                 let unread = chat.unread;
 
-                                let radius_card = px(if surface.is_tahoe() { 9. } else { shape.radius_row });
-                                let (selected, stroke, selected_hover) = if surface.is_tahoe() {
+                                let design = cx.design_system();
+                                let chat_accent = design.chat.accent(&theme);
+                                let badge_fg = design.chat.unread_badge_fg(&theme);
+                                let radius_card = px(design.chat.row_radius);
+                                let (selected, stroke, selected_hover) = if design.chat.row_selection_uses_rim {
                                     surface.sidebar_selection()
                                 } else {
                                     (surface.chat_list_selected, surface.card_stroke, surface.chat_list_selected_hover)
                                 };
-                                let card = h_flex()
-                                    .id(SharedString::from(chat.id.clone()))
-                                    .w_full()
-                                    .h(px(72.0))
-                                    .overflow_hidden()
-                                    .px_3()
+                                let card = chat_row(&chat.id, is_selected, ChatRowStyle {
+                                    radius: radius_card,
+                                    selected,
+                                    hover: surface.chat_list_hover,
+                                    selected_hover,
+                                    rim: design.chat.row_selection_uses_rim.then(|| (stroke, surface.sidebar_rim())),
+                                })
                                     .when(in_community, |s| s.pl_6())
-                                    .py_2p5()
-                                    .rounded(radius_card)
-                                    .gap_3()
-                                    .items_center()
-                                    .cursor_pointer()
-                                    .relative()
-                                    .bg(if is_selected { gpui::Background::from(selected) } else { gpui::Background::from(gpui::transparent_black()) })
-                                    .when(surface.is_tahoe(), |s| {
-                                        s.border_1().border_color(if is_selected { stroke } else { transparent_black() })
-                                            .when(is_selected, |row| row.shadow(vec![surface.sidebar_rim()]))
-                                    })
-                                    .hover(|s| s.bg(if is_selected { selected_hover } else { surface.chat_list_hover }))
-                                    .when(shape.winui && is_selected, |s| {
-                                        // Fluent's selection pill on the list item's leading edge.
+                                    .when(design.chat.row_selection_indicator == SelectionIndicator::LeadingPill && is_selected, |s| {
+                                        // Selection pill on the list item's leading edge.
                                         s.child(
                                             div()
                                                 .absolute()
@@ -461,7 +454,7 @@ impl ChatView {
                                             .child(
                                                 div()
                                                     .text_xs()
-                                                    .text_color(if unread > 0 && surface.is_tahoe() { theme.primary } else if unread > 0 { rgb(0x00a884).into() } else { muted_text })
+                                                    .text_color(if unread > 0 { chat_accent } else { muted_text })
                                                     .font_weight(if unread > 0 { FontWeight::BOLD } else { FontWeight::NORMAL })
                                                     .child(formatted_time),
                                             )
@@ -477,10 +470,10 @@ impl ChatView {
                                                                     .size(px(UNREAD_BADGE_SIZE))
                                                                     .flex_shrink_0()
                                                                     .rounded_full()
-                                                                    .bg(if surface.is_tahoe() { theme.primary } else { rgb(0x00a884).into() })
+                                                                    .bg(chat_accent)
                                                                     .text_xs()
                                                                     .font_weight(FontWeight::BOLD)
-                                                                    .text_color(if surface.is_tahoe() { theme.primary_foreground } else { rgb(0x111b21).into() })
+                                                                    .text_color(badge_fg)
                                                                     .flex()
                                                                     .items_center()
                                                                     .justify_center()
@@ -489,19 +482,9 @@ impl ChatView {
                                                             )
                                                         } else { None })
                                                         .child(
-                                                            div()
-                                                                .px_1()
-                                                                .h(px(UNREAD_BADGE_SIZE))
-                                                                .min_w(px(UNREAD_BADGE_SIZE))
-                                                                .rounded_full()
-                                                                .bg(if surface.is_tahoe() { theme.primary } else { rgb(0x00a884).into() })
-                                                                .text_xs()
-                                                                .font_weight(FontWeight::BOLD)
-                                                                .text_color(if surface.is_tahoe() { theme.primary_foreground } else { rgb(0x111b21).into() })
-                                                                .flex()
-                                                                .items_center()
-                                                                .justify_center()
-                                                                .child(format!("{}", unread)),
+                                                            crate::components::chat_shared::unread_badge(
+                                                                unread, UNREAD_BADGE_SIZE, chat_accent, badge_fg,
+                                                            ),
                                                         ),
                                                 )
                                             } else {
@@ -599,20 +582,13 @@ impl ChatView {
                             .child(name.to_string()),
                     )
                     .children((collapsed && unread > 0).then(|| {
-                        div()
-                            .px_1()
-                            .h(px(UNREAD_BADGE_SIZE))
-                            .min_w(px(UNREAD_BADGE_SIZE))
-                            .flex_shrink_0()
-                            .rounded_full()
-                            .bg(if surface.is_tahoe() { theme.primary } else { rgb(0x00a884).into() })
-                            .text_xs()
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(if surface.is_tahoe() { theme.primary_foreground } else { rgb(0x111b21).into() })
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(unread.to_string())
+                        let design = cx.design_system();
+                        crate::components::chat_shared::unread_badge(
+                            unread,
+                            UNREAD_BADGE_SIZE,
+                            design.chat.accent(&theme),
+                            design.chat.unread_badge_fg(&theme),
+                        )
                     }))
                     .on_mouse_down(
                         MouseButton::Left,

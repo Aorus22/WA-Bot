@@ -17,7 +17,7 @@ use wabot_app::{
     state::chat::ChatStore,
     theme::manager::ThemeManager,
     views::root::RootGateView,
-    TOKIO_RT,
+    runtime,
 };
 use wabot_backend_client::client::HttpClient;
 use wabot_backend_client::ws::WsClient;
@@ -59,7 +59,7 @@ fn main() {
         }
     };
 
-    let _tokio_guard = TOKIO_RT.enter();
+    let _tokio_guard = runtime::enter();
 
     let http_client = Arc::new(asset_http::AssetClient::new().expect("Failed to create HTTP client"));
 
@@ -107,7 +107,7 @@ fn main() {
 
             // Stop the bundled backend (if this process started it) on quit.
             cx.on_app_quit(|_| async {
-                let _ = TOKIO_RT.spawn(backend::shutdown()).await;
+                let _ = runtime::spawn(backend::shutdown()).await;
             })
             .detach();
 
@@ -426,7 +426,7 @@ fn main() {
                             if is_reading && msg.status == "received" {
                                 let client = HttpClient::new(&AuthState::global(cx).base_url);
                                 let chat_id = msg.chat_id.clone();
-                                TOKIO_RT.spawn(async move { let _ = client.mark_as_read(&chat_id).await; });
+                                runtime::spawn(async move { let _ = client.mark_as_read(&chat_id).await; });
                             }
                         }
                         if cx.has_global::<AuthState>() {
@@ -468,8 +468,7 @@ fn main() {
             // previous session) so the overlay shows up on launch.
             let active_call_url = base_url.clone();
             cx.spawn(async move |cx| {
-                let res = TOKIO_RT
-                    .spawn(async move {
+                let res = runtime::spawn(async move {
                         let client = HttpClient::new(&active_call_url);
                         client.get_active_call().await
                     })
@@ -489,8 +488,7 @@ fn main() {
             // Spawn initial background check for login status and QR code
             let check_url = base_url.clone();
             cx.spawn(async move |cx| {
-                let res = TOKIO_RT
-                    .spawn(async move {
+                let res = runtime::spawn(async move {
                         let client = HttpClient::new(&check_url);
                         let status = client.get_status().await;
                         let qr = if let Ok(ref s) = status {

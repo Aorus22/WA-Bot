@@ -11,6 +11,7 @@ use gpui::{
 use crate::components::ui::{v_flex, Icon, IconName};
 use crate::components::motion;
 use crate::state::auth::{AuthState, AuthStatus};
+use crate::theme::design_system::DesignSystemExt;
 use crate::theme::manager::{AppThemeExt, ThemeManager};
 use crate::theme::surface::SurfaceExt;
 use crate::window_material;
@@ -106,8 +107,8 @@ impl Render for RootGateView {
             AuthStatus::Unauthenticated | AuthStatus::Authenticated => {
                 div()
                     .size_full()
-                    .when(surface.is_tahoe(), |s| s.bg(window_background))
-                    .when(surface.is_tahoe() && framed, |s| s.rounded(px(window_material::corner_radius(cx))))
+                    .when(cx.design_system().chrome.root_fills_window, |s| s.bg(window_background))
+                    .when(cx.design_system().chrome.root_fills_window && framed, |s| s.rounded(px(window_material::corner_radius(cx))))
                     .child(self.shell_view.clone())
                     .into_any_element()
             }

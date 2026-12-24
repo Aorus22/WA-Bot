@@ -25,7 +25,7 @@ impl ChatView {
         let framed = !crate::popover::is_popover(cx) && window_material::is_framed_window(window);
         let viewport_width = f32::from(window.viewport_size().width);
         let sheet_width = (viewport_width * 0.70).min(SHEET_WIDTH).max(240.0);
-        let inset = if surface.is_tahoe() { 12.0 } else { 0.0 };
+        let inset = cx.design_system().chrome.sheet_inset;
         let media_width = (sheet_width - 72.0 - 2.0 * inset).clamp(140.0, 240.0);
         let media_height = (media_width * 0.82).clamp(150.0, 205.0);
         let base_url = Self::compose_base_url(cx);
@@ -107,7 +107,7 @@ impl ChatView {
                 .px_4()
                 .pt_4()
                 .pb_1()
-                .when(surface.is_tahoe(), |label| label.px(px(8.)).pb(px(8.)))
+                .when(cx.design_system().chrome.floating_panels, |label| label.px(px(8.)).pb(px(8.)))
                 .child(svg().data(tick).size(px(16.0)).text_color(tick_color))
                 .child(div().text_sm().text_color(muted_text).child(label))
         };
@@ -275,15 +275,15 @@ impl ChatView {
                     .pr(px(crate::components::titlebar::controls_room(cx) + 8.0))
                     .gap_3()
                     .items_center()
-                    .when(!surface.is_tahoe(), |bar| bar.border_b_1())
-                    .when(surface.is_tahoe(), |bar| {
+                    .when(!cx.design_system().chrome.floating_panels, |bar| bar.border_b_1())
+                    .when(cx.design_system().chrome.floating_panels, |bar| {
                         bar.mx(px(inset)).mt(px(8.)).mb(px(6.)).h(px(46.))
                             .pl(px(8.)).gap(px(6.)).rounded(px(20.)).border_1()
                             .shadow(vec![surface.sidebar_rim()])
                     })
                     .border_color(sheet_border)
                     .bg(surface.headerbar)
-                    .when(surface.is_tahoe(), |bar| bar.bg(surface.glass(surface.control_fill)))
+                    .when(cx.design_system().chrome.floating_panels, |bar| bar.bg(surface.glass(surface.control_fill)))
                     .child(
                         div()
                             .id("btn-close-message-info")

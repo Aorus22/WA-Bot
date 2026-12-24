@@ -184,15 +184,18 @@ pub(crate) fn preview_resource(url: &str) -> Resource {
 pub(crate) fn menu_surface<T>(width: f32, cx: &Context<T>) -> Div {
     let shape = cx.shape();
     let surface = cx.surface();
+    let menu_tokens = cx.design_system().menu;
     v_flex()
         .w(px(width))
         .py_2()
-        .when(shape.adwaita, |menu| menu.p(px(6.)))
+        .when(menu_tokens.compact_padding, |menu| menu.p(px(6.)))
         .rounded(px(shape.radius_menu_surface))
         .bg(surface.menu_surface)
         .border_1()
         .border_color(surface.menu_border)
-        .when(!shape.styled, |menu| menu.shadow_xl())
+        .when(menu_tokens.surface_elevation == crate::theme::design_system::SurfaceElevation::Stock, |menu| menu.shadow_xl())
+        .when(menu_tokens.surface_elevation == crate::theme::design_system::SurfaceElevation::Soft, |menu| menu.shadow_sm())
+        .when_some(menu_tokens.surface_elevation.box_shadows(), |menu, shadows| menu.shadow(shadows))
 }
 
 /// Thin rule between groups of rows.
@@ -267,6 +270,7 @@ pub(crate) fn menu_row(
     hover_bg: Hsla,
 ) -> Stateful<Div> {
     let shape = cx.shape();
+    let menu_tokens = cx.design_system().menu;
     let radius = px(if shape.styled { shape.radius_menu_item } else { 0. });
     let row = h_flex()
         .id(id)
@@ -276,7 +280,7 @@ pub(crate) fn menu_row(
         .when(shape.styled, |row| {
             row.px_3().py_1p5().rounded(radius).overflow_hidden()
         })
-        .when(shape.adwaita, |row| {
+        .when(menu_tokens.compact_rows, |row| {
             row.px(px(10.)).py(px(5.)).min_h(px(30.)).gap(px(10.))
         });
     with_hover_fade(
@@ -287,7 +291,7 @@ pub(crate) fn menu_row(
         window,
         cx,
     )
-    .child(svg().data(icon).size(px(if shape.adwaita { 16. } else { 17. })).text_color(icon_color))
+    .child(svg().data(icon).size(px(menu_tokens.row_icon_size)).text_color(icon_color))
     .child(div().text_sm().text_color(text_color).child(label))
 }
 

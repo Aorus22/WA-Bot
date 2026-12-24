@@ -73,7 +73,7 @@ impl ChatView {
             .px_4()
             .pb_3()
             .gap_3()
-            .when(surface.is_tahoe(), |header| header.px(px(12.)).gap(px(4.)).pb(px(6.)))
+            .when(cx.design_system().chrome.compact_sidebar_header, |header| header.px(px(12.)).gap(px(4.)).pb(px(6.)))
             // Top Row: Title + Action Icons
             .child(
                 h_flex()
@@ -88,7 +88,7 @@ impl ChatView {
                             .child(
                                 div()
                                     .text_2xl()
-                                    .when(surface.is_tahoe(), |label| label.text_size(px(21.)))
+                                    .when(cx.design_system().chrome.compact_sidebar_header, |label| label.text_size(px(21.)))
                                     .font_weight(FontWeight::BOLD)
                                     .text_color(text_color)
                                     .child("Messages"),
@@ -154,7 +154,7 @@ impl ChatView {
                     .as_ref()
                     .map(|field| {
                         field.element(&theme, cx.shape(), Some(SEARCH_SVG))
-                            .when(surface.is_tahoe(), |search| {
+                            .when(cx.design_system().chrome.glass_search_field, |search| {
                                 search.rounded(px(18.)).border_1().border_color(surface.control_stroke)
                                     .bg(surface.glass(surface.control_fill))
                                     .shadow(vec![surface.sidebar_rim()])

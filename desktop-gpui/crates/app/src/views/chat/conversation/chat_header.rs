@@ -38,8 +38,8 @@ impl ChatView {
             .flex_shrink_0()
             .pl_5()
             .pr(px(controls_room))
-            .when(!surface.is_tahoe(), |bar| bar.border_b_1())
-            .when(surface.is_tahoe(), |bar| {
+            .when(!cx.design_system().chrome.floating_panels, |bar| bar.border_b_1())
+            .when(cx.design_system().chrome.floating_panels, |bar| {
                 bar.mt(px(8.)).mr(px(8.)).mb(px(6.))
                     .h(px(46.)).pl(px(10.)).pr(px(controls_room + 4.))
                     .rounded(px(20.)).border_1()
@@ -47,7 +47,7 @@ impl ChatView {
             })
             .border_color(border_color)
             .bg(header_background)
-            .when(surface.is_tahoe(), |bar| bar.bg(surface.glass(surface.control_fill)))
+            .when(cx.design_system().chrome.floating_panels, |bar| bar.bg(surface.glass(surface.control_fill)))
             .items_center()
             .justify_between()
             .gap_1()

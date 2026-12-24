@@ -9,10 +9,14 @@
 //! Future phases: do NOT add secret or server-setting fields here. If a new
 //! preference is not renderable UI state, it belongs to the backend.
 
+#[cfg(not(target_arch = "wasm32"))]
 pub mod paths;
 
+#[cfg(not(target_arch = "wasm32"))]
 use std::fs;
-use std::path::{Path, PathBuf};
+#[cfg(not(target_arch = "wasm32"))]
+use std::path::Path;
+use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -207,13 +211,28 @@ impl Default for DesktopSettings {
 }
 
 impl DesktopSettings {
-    /// Load settings from the default config directory.
+    /// Load settings from the default config directory (or `localStorage` on web).
     pub fn load() -> Result<Self, SettingsError> {
-        let base = paths::default_base_dir();
-        Self::load_from(&base)
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let base = paths::default_base_dir();
+            Self::load_from(&base)
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let storage = web_sys::window()
+                .and_then(|w| w.local_storage().ok().flatten());
+            let mut settings = storage
+                .and_then(|s| s.get_item("wa-bot-settings").ok().flatten())
+                .and_then(|json| serde_json::from_str::<DesktopSettings>(&json).ok())
+                .unwrap_or_default();
+            settings.normalize();
+            Ok(settings)
+        }
     }
 
     /// Load settings using an injectable base directory (for testing).
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn load_from(base: &Path) -> Result<Self, SettingsError> {
         let file_path = paths::settings_path_with_base(base);
         if !file_path.exists() {
@@ -287,16 +306,28 @@ impl DesktopSettings {
         }
     }
 
-    /// Save settings to current base directory (or default).
+    /// Save settings to current base directory / default (or `localStorage` on web).
     pub fn save(&self) -> Result<(), SettingsError> {
-        if let Some(ref base) = self.custom_base {
-            self.save_to(base)
-        } else {
-            self.save_to(&paths::default_base_dir())
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if let Some(ref base) = self.custom_base {
+                self.save_to(base)
+            } else {
+                self.save_to(&paths::default_base_dir())
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let content = serde_json::to_string(self)?;
+            if let Some(storage) = web_sys::window().and_then(|w| w.local_storage().ok().flatten()) {
+                let _ = storage.set_item("wa-bot-settings", &content);
+            }
+            Ok(())
         }
     }
 
     /// Save settings atomically (write-temp-then-rename) to `base`.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn save_to(&self, base: &Path) -> Result<(), SettingsError> {
         paths::ensure_dirs_with_base(base)?;
         let file_path = paths::settings_path_with_base(base);
@@ -311,6 +342,7 @@ impl DesktopSettings {
 /// Backup path for a corrupt settings file, timestamped when possible.
 /// The pid suffix keeps two corruptions within the same second from
 /// overwriting each other's evidence.
+#[cfg(not(target_arch = "wasm32"))]
 fn corrupt_backup_path(file_path: &Path) -> PathBuf {
     let ts = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

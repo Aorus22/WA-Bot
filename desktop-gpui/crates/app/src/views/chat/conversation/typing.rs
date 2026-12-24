@@ -37,7 +37,7 @@ impl ChatView {
                 let left_at = match self.typing_left_at {
                     Some(at) => at,
                     None => {
-                        let now = std::time::Instant::now();
+                        let now = crate::runtime::Instant::now();
                         self.typing_left_at = Some(now);
                         // Nothing else repaints when the exit animation ends.
                         cx.spawn(move |this: WeakEntity<Self>, cx: &mut AsyncApp| {

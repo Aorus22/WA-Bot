@@ -15,7 +15,6 @@ use crate::theme::manager::AppThemeExt;
 use crate::theme::shape::ShapeExt;
 use crate::theme::surface::SurfaceExt;
 use crate::window_material;
-use crate::TOKIO_RT;
 
 const QUICK_REACTIONS: &[&str] = &["👍", "❤️", "😂", "😮", "😢", "🙏"];
 
@@ -141,7 +140,7 @@ impl ChannelsView {
             let cx_handle = cx.clone();
             async move {
                 let client = HttpClient::new(&base_url);
-                let res = TOKIO_RT.spawn(async move { client.list_channels().await }).await;
+                let res = crate::runtime::spawn(async move { client.list_channels().await }).await;
 
                 let _ = cx_handle.update(|cx: &mut App| {
                     if let Some(view) = view_weak.upgrade() {
@@ -184,7 +183,7 @@ impl ChannelsView {
             let cx_handle = cx.clone();
             async move {
                 let client = HttpClient::new(&base_url);
-                let res = TOKIO_RT.spawn(async move {
+                let res = crate::runtime::spawn(async move {
                     client.get_channel_messages(&jid, Some(30), None).await
                 }).await;
 
@@ -232,7 +231,7 @@ impl ChannelsView {
             let cx_handle = cx.clone();
             async move {
                 let client = HttpClient::new(&base_url);
-                let res = TOKIO_RT.spawn(async move {
+                let res = crate::runtime::spawn(async move {
                     client.get_channel_messages(&channel_jid, Some(30), Some(oldest_id)).await
                 }).await;
 
@@ -284,7 +283,7 @@ impl ChannelsView {
         if let Some(c) = self.channels.iter_mut().find(|c| c.jid == jid) {
             c.muted = new_muted;
         }
-        TOKIO_RT.spawn(async move {
+        crate::runtime::spawn(async move {
             let client = HttpClient::new(&base_url);
             let _ = client.set_channel_mute(&jid, new_muted).await;
         });
@@ -310,7 +309,7 @@ impl ChannelsView {
         toast::success("Unfollowed channel", cx);
         cx.notify();
 
-        TOKIO_RT.spawn(async move {
+        crate::runtime::spawn(async move {
             let client = HttpClient::new(&base_url);
             let _ = client.unfollow_channel(&jid).await;
         });
@@ -338,7 +337,7 @@ impl ChannelsView {
 
         let jid = channel.jid;
         let emo = emoji.to_string();
-        TOKIO_RT.spawn(async move {
+        crate::runtime::spawn(async move {
             let client = HttpClient::new(&base_url);
             let _ = client.react_channel_message(&jid, server_id, &message_id, &emo).await;
         });
@@ -364,7 +363,7 @@ impl ChannelsView {
             let cx_handle = cx.clone();
             async move {
                 let client = HttpClient::new(&base_url);
-                let res = TOKIO_RT.spawn(async move { client.preview_channel(&link).await }).await;
+                let res = crate::runtime::spawn(async move { client.preview_channel(&link).await }).await;
 
                 let _ = cx_handle.update(|cx: &mut App| {
                     if let Some(view) = view_weak.upgrade() {
@@ -406,7 +405,7 @@ impl ChannelsView {
             let cx_handle = cx.clone();
             async move {
                 let client = HttpClient::new(&base_url);
-                let res = TOKIO_RT.spawn(async move { client.follow_channel(&link).await }).await;
+                let res = crate::runtime::spawn(async move { client.follow_channel(&link).await }).await;
 
                 let _ = cx_handle.update(|cx: &mut App| {
                     if let Some(view) = view_weak.upgrade() {

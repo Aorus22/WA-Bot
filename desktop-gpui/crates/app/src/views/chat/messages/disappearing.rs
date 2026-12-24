@@ -60,7 +60,7 @@ impl ChatView {
             async move {
                 let client = HttpClient::new(&base_url);
                 let cid = chat_id.clone();
-                let res = TOKIO_RT.spawn(async move { client.set_disappearing(&cid, seconds).await }).await;
+                let res = crate::runtime::spawn(async move { client.set_disappearing(&cid, seconds).await }).await;
                 let _ = cx_handle.update(|cx: &mut App| match res {
                     Ok(Ok(_)) => toast::success(
                         if seconds == 0 {

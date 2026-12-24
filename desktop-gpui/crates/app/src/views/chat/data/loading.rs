@@ -49,13 +49,13 @@ impl ChatView {
             let cx_handle = cx.clone();
             async move {
                 let client = HttpClient::new(&base_url);
-                let result = TOKIO_RT.spawn(async move {
+                let result = crate::runtime::spawn(async move {
                     for delay in [1, 3] {
                         match client.get_chats().await {
                             Ok(chats) => return Ok(chats),
                             Err(error) => {
                                 eprintln!("[chats] Load failed, retrying in {delay}s: {error}");
-                                tokio::time::sleep(std::time::Duration::from_secs(delay)).await;
+                                crate::runtime::sleep(std::time::Duration::from_secs(delay)).await;
                             }
                         }
                     }
@@ -99,8 +99,7 @@ impl ChatView {
                     loop {
                         let url = base_url.clone();
                         let chat = target.clone();
-                        let _ = TOKIO_RT
-                            .spawn(async move { HttpClient::new(&url).subscribe_chat_presence(&chat).await })
+                        let _ = crate::runtime::spawn(async move { HttpClient::new(&url).subscribe_chat_presence(&chat).await })
                             .await;
                         cx.background_executor().timer(std::time::Duration::from_secs(240)).await;
                         let still_open = this
@@ -195,8 +194,7 @@ impl ChatView {
         cx.spawn(move |_this: WeakEntity<Self>, _cx: &mut AsyncApp| {
             async move {
                 let client = HttpClient::new(&base_url);
-                let _ = TOKIO_RT
-                    .spawn(async move { client.mark_as_read(&cid_clone).await })
+                let _ = crate::runtime::spawn(async move { client.mark_as_read(&cid_clone).await })
                     .await;
             }
         })
@@ -255,7 +253,7 @@ impl ChatView {
 
     /// Record a freshly landed (sent or received) message for settle + glow animations.
     pub(crate) fn record_fresh_message(&mut self, msg_id: &str) {
-        let now = std::time::Instant::now();
+        let now = crate::runtime::Instant::now();
         self.fresh_msgs
             .retain(|_, a| now.duration_since(a.arrived_at) < FRESH_MSG_TTL);
         self.fresh_msgs
@@ -291,7 +289,7 @@ impl ChatView {
     /// different chat is not "new".
     pub(crate) fn mark_fresh_messages(&mut self, chat_id: &str, msgs: &[Message]) {
         const MAX_FRESH: usize = 3;
-        let now = std::time::Instant::now();
+        let now = crate::runtime::Instant::now();
         self.fresh_msgs
             .retain(|_, a| now.duration_since(a.arrived_at) < FRESH_MSG_TTL);
         if self.cached_chat_id.as_deref() != Some(chat_id) || self.cached_render_messages.is_empty() {
@@ -447,8 +445,7 @@ impl ChatView {
             async move {
                 let client = HttpClient::new(&base_url);
                 let cid_fetch = cid.clone();
-                let res = TOKIO_RT
-                    .spawn(async move { client.get_messages(&cid_fetch, Some(100), None, None).await })
+                let res = crate::runtime::spawn(async move { client.get_messages(&cid_fetch, Some(100), None, None).await })
                     .await;
 
                 let _ = cx_handle.update(|cx: &mut App| {
@@ -507,8 +504,7 @@ impl ChatView {
             async move {
                 let client = HttpClient::new(&base_url);
                 let cid_fetch = cid.clone();
-                let res = TOKIO_RT
-                    .spawn(async move { client.get_messages(&cid_fetch, Some(100), None, None).await })
+                let res = crate::runtime::spawn(async move { client.get_messages(&cid_fetch, Some(100), None, None).await })
                     .await;
                 let _ = cx_handle.update(|cx: &mut App| {
                     if let (Ok(Ok(msgs)), Some(view)) = (res, this.upgrade()) {
@@ -552,8 +548,7 @@ impl ChatView {
             let cid_async = cid_fetch.clone();
             async move {
                 let client = HttpClient::new(&base_url);
-                let res = TOKIO_RT
-                    .spawn(async move { client.get_messages(&cid_async, Some(40), Some(oldest_ts), None).await })
+                let res = crate::runtime::spawn(async move { client.get_messages(&cid_async, Some(40), Some(oldest_ts), None).await })
                     .await;
 
                 let _ = cx_handle.update(|cx: &mut App| {
@@ -614,8 +609,7 @@ impl ChatView {
             let cid_async = cid_fetch.clone();
             async move {
                 let client = HttpClient::new(&base_url);
-                let res = TOKIO_RT
-                    .spawn(async move { client.get_messages(&cid_async, Some(40), None, Some(newest_ts)).await })
+                let res = crate::runtime::spawn(async move { client.get_messages(&cid_async, Some(40), None, Some(newest_ts)).await })
                     .await;
 
                 let _ = cx_handle.update(|cx: &mut App| {
@@ -659,7 +653,7 @@ impl ChatView {
             let cx_handle = cx.clone();
             async move {
                 let client = HttpClient::new(&base_url);
-                let result = TOKIO_RT.spawn(async move { client.get_group(&group_id).await }).await;
+                let result = crate::runtime::spawn(async move { client.get_group(&group_id).await }).await;
                 let _ = cx_handle.update(|cx: &mut App| {
                     if let Some(view) = view_weak.upgrade() {
                         view.update(cx, |this, cx| {

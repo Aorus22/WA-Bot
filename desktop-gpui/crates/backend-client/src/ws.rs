@@ -1,12 +1,19 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+#[cfg(not(target_arch = "wasm32"))]
 use std::time::Duration;
+#[cfg(not(target_arch = "wasm32"))]
 use futures_util::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
+#[cfg(not(target_arch = "wasm32"))]
 use tokio::time::sleep;
+#[cfg(not(target_arch = "wasm32"))]
 use tokio_tungstenite::connect_async;
+#[cfg(not(target_arch = "wasm32"))]
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
+#[cfg(not(target_arch = "wasm32"))]
 use tokio_tungstenite::tungstenite::protocol::CloseFrame;
+#[cfg(not(target_arch = "wasm32"))]
 use tokio_tungstenite::tungstenite::Message as TungsteniteMessage;
 
 use crate::dto::{ChatState, GroupCache, Message, ReactionEntry};
@@ -506,6 +513,7 @@ impl WsClient {
         self.receiver.clone()
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn start(&self) {
         if self
             .is_running
@@ -592,6 +600,79 @@ impl WsClient {
             is_running.store(false, Ordering::SeqCst);
             is_connected.store(false, Ordering::SeqCst);
         });
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub fn start(&self) {
+        use wasm_bindgen::closure::Closure;
+        use wasm_bindgen::JsCast;
+
+        if self
+            .is_running
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
+            return;
+        }
+
+        let ws_url = (self.url_resolver)();
+        if ws_url.is_empty() {
+            self.is_running.store(false, Ordering::SeqCst);
+            return;
+        }
+
+        let Ok(ws) = web_sys::WebSocket::new(&ws_url) else {
+            self.is_running.store(false, Ordering::SeqCst);
+            return;
+        };
+
+        let is_connected = Arc::clone(&self.is_connected);
+        let is_running = Arc::clone(&self.is_running);
+        let sender = self.sender.clone();
+        let user_id = self.user_id.clone();
+
+        {
+            let ws_open = ws.clone();
+            let is_connected = Arc::clone(&is_connected);
+            let sender = sender.clone();
+            let on_open = Closure::<dyn FnMut()>::new(move || {
+                is_connected.store(true, Ordering::SeqCst);
+                let _ = sender.send(WsEvent::Connected);
+                if let Some(ref uid) = user_id {
+                    let auth_payload = serde_json::json!({
+                        "type": "authenticate",
+                        "payload": { "userId": uid }
+                    });
+                    let _ = ws_open.send_with_str(&auth_payload.to_string());
+                }
+            });
+            ws.set_onopen(Some(on_open.as_ref().unchecked_ref()));
+            on_open.forget();
+        }
+
+        {
+            let sender = sender.clone();
+            let on_message = Closure::<dyn FnMut(web_sys::MessageEvent)>::new(
+                move |e: web_sys::MessageEvent| {
+                if let Some(text) = e.data().as_string() {
+                    if let Ok(msg) = serde_json::from_str::<WsMessage>(&text) {
+                        let _ = sender.send(msg.to_event());
+                    }
+                }
+            });
+            ws.set_onmessage(Some(on_message.as_ref().unchecked_ref()));
+            on_message.forget();
+        }
+
+        {
+            let on_close = Closure::<dyn FnMut(web_sys::CloseEvent)>::new(move |_| {
+                is_connected.store(false, Ordering::SeqCst);
+                is_running.store(false, Ordering::SeqCst);
+                let _ = sender.send(WsEvent::Disconnected);
+            });
+            ws.set_onclose(Some(on_close.as_ref().unchecked_ref()));
+            on_close.forget();
+        }
     }
 
     pub fn stop(&self) {

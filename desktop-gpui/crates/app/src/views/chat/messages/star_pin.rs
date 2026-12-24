@@ -8,8 +8,8 @@ pub(crate) const PIN_DURATIONS: [(u32, &str); 3] =
 pub(crate) const DEFAULT_PIN_SECS: u32 = 604_800;
 
 fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+    crate::runtime::SystemTime::now()
+        .duration_since(crate::runtime::UNIX_EPOCH)
         .unwrap_or_default()
         .as_millis() as i64
 }
@@ -53,7 +53,7 @@ impl ChatView {
             async move {
                 let client = HttpClient::new(&base_url);
                 let (cid, mid) = (chat_id.clone(), msg_id.clone());
-                let res = TOKIO_RT.spawn(async move { client.star_message(&cid, &mid, starred).await }).await;
+                let res = crate::runtime::spawn(async move { client.star_message(&cid, &mid, starred).await }).await;
                 let _ = cx_handle.update(|cx: &mut App| {
                     if matches!(res, Ok(Ok(_))) {
                         return;
@@ -128,8 +128,7 @@ impl ChatView {
             async move {
                 let client = HttpClient::new(&base_url);
                 let (cid, mid) = (chat_id.clone(), msg_id);
-                let res = TOKIO_RT
-                    .spawn(async move { client.pin_message(&cid, &mid, pinned, duration).await })
+                let res = crate::runtime::spawn(async move { client.pin_message(&cid, &mid, pinned, duration).await })
                     .await;
                 let _ = cx_handle.update(|cx: &mut App| {
                     let Some(view) = this.upgrade() else { return };
@@ -171,7 +170,7 @@ impl ChatView {
             async move {
                 let client = HttpClient::new(&base_url);
                 let cid = chat_id.clone();
-                let res = TOKIO_RT.spawn(async move { client.get_chat_pins(&cid).await }).await;
+                let res = crate::runtime::spawn(async move { client.get_chat_pins(&cid).await }).await;
                 let _ = cx_handle.update(|cx: &mut App| {
                     let (Ok(Ok(pins)), Some(view)) = (res, this.upgrade()) else { return };
                     view.update(cx, |this, cx| {

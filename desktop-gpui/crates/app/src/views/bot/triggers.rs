@@ -15,7 +15,6 @@ use crate::router::{AppRoute, Router};
 use crate::theme::manager::AppThemeExt;
 use crate::theme::shape::ShapeExt;
 use crate::theme::surface::SurfaceExt;
-use crate::TOKIO_RT;
 
 use super::helpers::{
     api_base_url, edited_time_ago, format_hms_now, relative_time, render_confirm_modal,
@@ -237,8 +236,7 @@ impl TriggersView {
         cx.spawn(move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let cx_handle = cx.clone();
             async move {
-                let res = TOKIO_RT
-                    .spawn(async move { HttpClient::new(&base_url).get_triggers().await })
+                let res = crate::runtime::spawn(async move { HttpClient::new(&base_url).get_triggers().await })
                     .await;
                 let _ = cx_handle.update(|cx: &mut App| {
                     if let Some(view) = this.upgrade() {
@@ -429,8 +427,7 @@ impl TriggersView {
         cx.spawn(move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let cx_handle = cx.clone();
             async move {
-                let res = TOKIO_RT
-                    .spawn(async move { HttpClient::new(&base_url).update_trigger(&id, &payload).await })
+                let res = crate::runtime::spawn(async move { HttpClient::new(&base_url).update_trigger(&id, &payload).await })
                     .await;
                 let _ = cx_handle.update(|cx: &mut App| {
                     if let Some(view) = this.upgrade() {
@@ -482,8 +479,7 @@ impl TriggersView {
         cx.spawn(move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let cx_handle = cx.clone();
             async move {
-                let res = TOKIO_RT
-                    .spawn(async move { HttpClient::new(&base_url).delete_trigger(&id_clone).await })
+                let res = crate::runtime::spawn(async move { HttpClient::new(&base_url).delete_trigger(&id_clone).await })
                     .await;
                 let _ = cx_handle.update(|cx: &mut App| {
                     if let Some(view) = this.upgrade() {
@@ -526,8 +522,7 @@ impl TriggersView {
         cx.spawn(move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let cx_handle = cx.clone();
             async move {
-                let res = TOKIO_RT
-                    .spawn(async move { HttpClient::new(&base_url).delete_all_triggers().await })
+                let res = crate::runtime::spawn(async move { HttpClient::new(&base_url).delete_all_triggers().await })
                     .await;
                 let _ = cx_handle.update(|cx: &mut App| {
                     if let Some(view) = this.upgrade() {
@@ -651,8 +646,7 @@ impl TriggersView {
                         return;
                     }
                 };
-                let imported_count = TOKIO_RT
-                    .spawn(async move {
+                let imported_count = crate::runtime::spawn(async move {
                         let client = HttpClient::new(&base_url);
                         let mut count = 0usize;
                         for item in parsed {
@@ -719,8 +713,7 @@ impl TriggersView {
         cx.spawn(move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let cx_handle = cx.clone();
             async move {
-                let res = TOKIO_RT
-                    .spawn(async move {
+                let res = crate::runtime::spawn(async move {
                         let client = HttpClient::new(&base_url);
                         if let Some(id) = editing_id {
                             client.update_trigger(&id, &payload).await
@@ -822,8 +815,7 @@ impl TriggersView {
         cx.spawn(move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let cx_handle = cx.clone();
             async move {
-                let res = TOKIO_RT
-                    .spawn(async move {
+                let res = crate::runtime::spawn(async move {
                         HttpClient::new(&base_url)
                             .test_trigger(&pattern, &script, &message)
                             .await

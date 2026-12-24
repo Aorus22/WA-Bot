@@ -62,8 +62,7 @@ impl ChatView {
             let cx_handle = _cx.clone();
             async move {
                 let client = HttpClient::new(&base_url);
-                let res = TOKIO_RT
-                    .spawn(async move { client.react_to_message(&cid, &mid, &em, None).await })
+                let res = crate::runtime::spawn(async move { client.react_to_message(&cid, &mid, &em, None).await })
                     .await;
 
                 // On failure, revert is unnecessary: the authoritative
@@ -108,8 +107,7 @@ impl ChatView {
             let cx = cx.clone();
             async move {
                 let client = HttpClient::new(&base_url);
-                let res = TOKIO_RT
-                    .spawn(async move { client.send_poll_vote(&chat_id, &msg_id, &options).await })
+                let res = crate::runtime::spawn(async move { client.send_poll_vote(&chat_id, &msg_id, &options).await })
                     .await;
                 if !matches!(res, Ok(Ok(_))) {
                     let _ = cx.update(|cx: &mut App| {
@@ -205,8 +203,7 @@ impl ChatView {
                 for id in ids {
                     let base_url = base_url.clone();
                     let chat_id = chat_id.clone();
-                    let result = TOKIO_RT
-                        .spawn(async move {
+                    let result = crate::runtime::spawn(async move {
                             HttpClient::new(&base_url)
                                 .delete_message_for_me(&chat_id, &id)
                                 .await
@@ -256,8 +253,8 @@ impl ChatView {
 
         // Deleted for everyone, never from our own database: flag it at once and
         // put the flag back if the request fails.
-        let revoked_at = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
+        let revoked_at = crate::runtime::SystemTime::now()
+            .duration_since(crate::runtime::UNIX_EPOCH)
             .map_or(0, |d| d.as_millis() as i64);
         if cx.has_global::<ChatStore>() {
             ChatStore::global_mut(cx).patch_message(&chat_id, &msg_id, |m| m.revoked_at = Some(revoked_at));
@@ -272,7 +269,7 @@ impl ChatView {
             let cx_handle = cx.clone();
             async move {
                 let client = HttpClient::new(&base_url);
-                let res = TOKIO_RT.spawn(async move { client.delete_message(&cid, &mid).await }).await;
+                let res = crate::runtime::spawn(async move { client.delete_message(&cid, &mid).await }).await;
 
                 let _ = cx_handle.update(|cx: &mut App| {
                     if let Some(view) = view_weak.upgrade() {
@@ -334,8 +331,7 @@ impl ChatView {
             let cx_handle = cx.clone();
             async move {
                 let client = HttpClient::new(&base_url);
-                let res = TOKIO_RT
-                    .spawn(async move {
+                let res = crate::runtime::spawn(async move {
                         for id in &ids {
                             client.forward_message(&chat_id, id, &targets).await.map_err(|e| e.to_string())?;
                         }
@@ -399,8 +395,7 @@ impl ChatView {
             let cx_handle = cx.clone();
             async move {
                 let client = HttpClient::new(&base_url);
-                let res = TOKIO_RT
-                    .spawn(async move { client.favorite_sticker(&message_id, &media, false).await })
+                let res = crate::runtime::spawn(async move { client.favorite_sticker(&message_id, &media, false).await })
                     .await;
                 let ok = matches!(res, Ok(Ok(_)));
                 let _ = cx_handle.update(|cx: &mut App| {
@@ -445,7 +440,7 @@ impl ChatView {
                 // Only groups have a roster to look up; asking the backend for a
                 // private chat's "group" makes it query WhatsApp until it times out.
                 let is_group = chat_id.ends_with("@g.us");
-                let (group_result, receipts_result) = tokio::join!(
+                let (group_result, receipts_result) = futures_util::join!(
                     async {
                         if is_group {
                             client.get_group(&chat_id).await.map(Some)

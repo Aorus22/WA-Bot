@@ -15,7 +15,6 @@ use wabot_settings::DesktopSettings;
 use crate::components::message_bubble::MessageBubbleHelper;
 use crate::router::Router;
 use crate::state::{AuthState, ChatStore};
-use crate::TOKIO_RT;
 
 #[cfg(target_os = "linux")]
 mod linux;
@@ -130,8 +129,8 @@ pub fn plan(msg: &Message, chat: Option<&Chat>, now_ms: i64) -> Option<Notice> {
 }
 
 fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+    crate::runtime::SystemTime::now()
+        .duration_since(crate::runtime::UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as i64)
 }
 
@@ -205,10 +204,14 @@ pub fn notify_new_message(msg: &Message, cx: &App) {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 const AVATAR_TIMEOUT: Duration = Duration::from_secs(3);
+#[cfg(not(target_arch = "wasm32"))]
 const AVATAR_CACHE_AGE: Duration = Duration::from_secs(60 * 60);
+#[cfg(not(target_arch = "wasm32"))]
 const MAX_AVATAR_BYTES: usize = 2 * 1024 * 1024;
 
+#[cfg(not(target_arch = "wasm32"))]
 async fn cached_avatar(client: &HttpClient, url: &str) -> Option<PathBuf> {
     cached_avatar_in(
         client,
@@ -218,6 +221,7 @@ async fn cached_avatar(client: &HttpClient, url: &str) -> Option<PathBuf> {
     .await
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 async fn cached_avatar_in(
     client: &HttpClient,
     url: &str,
@@ -267,6 +271,7 @@ async fn cached_avatar_in(
     Some(path)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn claim_notice_in(dir: &std::path::Path, key: &str) -> std::io::Result<Option<PathBuf>> {
     std::fs::create_dir_all(dir)?;
     let mut hash = std::collections::hash_map::DefaultHasher::new();
@@ -283,7 +288,11 @@ fn claim_notice_in(dir: &std::path::Path, key: &str) -> std::io::Result<Option<P
     }
 }
 
+#[cfg(target_arch = "wasm32")]
+fn show(_notice: Notice, _client: HttpClient, _chat_id: String, _message_id: String) {}
+
 /// Fire-and-forget: talking to the notification daemon can block.
+#[cfg(not(target_arch = "wasm32"))]
 fn show(notice: Notice, client: HttpClient, chat_id: String, message_id: String) {
     std::thread::spawn(move || {
         // The resident popover and a normal window can be separate processes.
@@ -303,7 +312,7 @@ fn show(notice: Notice, client: HttpClient, chat_id: String, message_id: String)
             }
         };
         let proxy = format!("{}/avatar/{}", client.base_url(), chat_id);
-        let avatar = TOKIO_RT.block_on(async {
+        let avatar = crate::runtime::block_on(async {
             if let Some(url) = client.media_url(notice.avatar.as_deref()) {
                 if let Some(path) = cached_avatar(&client, &url).await {
                     return Some(path);

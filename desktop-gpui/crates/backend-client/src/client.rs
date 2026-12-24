@@ -1,5 +1,8 @@
 use std::collections::HashMap;
-use reqwest::{Client, StatusCode};
+#[cfg(not(target_arch = "wasm32"))]
+use reqwest::{Client, Response, StatusCode};
+#[cfg(target_arch = "wasm32")]
+use crate::http_shim::{Client, Response, StatusCode};
 use serde_json::json;
 
 use crate::dto::*;
@@ -89,7 +92,7 @@ impl HttpClient {
     }
 
     async fn handle_response<T: serde::de::DeserializeOwned>(
-        resp: reqwest::Response,
+        resp: Response,
     ) -> Result<T> {
         let status = resp.status();
         if !status.is_success() {

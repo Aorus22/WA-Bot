@@ -67,7 +67,6 @@ use crate::window_material;
 use std::borrow::Cow;
 
 use crate::theme::preset::{all_presets, ThemePreset};
-use crate::TOKIO_RT;
 use crate::updater::{self, InstallKind, UpdateInfo};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;

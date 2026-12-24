@@ -274,6 +274,19 @@ impl ShapeTokens {
     }
 
     pub fn is_styled(&self) -> bool { self.styled }
+
+    /// Active appearance profile derived from this shape token set.
+    pub fn style(&self) -> AppearanceStyle {
+        if self.winui {
+            AppearanceStyle::WinUi
+        } else if self.adwaita && self.radius_card >= 20.0 {
+            AppearanceStyle::Tahoe
+        } else if self.adwaita {
+            AppearanceStyle::Adwaita
+        } else {
+            AppearanceStyle::Default
+        }
+    }
 }
 
 impl Default for ShapeTokens {

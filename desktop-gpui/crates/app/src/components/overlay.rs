@@ -21,6 +21,7 @@ use gpui::{
 use gpui::prelude::FluentBuilder;
 use gpui_component::v_flex;
 
+use crate::theme::design_system::{DesignSystemExt, SurfaceElevation};
 use crate::theme::shape::ShapeExt;
 use crate::theme::surface::SurfaceExt;
 
@@ -163,15 +164,16 @@ pub fn floating_surface<E: InteractiveElement + Styled>(el: E) -> E {
 pub fn modal_surface(cx: &App) -> Div {
     let shape = cx.shape();
     let surface = cx.surface();
+    let elevation = cx.design_system().chrome.dialog_elevation;
     v_flex()
         .rounded_2xl()
         .when(shape.styled, |el| el.rounded(px(shape.radius_popover)))
         .bg(surface.dialog)
         .border_1()
         .border_color(surface.border)
-        .when(!shape.styled, |el| el.shadow_2xl())
-        .when(shape.styled && !shape.winui, |el| el.shadow_md())
-        .when(shape.winui, |el| el.shadow(crate::theme::shape::dialog_shadow()))
+        .when(elevation == SurfaceElevation::Stock, |el| el.shadow_2xl())
+        .when(elevation == SurfaceElevation::Medium, |el| el.shadow_md())
+        .when_some(elevation.box_shadows(), |el, shadows| el.shadow(shadows))
 }
 
 /// Pre-styled popover/menu card with guaranteed 100% opaque `surface.popover`

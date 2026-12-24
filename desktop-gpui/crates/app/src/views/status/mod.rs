@@ -13,7 +13,6 @@ use crate::theme::manager::AppThemeExt;
 use crate::theme::shape::ShapeExt;
 use crate::theme::surface::SurfaceExt;
 use crate::window_material;
-use crate::TOKIO_RT;
 
 const BACKGROUNDS: &[u32] = &[
     0xff075e54, 0xff128c7e, 0xff777a77, 0xff2c3e50, 0xff6a3080, 0xffc43e00, 0xffd4a017, 0xff0e5a8a,
@@ -153,7 +152,7 @@ impl StatusView {
             let cx_handle = cx.clone();
             async move {
                 let client = HttpClient::new(&base_url);
-                let res = TOKIO_RT.spawn(async move { client.list_statuses().await }).await;
+                let res = crate::runtime::spawn(async move { client.list_statuses().await }).await;
 
                 let _ = cx_handle.update(|cx: &mut App| {
                     if let Some(view) = view_weak.upgrade() {
@@ -210,7 +209,7 @@ impl StatusView {
                 "http://127.0.0.1:3000/api".to_string()
             };
 
-            TOKIO_RT.spawn(async move {
+            crate::runtime::spawn(async move {
                 let client = HttpClient::new(&base_url);
                 let _ = client.mark_status_viewed(&id).await;
             });
@@ -256,7 +255,7 @@ impl StatusView {
             let cx_handle = cx.clone();
             async move {
                 let client = HttpClient::new(&base_url);
-                let res = TOKIO_RT.spawn(async move { client.reply_status(&status_id, &text).await }).await;
+                let res = crate::runtime::spawn(async move { client.reply_status(&status_id, &text).await }).await;
 
                 let _ = cx_handle.update(|cx: &mut App| {
                     if let Some(view) = view_weak.upgrade() {
@@ -299,7 +298,7 @@ impl StatusView {
             let cx_handle = cx.clone();
             async move {
                 let client = HttpClient::new(&base_url);
-                let res = TOKIO_RT.spawn(async move { client.post_status_text(&text, Some(bg)).await }).await;
+                let res = crate::runtime::spawn(async move { client.post_status_text(&text, Some(bg)).await }).await;
 
                 let _ = cx_handle.update(|cx: &mut App| {
                     if let Some(view) = view_weak.upgrade() {

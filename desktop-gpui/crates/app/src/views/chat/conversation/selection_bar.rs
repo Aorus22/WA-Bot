@@ -39,8 +39,8 @@ impl ChatView {
             .pr(px(controls_room))
             .gap_2()
             .items_center()
-            .when(!surface.is_tahoe(), |bar| bar.border_b_1())
-            .when(surface.is_tahoe(), |bar| {
+            .when(!cx.design_system().chrome.floating_panels, |bar| bar.border_b_1())
+            .when(cx.design_system().chrome.floating_panels, |bar| {
                 bar.mt(px(8.)).mr(px(8.)).mb(px(6.))
                     .h(px(46.)).pl(px(10.)).pr(px(controls_room + 4.))
                     .rounded(px(20.)).border_1()

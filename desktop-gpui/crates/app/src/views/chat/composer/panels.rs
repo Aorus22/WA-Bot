@@ -33,9 +33,8 @@ impl ChatView {
             let cx_handle = cx.clone();
             async move {
                 let client = HttpClient::new(&base_url);
-                let res = TOKIO_RT
-                    .spawn(async move {
-                        let (fav_res, rec_res) = tokio::join!(
+                let res = crate::runtime::spawn(async move {
+                        let (fav_res, rec_res) = futures_util::join!(
                             client.get_favorite_stickers(),
                             client.get_recent_stickers()
                         );

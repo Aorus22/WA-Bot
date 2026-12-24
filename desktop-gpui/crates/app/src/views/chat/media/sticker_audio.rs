@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 use std::process::{Child, Command, Stdio};
 use std::sync::{LazyLock, Mutex};
-use std::time::Instant;
+use crate::runtime::Instant;
 
 struct ActivePlayback {
     message_id: String,

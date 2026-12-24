@@ -3,6 +3,7 @@ pub mod connection_banner;
 pub mod dialogs;
 pub mod emoji_picker;
 pub mod message_bubble;
+pub(crate) mod chat_shared;
 pub mod motion;
 pub mod overlay;
 pub mod shell;

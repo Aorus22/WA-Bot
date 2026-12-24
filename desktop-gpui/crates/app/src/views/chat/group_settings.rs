@@ -54,6 +54,7 @@ pub(crate) fn can_add_members(group: &GroupCache) -> bool {
 impl ChatView {
     /// Runs a request off the UI thread and hands the result to the view. The
     /// error is the message of the server, ready to be shown.
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn run_request<T, F>(
         cx: &mut Context<Self>,
         request: impl FnOnce(HttpClient) -> F,
@@ -62,7 +63,33 @@ impl ChatView {
         T: Send + 'static,
         F: std::future::Future<Output = wabot_backend_client::Result<T>> + Send + 'static,
     {
-        let task = TOKIO_RT.spawn(request(HttpClient::new(&Self::compose_base_url(cx))));
+        let task = crate::runtime::spawn(request(HttpClient::new(&Self::compose_base_url(cx))));
+        cx.spawn(async move |this, cx| {
+            let result = match task.await {
+                Ok(Ok(value)) => Ok(value),
+                Ok(Err(wabot_backend_client::ClientError::Api { message, .. })) => Err(message),
+                Ok(Err(err)) => Err(err.to_string()),
+                Err(err) => Err(err.to_string()),
+            };
+            this.update(cx, |this, cx| {
+                done(this, result, cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn run_request<T, F>(
+        cx: &mut Context<Self>,
+        request: impl FnOnce(HttpClient) -> F,
+        done: impl FnOnce(&mut Self, Result<T, String>, &mut Context<Self>) + 'static,
+    ) where
+        T: 'static,
+        F: std::future::Future<Output = wabot_backend_client::Result<T>> + 'static,
+    {
+        let task = crate::runtime::spawn(request(HttpClient::new(&Self::compose_base_url(cx))));
         cx.spawn(async move |this, cx| {
             let result = match task.await {
                 Ok(Ok(value)) => Ok(value),

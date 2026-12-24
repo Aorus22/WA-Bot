@@ -13,7 +13,6 @@ use crate::theme::manager::AppThemeExt;
 use crate::theme::shape::ShapeExt;
 use crate::theme::surface::SurfaceExt;
 use crate::views::bot::helpers::api_base_url;
-use crate::TOKIO_RT;
 
 #[derive(Clone, Debug)]
 struct DocSection {
@@ -130,8 +129,7 @@ impl DocumentationView {
         cx.spawn(move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let cx_handle = cx.clone();
             async move {
-                let res = TOKIO_RT
-                    .spawn(async move { HttpClient::new(&base_url).get_docs().await })
+                let res = crate::runtime::spawn(async move { HttpClient::new(&base_url).get_docs().await })
                     .await;
                 let _ = cx_handle.update(|cx: &mut App| {
                     if let Some(view) = this.upgrade() {

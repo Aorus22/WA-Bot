@@ -7452,6 +7452,7 @@ dependencies = [
  "gpui_http_client",
  "gpui_platform",
  "image",
+ "js-sys",
  "ksni",
  "mimalloc",
  "notify-rust",
@@ -7468,6 +7469,10 @@ dependencies = [
  "wabot-backend-client",
  "wabot-settings",
  "wabot-supervisor",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+ "web-time",
  "zbus 5.19.0",
 ]
 
@@ -7477,6 +7482,7 @@ version = "1.0.21"
 dependencies = [
  "flume",
  "futures-util",
+ "js-sys",
  "reqwest",
  "serde",
  "serde_json",
@@ -7485,6 +7491,9 @@ dependencies = [
  "tokio",
  "tokio-tungstenite",
  "wabot-supervisor",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
 ]
 
 [[package]]
@@ -7496,6 +7505,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "thiserror 2.0.20",
+ "web-sys",
 ]
 
 [[package]]

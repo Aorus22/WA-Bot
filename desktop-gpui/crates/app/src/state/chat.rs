@@ -63,7 +63,7 @@ pub const TYPING_TTL: std::time::Duration = std::time::Duration::from_secs(6);
 pub struct TypingEntry {
     pub name: Option<String>,
     pub audio: bool,
-    pub at: std::time::Instant,
+    pub at: crate::runtime::Instant,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -354,7 +354,7 @@ impl ChatStore {
         if composing {
             self.typing.entry(chat_id.to_string()).or_default().insert(
                 sender.to_string(),
-                TypingEntry { name, audio, at: std::time::Instant::now() },
+                TypingEntry { name, audio, at: crate::runtime::Instant::now() },
             );
         } else if let Some(entries) = self.typing.get_mut(chat_id) {
             entries.remove(sender);
@@ -731,7 +731,7 @@ mod tests {
 
         // A renewal that never comes: the entry goes stale.
         store.typing.get_mut("a@s.whatsapp.net").unwrap().values_mut().for_each(|e| {
-            e.at = std::time::Instant::now() - TYPING_TTL - std::time::Duration::from_secs(1);
+            e.at = crate::runtime::Instant::now() - TYPING_TTL - std::time::Duration::from_secs(1);
         });
         assert_eq!(store.typing_label("a@s.whatsapp.net", false), None);
     }

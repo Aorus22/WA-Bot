@@ -58,8 +58,7 @@ impl ChatView {
             let cx_handle = cx.clone();
             async move {
                 let client = HttpClient::new(&base_url);
-                let res = TOKIO_RT
-                    .spawn(async move { client.get_starred(None, Some(STARRED_PAGE), before).await })
+                let res = crate::runtime::spawn(async move { client.get_starred(None, Some(STARRED_PAGE), before).await })
                     .await;
                 let _ = cx_handle.update(|cx: &mut App| {
                     let Some(view) = this.upgrade() else { return };

@@ -5,7 +5,7 @@ use http_client::{
     Url,
 };
 use reqwest::{redirect::Policy, Client};
-use wabot_app::TOKIO_RT;
+use wabot_app::runtime;
 
 pub struct AssetClient {
     agent: HeaderValue,
@@ -48,8 +48,7 @@ impl HttpClient for AssetClient {
             let client = client?;
             let mut bytes = Vec::new();
             body.read_to_end(&mut bytes).await?;
-            TOKIO_RT
-                .spawn(async move {
+            runtime::spawn(async move {
                     let mut request = client
                         .request(parts.method, parts.uri.to_string())
                         .header(reqwest::header::USER_AGENT, agent)

@@ -34,8 +34,7 @@ impl ChatView {
                 let target = chat_id.clone();
                 let url = media_url.clone();
                 let audio = audio_url.clone();
-                let res = TOKIO_RT
-                    .spawn(async move {
+                let res = crate::runtime::spawn(async move {
                         client
                             .send_sticker_with_audio(&target, &url, is_animated, audio.as_deref())
                             .await
@@ -209,8 +208,7 @@ impl ChatView {
         cx.spawn(move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let cx_handle = cx.clone();
             async move {
-                let read = TOKIO_RT
-                    .spawn_blocking(move || std::fs::read(path))
+                let read = crate::runtime::spawn_blocking(move || std::fs::read(path))
                     .await;
                 let _ = cx_handle.update(|cx: &mut App| {
                     if let Some(view) = this.upgrade() {
@@ -275,8 +273,7 @@ impl ChatView {
                 let target = chat_id.clone();
                 let file_for_send = file_name.clone();
                 let media_for_send = media_type.clone();
-                let res = TOKIO_RT
-                    .spawn(async move {
+                let res = crate::runtime::spawn(async move {
                         if media_for_send == "audio" {
                             client
                                 .send_audio(&target, bytes, &file_for_send, false, None, None)
@@ -334,8 +331,8 @@ impl ChatView {
         msg_type: &str,
         media_url: Option<String>,
     ) -> String {
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
+        let now = crate::runtime::SystemTime::now()
+            .duration_since(crate::runtime::UNIX_EPOCH)
             .unwrap_or_default();
         // WhatsApp timestamps are second-aligned; align optimistic messages to
         // whole seconds so a same-second reply never sorts ahead of the send.
@@ -470,8 +467,7 @@ impl ChatView {
             let cx_handle = cx.clone();
             async move {
                 let client = HttpClient::new(&base_url);
-                let res = TOKIO_RT
-                    .spawn(async move {
+                let res = crate::runtime::spawn(async move {
                         client.send_poll(&chat_id, &question, &options, multi_select).await
                     })
                     .await;
@@ -518,8 +514,7 @@ impl ChatView {
             let cx_handle = cx.clone();
             async move {
                 let client = HttpClient::new(&base_url);
-                let res = TOKIO_RT
-                    .spawn(async move {
+                let res = crate::runtime::spawn(async move {
                         client
                             .send_location(&chat_id, latitude, longitude, Some(&name), Some(&address), Some(live))
                             .await
@@ -568,8 +563,7 @@ impl ChatView {
             let cx_handle = cx.clone();
             async move {
                 let client = HttpClient::new(&base_url);
-                let res = TOKIO_RT
-                    .spawn(async move { client.send_contact(&chat_id, &name, &phone, None).await })
+                let res = crate::runtime::spawn(async move { client.send_contact(&chat_id, &name, &phone, None).await })
                     .await;
                 let _ = cx_handle.update(|cx: &mut App| {
                     if let Some(view) = this.upgrade() {
@@ -605,8 +599,7 @@ impl ChatView {
             let cx_handle = cx.clone();
             async move {
                 let client = HttpClient::new(&base_url);
-                let ok = TOKIO_RT
-                    .spawn(async move {
+                let ok = crate::runtime::spawn(async move {
                         match reply_to_id.as_deref() {
                             Some(id) if !id.is_empty() && !id.starts_with("temp-") => {
                                 client.reply_message(&chat_id, id, &text, &[]).await.is_ok()
@@ -648,8 +641,7 @@ impl ChatView {
         cx.spawn(move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let cx_handle = cx.clone();
             async move {
-                let files_res = TOKIO_RT
-                    .spawn_blocking(move || -> std::io::Result<Vec<(String, Vec<u8>, Option<String>)>> {
+                let files_res = crate::runtime::spawn_blocking(move || -> std::io::Result<Vec<(String, Vec<u8>, Option<String>)>> {
                         let mut files = Vec::with_capacity(attachments.len());
                         for att in attachments {
                             let bytes = if let Some(path) = att.path {
@@ -670,8 +662,7 @@ impl ChatView {
                         let client = HttpClient::new(&base_url);
                         let target = chat_id.clone();
                         let cap = caption.clone();
-                        TOKIO_RT
-                            .spawn(async move {
+                        crate::runtime::spawn(async move {
                                 let cap_opt = (!cap.is_empty()).then_some(cap.as_str());
                                 client.send_album(&target, files, cap_opt).await
                             })
@@ -908,8 +899,7 @@ impl ChatView {
             let cx_handle = cx.clone();
             async move {
                 let client = HttpClient::new(&base_url);
-                let res = TOKIO_RT
-                    .spawn(async move {
+                let res = crate::runtime::spawn(async move {
                         let footer_opt = (!footer.is_empty()).then_some(footer.as_str());
                         match action {
                             PendingInteractive::Buttons(btns) => {
@@ -1051,8 +1041,7 @@ impl ChatView {
                 let cx_handle = cx.clone();
                 async move {
                     let client = HttpClient::new(&base_url);
-                    let res = TOKIO_RT
-                        .spawn(async move { client.edit_message(&target_chat, &edit_id, &sent_text).await })
+                    let res = crate::runtime::spawn(async move { client.edit_message(&target_chat, &edit_id, &sent_text).await })
                         .await;
 
                     let _ = cx_handle.update(|cx: &mut App| {
@@ -1086,8 +1075,8 @@ impl ChatView {
         };
         let reply_to_id = self.reply_to.take().map(|m| m.id);
         self.update_compose_placeholder(window, cx);
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
+        let now = crate::runtime::SystemTime::now()
+            .duration_since(crate::runtime::UNIX_EPOCH)
             .unwrap_or_default();
         let now_ms = (now.as_secs() as i64) * 1000;
         let temp_id = format!("temp-{}", now.as_nanos());
@@ -1180,8 +1169,7 @@ impl ChatView {
 
                 let res = if let Some(r_id) = rep_id {
                     let rep_id_clone = r_id.clone();
-                    TOKIO_RT
-                        .spawn(async move {
+                    crate::runtime::spawn(async move {
                             client.reply_message(&c_target, &rep_id_clone, &s_text, &sent_mentions).await
                                 .map(|_| wabot_backend_client::dto::IdResult {
                                     status: "success".to_string(),
@@ -1190,8 +1178,7 @@ impl ChatView {
                         })
                         .await
                 } else {
-                    TOKIO_RT
-                        .spawn(async move {
+                    crate::runtime::spawn(async move {
                             client.send_message_with_preview(&c_target, &s_text, &sent_mentions, no_link_preview).await
                         })
                         .await
@@ -1294,8 +1281,8 @@ fn write_local_preview(file_name: &str, bytes: &[u8]) -> Option<String> {
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
         .collect();
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+    let nanos = crate::runtime::SystemTime::now()
+        .duration_since(crate::runtime::UNIX_EPOCH)
         .unwrap_or_default()
         .as_nanos();
     let path = dir.join(format!("{nanos}-{stem}.{ext}"));
