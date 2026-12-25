@@ -55,10 +55,10 @@ cpal = "=0.15.3"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = "=0.2.128"
-wasm-bindgen-futures = "0.4"
-js-sys = "0.3"
-web-sys = { version = "0.3", features = ["Window"] }
-web-time = "1.1"
+wasm-bindgen-futures = "=0.4.78"
+js-sys = "=0.3.105"
+web-sys = { version = "=0.3.105", features = ["Window"] }
+web-time = "=1.1.0"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 arboard = { workspace = true }
