@@ -447,16 +447,26 @@ impl SurfaceTokens {
         let rim = ink.opacity(if dark { 0.14 } else { 0.11 });
         let hover = ink.opacity(if dark { 0.09 } else { 0.06 });
         let selected = tokens.primary.opacity(if dark { 0.26 } else { 0.16 });
+        let card = opaque(self.view).mix_oklab(ink, if dark { 0.92 } else { 0.98 }).opacity(0.86);
         self.window_fill = opaque(base);
         self.window_fill_backdrop = self.window_fill;
+        self.view = opaque(base);
+        self.view_backdrop = self.view;
         self.page_background = clear;
+        self.status_view_background = clear;
         self.chat_view = self.dialog;
         self.conversation_background = self.dialog;
         self.composer_background = clear;
         self.titlebar_background = ink.opacity(0.035);
+        self.headerbar = ink.opacity(0.035);
         self.chat_header = self.titlebar_background;
         self.titlebar_backdrop = clear;
+        self.headerbar_backdrop = clear;
         self.chat_header_backdrop = clear;
+        self.sidebar = ink.opacity(0.045);
+        self.sidebar_backdrop = ink.opacity(0.025);
+        self.secondary_sidebar = ink.opacity(0.06);
+        self.secondary_sidebar_backdrop = ink.opacity(0.04);
         self.chat_sidebar_background = ink.opacity(0.045);
         self.chat_sidebar_backdrop = ink.opacity(0.025);
         self.navigation_sidebar_background = base.opacity(0.32);
@@ -466,7 +476,7 @@ impl SurfaceTokens {
         self.titlebar_border = rim;
         self.chat_sidebar_border = rim;
         self.navigation_sidebar_border = rim;
-        self.card = opaque(self.view).mix_oklab(ink, if dark { 0.92 } else { 0.98 }).opacity(0.86);
+        self.card = card;
         self.card_stroke = rim;
         self.control_fill = ink.opacity(0.08);
         self.control_stroke = rim;
@@ -480,6 +490,13 @@ impl SurfaceTokens {
         self.chat_list_hover = hover;
         self.chat_list_selected = selected;
         self.chat_list_selected_hover = self.navigation_selected_hover;
+        self.selected_call_row = selected;
+        self.selected_call_row_hover = self.navigation_selected_hover;
+        self.call_row_hover = hover;
+        self.archived_row_hover = hover;
+        self.dialog_row_hover = hover;
+        self.menu_hover = hover;
+        self.menu_item_hover = hover;
         self.chat_header_hover = hover;
         self.composer_action_hover = hover;
         self.composer_action_active = selected;
@@ -660,6 +677,12 @@ mod tests {
                 assert_eq!(surface.window_fill_backdrop.a, 1.);
             }
             assert_eq!(glass.page_background.a, 0.);
+            assert_eq!(glass.status_view_background.a, 0.);
+            assert_eq!(glass.sidebar, glass.chat_sidebar_background);
+            assert_eq!(glass.sidebar_backdrop, glass.chat_sidebar_backdrop);
+            assert!(glass.secondary_sidebar.a < 0.2);
+            assert!(glass.headerbar.a < 0.2);
+            assert_eq!(glass.view, glass.window_fill);
             assert_eq!(glass.conversation_background.a, 1.);
             assert!(glass.card.a > 0.75 && glass.card.a < 1.);
             for surface in [glass.popover, glass.dialog, glass.menu_surface] {

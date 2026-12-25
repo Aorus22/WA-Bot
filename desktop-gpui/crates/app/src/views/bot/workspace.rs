@@ -10,8 +10,10 @@ use wabot_backend_client::client::HttpClient;
 use crate::components::toast;
 use crate::components::ui::{h_flex, v_flex, Scrollbar};
 use crate::icons::*;
+use crate::theme::design_system::DesignSystemExt;
 use crate::theme::manager::AppThemeExt;
 use crate::theme::shape::ShapeExt;
+use crate::theme::surface::SurfaceExt;
 
 use super::helpers::{
     api_base_url, compute_line_diff, extract_lua_code, format_hm_now, split_ai_markdown,
@@ -344,6 +346,16 @@ pub fn render_workspace<V: 'static>(
     get_ws(view).ensure_inputs(window, cx, get_ws);
 
     let theme = *cx.app_theme();
+    let shape = cx.shape();
+    let surface = cx.surface();
+    let chrome = cx.design_system().chrome;
+    let island_radius = if chrome.floating_panels { chrome.rail_radius } else { shape.radius_card };
+    let island_bg = if window.is_window_active() {
+        surface.chat_sidebar_background
+    } else {
+        surface.chat_sidebar_backdrop
+    };
+    let island_border = surface.chat_sidebar_border;
     let ws = get_ws(view);
     let is_left_open = ws.is_left_open;
     let is_right_open = ws.is_right_open;
@@ -380,15 +392,27 @@ pub fn render_workspace<V: 'static>(
 
     // ─── Top Bar (integrated into title bar area) ───
     let controls_room = crate::components::titlebar::controls_room(cx);
-    let top_bar = h_flex()
-        .h(px(cx.shape().header_height))
+    let top_bar_inner = h_flex()
+        .h(px(shape.header_height))
         .w_full()
         .flex_shrink_0()
         .pl_2p5()
         .pr(px(controls_room + 12.0))
-        .border_b_1()
-        .border_color(theme.border)
-        .bg(theme.background)
+        .when(!chrome.floating_panels, |bar| {
+            bar.border_b_1()
+                .border_color(surface.titlebar_border)
+                .bg(surface.titlebar_background)
+        })
+        .when(chrome.floating_panels, |bar| {
+            bar.h(px(46.))
+                .pl(px(10.))
+                .pr(px(controls_room + 4.))
+                .rounded(px(chrome.rail_radius))
+                .border_1()
+                .border_color(surface.border)
+                .bg(surface.glass(surface.control_fill))
+                .shadow(vec![surface.sidebar_rim()])
+        })
         .items_center()
         .gap_3()
         .child(
@@ -522,6 +546,17 @@ pub fn render_workspace<V: 'static>(
                         })),
                 ),
         );
+    let top_bar = if chrome.floating_panels {
+        div()
+            .w_full()
+            .flex_shrink_0()
+            .pt(px(8.))
+            .px(px(8.))
+            .child(top_bar_inner)
+            .into_any_element()
+    } else {
+        top_bar_inner.into_any_element()
+    };
 
     // ─── Center Island: Code Editor ───
     let center_island = v_flex()
@@ -529,9 +564,10 @@ pub fn render_workspace<V: 'static>(
         .min_w_0()
         .h_full()
         .min_h_0()
-        .rounded_xl()
+        .rounded(px(island_radius))
         .border_1()
-        .border_color(theme.border.opacity(0.6))
+        .border_color(island_border)
+        .when(chrome.floating_panels, |el| el.shadow(vec![surface.sidebar_rim()]))
         .bg(editor_bg)
         .overflow_hidden()
         // VS Code Editor Tab Strip
@@ -752,7 +788,7 @@ pub fn render_workspace<V: 'static>(
         .min_h_0()
         .w_full()
         .overflow_hidden()
-        .bg(theme.background)
+        .when(!chrome.floating_panels, |el| el.bg(theme.background))
         .child(
             div()
                 .flex_1()
@@ -1044,7 +1080,7 @@ pub fn render_workspace<V: 'static>(
                 .p_3()
                 .pt_2()
                 .flex_shrink_0()
-                .bg(theme.background)
+                .when(!chrome.floating_panels, |el| el.bg(theme.background))
                 .child(
                     v_flex()
                         .rounded_2xl()
@@ -1134,7 +1170,7 @@ pub fn render_workspace<V: 'static>(
         .min_h_0()
         .w_full()
         .overflow_hidden()
-        .bg(theme.background)
+        .when(!chrome.floating_panels, |el| el.bg(theme.background))
         .child(
             v_flex()
                 .flex_shrink_0()
@@ -1230,10 +1266,11 @@ pub fn render_workspace<V: 'static>(
         .flex_shrink_0()
         .h_full()
         .min_h_0()
-        .bg(theme.background)
-        .rounded_xl()
+        .bg(island_bg)
+        .rounded(px(island_radius))
         .border_1()
-        .border_color(theme.border.opacity(0.6))
+        .border_color(island_border)
+        .when(chrome.floating_panels, |el| el.shadow(vec![surface.sidebar_rim()]))
         .overflow_hidden()
         .child(
             // Modern Rounded-Top Tab Header
@@ -1242,8 +1279,8 @@ pub fn render_workspace<V: 'static>(
                 .px_2()
                 .pt_1p5()
                 .border_b_1()
-                .border_color(theme.border.opacity(0.6))
-                .bg(theme.muted.opacity(0.3))
+                .border_color(island_border)
+                .bg(if chrome.floating_panels { surface.control_fill } else { theme.muted.opacity(0.3) })
                 .items_end()
                 .justify_between()
                 .flex_shrink_0()
@@ -1265,10 +1302,14 @@ pub fn render_workspace<V: 'static>(
                                 .text_xs()
                                 .font_weight(FontWeight::MEDIUM)
                                 .when(right_tab == RightSidebarTab::Ai, |s| {
-                                    s.bg(theme.background)
-                                        .text_color(theme.foreground)
-                                        .border_color(theme.border.opacity(0.6))
-                                        .border_b_0()
+                                    s.bg(if chrome.floating_panels {
+                                        surface.control_fill_hover
+                                    } else {
+                                        theme.background
+                                    })
+                                    .text_color(theme.foreground)
+                                    .border_color(island_border)
+                                    .border_b_0()
                                 })
                                 .when(right_tab != RightSidebarTab::Ai, |s| {
                                     s.border_color(gpui::transparent_black())
@@ -1295,10 +1336,14 @@ pub fn render_workspace<V: 'static>(
                                 .text_xs()
                                 .font_weight(FontWeight::MEDIUM)
                                 .when(right_tab == RightSidebarTab::Debug, |s| {
-                                    s.bg(theme.background)
-                                        .text_color(theme.foreground)
-                                        .border_color(theme.border.opacity(0.6))
-                                        .border_b_0()
+                                    s.bg(if chrome.floating_panels {
+                                        surface.control_fill_hover
+                                    } else {
+                                        theme.background
+                                    })
+                                    .text_color(theme.foreground)
+                                    .border_color(island_border)
+                                    .border_b_0()
                                 })
                                 .when(right_tab != RightSidebarTab::Debug, |s| {
                                     s.border_color(gpui::transparent_black())
@@ -1389,7 +1434,7 @@ pub fn render_workspace<V: 'static>(
         .id("script-editor-workspace")
         .size_full()
         .min_h_0()
-        .bg(theme.background)
+        .bg(surface.page_background)
         .overflow_hidden()
         .on_key_down(cx.listener(move |view, event: &KeyDownEvent, window, cx| {
             if (event.keystroke.modifiers.control || event.keystroke.modifiers.platform)
@@ -1428,7 +1473,7 @@ pub fn render_workspace<V: 'static>(
                 .min_h_0()
                 .w_full()
                 .p_2()
-                .bg(theme.muted.opacity(0.3))
+                .when(!chrome.floating_panels, |el| el.bg(theme.muted.opacity(0.3)))
                 .overflow_hidden()
                 // Left Island: Config Form
                 .when(is_left_open, |el| {
@@ -1438,10 +1483,11 @@ pub fn render_workspace<V: 'static>(
                             .flex_shrink_0()
                             .h_full()
                             .min_h_0()
-                            .bg(theme.background)
-                            .rounded_xl()
+                            .bg(island_bg)
+                            .rounded(px(island_radius))
                             .border_1()
-                            .border_color(theme.border.opacity(0.6))
+                            .border_color(island_border)
+                            .when(chrome.floating_panels, |el| el.shadow(vec![surface.sidebar_rim()]))
                             .overflow_hidden()
                             .relative()
                             .child(

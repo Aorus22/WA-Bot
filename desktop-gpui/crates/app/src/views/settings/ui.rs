@@ -216,13 +216,7 @@ impl Render for SettingsView {
             .id("settings-root")
             .relative()
             .size_full()
-            .bg(if tahoe_style {
-                cx.surface().page_background
-            } else if cx.shape().adwaita {
-                cx.surface().view
-            } else {
-                window_material::glass_fill(theme.background, window_transparency)
-            })
+            .bg(cx.surface().page_background)
             .when(framed, |s| s.rounded_br(px(window_material::corner_radius(cx))))
             .child(
                 div()
@@ -234,13 +228,7 @@ impl Render for SettingsView {
             .size_full()
             .overflow_y_scroll()
             .track_scroll(&self.settings_scroll_handle)
-            .bg(if tahoe_style {
-                cx.surface().page_background
-            } else if cx.shape().adwaita {
-                cx.surface().view
-            } else {
-                window_material::glass_fill(theme.background, window_transparency)
-            })
+            .bg(cx.surface().page_background)
             .when(framed, |s| s.rounded_br(px(window_material::corner_radius(cx))))
             .pt(px(40.0))
             .pb(px(60.0))

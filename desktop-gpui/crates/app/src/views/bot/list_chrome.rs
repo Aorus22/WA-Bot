@@ -15,6 +15,7 @@ use crate::components::overlay;
 use crate::components::titlebar::{controls_room, drag_area};
 use crate::components::ui::{h_flex, v_flex, Scrollbar, Switch};
 use crate::icons::*;
+use crate::theme::design_system::DesignSystemExt;
 use crate::theme::manager::AppThemeExt;
 use crate::theme::shape::ShapeExt;
 use crate::theme::surface::SurfaceExt;
@@ -50,21 +51,34 @@ pub fn render_adw_header_bar(
     let theme = *cx.app_theme();
     let surface = cx.surface();
     let shape = cx.shape();
+    let chrome = cx.design_system().chrome;
     let right_room = controls_room(cx);
 
     let new_btn_id = SharedString::from(format!("{}-adw-new", props.id_prefix));
     let search_btn_id = SharedString::from(format!("{}-adw-search-toggle", props.id_prefix));
     let menu_btn_id = SharedString::from(format!("{}-adw-overflow-btn", props.id_prefix));
 
-    h_flex()
+    let bar = h_flex()
         .h(px(shape.header_height))
         .w_full()
         .flex_shrink_0()
         .pl_3()
         .pr(px(right_room + 10.0))
-        .border_b_1()
-        .border_color(surface.titlebar_border)
-        .bg(surface.headerbar)
+        .when(!chrome.floating_panels, |bar| {
+            bar.border_b_1()
+                .border_color(surface.titlebar_border)
+                .bg(surface.titlebar_background)
+        })
+        .when(chrome.floating_panels, |bar| {
+            bar.h(px(46.))
+                .pl(px(10.))
+                .pr(px(right_room + 4.))
+                .rounded(px(chrome.rail_radius))
+                .border_1()
+                .border_color(surface.border)
+                .bg(surface.glass(surface.control_fill))
+                .shadow(vec![surface.sidebar_rim()])
+        })
         .items_center()
         .gap_2()
         // Left: Primary "+ New ..." button
@@ -191,8 +205,20 @@ pub fn render_adw_header_bar(
                             on_toggle_menu(ev.position, window, cx);
                         }),
                 ),
-        )
-        .into_any_element()
+        );
+
+    if chrome.floating_panels {
+        div()
+            .w_full()
+            .flex_shrink_0()
+            .pt(px(8.))
+            .px(px(8.))
+            .pb(px(4.))
+            .child(bar)
+            .into_any_element()
+    } else {
+        bar.into_any_element()
+    }
 }
 
 /// Render the collapsible Adwaita Search Bar below the HeaderBar.
@@ -207,6 +233,7 @@ pub fn render_adw_search_bar(
     let theme = *cx.app_theme();
     let surface = cx.surface();
     let shape = cx.shape();
+    let chrome = cx.design_system().chrome;
 
     let clear_id = SharedString::from(format!("{}-adw-search-clear", id_prefix));
     let close_id = SharedString::from(format!("{}-adw-search-close", id_prefix));
@@ -214,9 +241,11 @@ pub fn render_adw_search_bar(
     div()
         .w_full()
         .flex_shrink_0()
-        .border_b_1()
-        .border_color(surface.border.opacity(0.8))
-        .bg(surface.headerbar)
+        .when(!chrome.floating_panels, |bar| {
+            bar.border_b_1()
+                .border_color(surface.border.opacity(0.8))
+                .bg(surface.headerbar)
+        })
         .child(
             h_flex()
                 .w_full()
@@ -234,10 +263,15 @@ pub fn render_adw_search_bar(
                         .px_2p5()
                         .gap_2()
                         .items_center()
-                        .rounded(px(shape.radius_button))
+                        .rounded(px(shape.radius_field))
                         .border_1()
-                        .border_color(surface.border)
-                        .bg(surface.card)
+                        .border_color(if chrome.glass_search_field { surface.control_stroke } else { surface.border })
+                        .bg(if chrome.glass_search_field {
+                            surface.glass(surface.control_fill)
+                        } else {
+                            surface.card.into()
+                        })
+                        .when(chrome.glass_search_field, |el| el.shadow(vec![surface.sidebar_rim()]))
                         .child(
                             svg()
                                 .data(SEARCH_SVG)
@@ -489,13 +523,16 @@ fn render_boxed_group(
 ) -> AnyElement {
     let theme = *cx.app_theme();
     let surface = cx.surface();
+    let shape = cx.shape();
+    let chrome = cx.design_system().chrome;
 
     let mut card = v_flex()
         .w_full()
-        .rounded_xl()
+        .rounded(px(shape.radius_group))
         .border_1()
-        .border_color(surface.border)
-        .bg(surface.card)
+        .border_color(if chrome.card_uses_card_stroke { surface.card_stroke } else { surface.border })
+        .bg(surface.glass(surface.card))
+        .when(chrome.floating_panels, |el| el.shadow(vec![surface.sidebar_rim()]))
         .overflow_hidden();
 
     for (idx, row) in rows.into_iter().enumerate() {

@@ -11,6 +11,7 @@ use crate::components::ui::{
 use crate::components::toast;
 use crate::icons::*;
 use crate::state::auth::AuthState;
+use crate::theme::design_system::DesignSystemExt;
 use crate::theme::manager::AppThemeExt;
 use crate::theme::shape::ShapeExt;
 use crate::theme::surface::SurfaceExt;
@@ -458,14 +459,16 @@ impl Render for ChannelsView {
         let theme = cx.app_theme();
         let shape = cx.shape();
         let surface = cx.surface();
+        let design = cx.design_system();
+        let chrome = design.chrome;
         let framed = !crate::popover::is_popover(cx)
             && window_material::is_framed_window(window);
-        let border_color = theme.border;
-        let sidebar_border = surface.sidebar_border;
+        let border_color = surface.border;
+        let sidebar_border = surface.chat_sidebar_border;
         let sidebar_bg = if window.is_window_active() {
-            surface.sidebar
+            surface.chat_sidebar_background
         } else {
-            surface.sidebar_backdrop
+            surface.chat_sidebar_backdrop
         };
         let text_color = theme.foreground;
         let muted_text = theme.muted_foreground;
@@ -492,21 +495,36 @@ impl Render for ChannelsView {
                     .w(px(340.0))
                     .h_full()
                     .flex_shrink_0()
-                    .border_r_1()
-                    .border_color(sidebar_border)
-                    .when(shape.styled, |s| s.bg(sidebar_bg))
+                    .when(chrome.floating_panels, |slot| slot.py(px(8.)).pr(px(8.)))
+                    .child(
+                        v_flex()
+                            .size_full()
+                            .min_h_0()
+                            .border_r_1()
+                            .border_color(sidebar_border)
+                            .bg(sidebar_bg)
+                            .when(chrome.floating_panels, |panel| {
+                                panel
+                                    .rounded(px(chrome.rail_radius))
+                                    .border_1()
+                                    .overflow_hidden()
+                                    .shadow(vec![surface.sidebar_rim()])
+                            })
                     // Header
                     .child(
                         h_flex()
                             .h(px(shape.header_height))
                             .flex_shrink_0()
                             .px_5()
+                            .when(chrome.compact_sidebar_header, |header| header.px(px(12.)))
                             .items_center()
-                            .border_b_1()
-                            .border_color(border_color)
+                            .when(!chrome.floating_panels, |header| {
+                                header.border_b_1().border_color(border_color)
+                            })
                             .child(
                                 div()
                                     .text_2xl()
+                                    .when(chrome.compact_sidebar_header, |label| label.text_size(px(21.)))
                                     .font_weight(FontWeight::BOLD)
                                     .text_color(text_color)
                                     .child("Channels"),
@@ -522,7 +540,7 @@ impl Render for ChannelsView {
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .hover(|s| s.bg(theme.muted.opacity(0.5)))
+                                    .hover(|s| s.bg(surface.row_hover))
                                     .child(svg().data(PLUS_SVG).size(px(20.0)).text_color(text_color))
                                     .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| {
                                         this.is_discover_open = true;
@@ -541,6 +559,7 @@ impl Render for ChannelsView {
                             .overflow_y_scroll()
                             .px_3()
                             .py_3()
+                            .when(chrome.compact_sidebar_header, |list| list.px_2().py_2())
                             .gap_1()
                             .children(if self.is_loading && self.channels.is_empty() {
                                 Some(
@@ -575,25 +594,33 @@ impl Render for ChannelsView {
                                     &base_url,
                                 );
                                 let jid_clone = channel.jid.clone();
+                                let (selected_bg, stroke, selected_hover) = if design.chat.row_selection_uses_rim {
+                                    surface.sidebar_selection()
+                                } else {
+                                    (surface.chat_list_selected, surface.card_stroke, surface.chat_list_selected_hover)
+                                };
 
                                 h_flex()
                                     .id(SharedString::from(format!("ch-item-{}", channel.jid)))
                                     .w_full()
                                     .p_3()
-                                    .rounded_xl()
+                                    .rounded(px(design.chat.row_radius))
                                     .items_center()
                                     .gap_3()
                                     .cursor_pointer()
-                                    .bg(if is_active {
-                                        theme.primary.opacity(0.14)
-                                    } else {
-                                        rgba(0x00000000).into()
+                                    .when(is_active, |row| {
+                                        row.bg(selected_bg)
+                                            .when(design.chat.row_selection_uses_rim, |row| {
+                                                row.border_1()
+                                                    .border_color(stroke)
+                                                    .shadow(vec![surface.sidebar_rim()])
+                                            })
                                     })
-                                    .hover(|s| {
+                                    .hover(move |s| {
                                         if is_active {
-                                            s.bg(theme.primary.opacity(0.2))
+                                            s.bg(selected_hover)
                                         } else {
-                                            s.bg(theme.muted.opacity(0.4))
+                                            s.bg(surface.row_hover)
                                         }
                                     })
                                     .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
@@ -686,11 +713,11 @@ impl Render for ChannelsView {
                                         h_flex()
                                             .w_full()
                                             .p_3()
-                                            .rounded_xl()
+                                            .rounded(px(design.chat.row_radius))
                                             .items_center()
                                             .gap_3()
                                             .cursor_pointer()
-                                            .hover(|s| s.bg(theme.muted.opacity(0.4)))
+                                            .hover(|s| s.bg(surface.row_hover))
                                             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| {
                                                 this.is_discover_open = true;
                                                 if let Some(field) = this.discover_field.clone() {
@@ -735,6 +762,7 @@ impl Render for ChannelsView {
                                     ),
                             ),
                     ),
+                    ),
             )
             // --- Right Channel Conversation Pane ---
             .child(
@@ -762,7 +790,21 @@ impl Render for ChannelsView {
                                         .pl_4()
                                         .pr(px(crate::components::titlebar::controls_room(cx) + 12.0))
                                         .items_center()
-                                        .border_b_1()
+                                        .when(!chrome.floating_panels, |bar| {
+                                            bar.border_b_1().bg(surface.headerbar)
+                                        })
+                                        .when(chrome.floating_panels, |bar| {
+                                            bar.mt(px(8.))
+                                                .mr(px(8.))
+                                                .mb(px(6.))
+                                                .h(px(46.))
+                                                .pl(px(12.))
+                                                .pr(px(crate::components::titlebar::controls_room(cx) + 4.))
+                                                .rounded(px(chrome.rail_radius))
+                                                .border_1()
+                                                .bg(surface.glass(surface.control_fill))
+                                                .shadow(vec![surface.sidebar_rim()])
+                                        })
                                         .border_color(border_color)
                                         .child(
                                             h_flex()

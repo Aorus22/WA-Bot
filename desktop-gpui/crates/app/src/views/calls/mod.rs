@@ -13,6 +13,7 @@ use crate::router::{AppRoute, Router};
 use crate::state::auth::AuthState;
 use crate::state::call::CallManager;
 use crate::views::chat::render_avatar;
+use crate::theme::design_system::DesignSystemExt;
 use crate::theme::manager::AppThemeExt;
 use crate::theme::shape::ShapeExt;
 use crate::theme::surface::SurfaceExt;
@@ -341,18 +342,24 @@ impl Render for CallsView {
         let theme = cx.app_theme();
         let shape = cx.shape();
         let surface = cx.surface();
+        let design = cx.design_system();
+        let chrome = design.chrome;
         let framed = !crate::popover::is_popover(cx)
             && window_material::is_framed_window(window);
-        let border_color = theme.border;
-        let sidebar_border = surface.sidebar_border;
+        let border_color = surface.border;
+        let sidebar_border = surface.chat_sidebar_border;
         let sidebar_bg = if window.is_window_active() {
-            surface.sidebar
+            surface.chat_sidebar_background
         } else {
-            surface.sidebar_backdrop
+            surface.chat_sidebar_backdrop
         };
         let text_color = theme.foreground;
         let muted_text = theme.muted_foreground;
-        let bg_color = theme.background;
+        let badge_border_bg = if chrome.floating_panels {
+            surface.window_fill
+        } else {
+            theme.background
+        };
         let card_bg = surface.card;
 
         // Filter and search visible logs
@@ -404,17 +411,33 @@ impl Render for CallsView {
                     .w(px(360.0))
                     .h_full()
                     .flex_shrink_0()
-                    .border_r_1()
-                    .border_color(sidebar_border)
-                    .when(shape.styled, |s| s.bg(sidebar_bg))
+                    .when(chrome.floating_panels, |slot| slot.py(px(8.)).pr(px(8.)))
+                    .child(
+                        v_flex()
+                            .size_full()
+                            .min_h_0()
+                            .border_r_1()
+                            .border_color(sidebar_border)
+                            .bg(sidebar_bg)
+                            .when(chrome.floating_panels, |panel| {
+                                panel
+                                    .rounded(px(chrome.rail_radius))
+                                    .border_1()
+                                    .overflow_hidden()
+                                    .shadow(vec![surface.sidebar_rim()])
+                            })
                     // Sidebar Header
                     .child(
                         v_flex()
                             .px_5()
                             .pb_4()
                             .gap_3()
-                            .border_b_1()
-                            .border_color(border_color)
+                            .when(chrome.compact_sidebar_header, |header| {
+                                header.px(px(12.)).pb(px(8.)).gap(px(8.))
+                            })
+                            .when(!chrome.floating_panels, |header| {
+                                header.border_b_1().border_color(border_color)
+                            })
                             // Top Row: Title, Count, Refresh
                             .child(
                                 h_flex()
@@ -427,6 +450,7 @@ impl Render for CallsView {
                                             .child(
                                                 div()
                                                     .text_2xl()
+                                                    .when(chrome.compact_sidebar_header, |label| label.text_size(px(21.)))
                                                     .font_weight(FontWeight::BOLD)
                                                     .text_color(text_color)
                                                     .child("Calls"),
@@ -445,7 +469,18 @@ impl Render for CallsView {
                                     ),
                             )
                             // Search Field
-                            .children(self.search_field.as_ref().map(|field| field.element(&theme, cx.shape(), Some(SEARCH_SVG))))
+                            .children(self.search_field.as_ref().map(|field| {
+                                field
+                                    .element(&theme, cx.shape(), Some(SEARCH_SVG))
+                                    .when(chrome.glass_search_field, |search| {
+                                        search
+                                            .rounded(px(18.))
+                                            .border_1()
+                                            .border_color(surface.control_stroke)
+                                            .bg(surface.glass(surface.control_fill))
+                                            .shadow(vec![surface.sidebar_rim()])
+                                    })
+                            }))
                             // Filter Chips Row
                             .child(
                                 h_flex()
@@ -466,22 +501,18 @@ impl Render for CallsView {
                                             .rounded(px(shape.radius_button))
                                             .text_xs()
                                             .font_weight(FontWeight::SEMIBOLD)
-                                            .bg(if is_active {
-                                                theme.primary
-                                            } else {
-                                                theme.muted.opacity(0.5)
+                                            .when(!is_active && chrome.glass_search_field, |chip| {
+                                                chip.border_1()
+                                                    .border_color(surface.control_stroke)
+                                                    .bg(surface.control_fill)
                                             })
-                                            .text_color(if is_active {
-                                                theme.primary_foreground
-                                            } else {
-                                                muted_text
+                                            .when(is_active, |chip| {
+                                                chip.bg(theme.primary).text_color(theme.primary_foreground)
                                             })
-                                            .hover(|s| {
-                                                if !is_active {
-                                                    s.bg(theme.muted.opacity(0.8)).text_color(text_color)
-                                                } else {
-                                                    s
-                                                }
+                                            .when(!is_active, |chip| {
+                                                chip.when(!chrome.glass_search_field, |c| c.bg(theme.muted.opacity(0.5)))
+                                                    .text_color(muted_text)
+                                                    .hover(|s| s.bg(surface.control_hover).text_color(text_color))
                                             })
                                             .child(f.label())
                                             .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
@@ -616,7 +647,7 @@ impl Render for CallsView {
                                                             .size(px(18.0))
                                                             .rounded_full()
                                                             .border_2()
-                                                            .border_color(bg_color)
+                                                            .border_color(badge_border_bg)
                                                             .bg(if missed {
                                                                 theme.destructive.opacity(0.9)
                                                             } else {
@@ -737,6 +768,7 @@ impl Render for CallsView {
                                 None
                             }),
                     ),
+                    ),
             )
             // --- Right Main Detail Pane ---
             .child(
@@ -790,10 +822,11 @@ impl Render for CallsView {
                                     v_flex()
                                         .items_center()
                                         .p_6()
-                                        .rounded_2xl()
-                                        .bg(card_bg)
+                                        .rounded(px(shape.radius_card))
+                                        .bg(surface.glass(card_bg))
                                         .border_1()
-                                        .border_color(border_color)
+                                        .border_color(if chrome.card_uses_card_stroke { surface.card_stroke } else { border_color })
+                                        .when(chrome.floating_panels, |el| el.shadow(vec![surface.sidebar_rim()]))
                                         .gap_3()
                                         // Large Hero Avatar
                                         .child(
@@ -869,10 +902,11 @@ impl Render for CallsView {
                                 .child(
                                     v_flex()
                                         .p_4()
-                                        .rounded_2xl()
-                                        .bg(card_bg)
+                                        .rounded(px(shape.radius_card))
+                                        .bg(surface.glass(card_bg))
                                         .border_1()
-                                        .border_color(border_color)
+                                        .border_color(if chrome.card_uses_card_stroke { surface.card_stroke } else { border_color })
+                                        .when(chrome.floating_panels, |el| el.shadow(vec![surface.sidebar_rim()]))
                                         .gap_3()
                                         .child(Self::detail_row("Status", status_label(&log.status), text_color, muted_text))
                                         .child(Self::detail_row("Direction", direction_label(&log.direction), text_color, muted_text))

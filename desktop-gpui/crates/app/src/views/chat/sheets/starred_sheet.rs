@@ -135,9 +135,16 @@ impl ChatView {
                     .h(px(shape.header_height))
                     .pl_4()
                     .pr(px(crate::components::titlebar::controls_room(cx) + 8.0))
-                    .border_b_1()
+                    .when(!cx.design_system().chrome.floating_panels, |bar| bar.border_b_1())
+                    .when(cx.design_system().chrome.floating_panels, |bar| {
+                        let inset = cx.design_system().chrome.sheet_inset;
+                        bar.mx(px(inset)).mt(px(8.)).mb(px(6.)).h(px(46.))
+                            .pl(px(12.)).rounded(px(cx.design_system().chrome.rail_radius)).border_1()
+                            .shadow(vec![surface.sidebar_rim()])
+                    })
                     .border_color(sheet_border)
                     .bg(header_bg)
+                    .when(cx.design_system().chrome.floating_panels, |bar| bar.bg(surface.glass(surface.control_fill)))
                     .justify_between()
                     .items_center()
                     .child(

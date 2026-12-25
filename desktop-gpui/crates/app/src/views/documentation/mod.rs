@@ -9,6 +9,7 @@ use crate::components::toast;
 use crate::components::ui::{h_flex, v_flex, Scrollbar};
 use crate::icons::*;
 use crate::router::{AppRoute, Router};
+use crate::theme::design_system::DesignSystemExt;
 use crate::theme::manager::AppThemeExt;
 use crate::theme::shape::ShapeExt;
 use crate::theme::surface::SurfaceExt;
@@ -179,10 +180,18 @@ impl DocumentationView {
 }
 
 impl Render for DocumentationView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = *cx.app_theme();
         let shape = cx.shape();
         let surface = cx.surface();
+        let design = cx.design_system();
+        let chrome = design.chrome;
+        let sidebar_bg = if window.is_window_active() {
+            surface.chat_sidebar_background
+        } else {
+            surface.chat_sidebar_backdrop
+        };
+        let sidebar_border = surface.chat_sidebar_border;
         let header_height = px(shape.header_height);
         let controls_room = crate::components::titlebar::controls_room(cx);
         let has_intro = !self.intro.is_empty();
@@ -208,18 +217,31 @@ impl Render for DocumentationView {
                     .w(px(256.0))
                     .h_full()
                     .flex_shrink_0()
-                    .border_r_1()
-                    .border_color(theme.border)
-                    .bg(surface.card)
-                    .overflow_hidden()
+                    .when(chrome.floating_panels, |slot| slot.py(px(8.)).pr(px(8.)))
+                    .child(
+                        v_flex()
+                            .size_full()
+                            .min_h_0()
+                            .border_r_1()
+                            .border_color(sidebar_border)
+                            .bg(sidebar_bg)
+                            .when(chrome.floating_panels, |panel| {
+                                panel
+                                    .rounded(px(chrome.rail_radius))
+                                    .border_1()
+                                    .overflow_hidden()
+                                    .shadow(vec![surface.sidebar_rim()])
+                            })
                     .child(
                         h_flex()
                             .h(header_height)
                             .flex_shrink_0()
                             .px_4()
+                            .when(chrome.compact_sidebar_header, |header| header.px(px(12.)))
                             .items_center()
-                            .border_b_1()
-                            .border_color(theme.border)
+                            .when(!chrome.floating_panels, |header| {
+                                header.border_b_1().border_color(sidebar_border)
+                            })
                             .child(
                                 h_flex()
                                     .items_center()
@@ -299,16 +321,26 @@ impl Render for DocumentationView {
                                                         .py_2()
                                                         .gap_2()
                                                         .items_center()
-                                                        .rounded(px(7.0))
+                                                        .rounded(px(design.chat.row_radius))
                                                         .when(active, |s| {
-                                                            s.bg(theme.primary.opacity(0.12))
-                                                                .text_color(theme.primary)
-                                                                .font_weight(FontWeight::MEDIUM)
+                                                            if design.chat.row_selection_uses_rim {
+                                                                let (sel_bg, stroke, _) = surface.sidebar_selection();
+                                                                s.bg(sel_bg)
+                                                                    .border_1()
+                                                                    .border_color(stroke)
+                                                                    .shadow(vec![surface.sidebar_rim()])
+                                                                    .text_color(theme.primary)
+                                                                    .font_weight(FontWeight::MEDIUM)
+                                                            } else {
+                                                                s.bg(theme.primary.opacity(0.12))
+                                                                    .text_color(theme.primary)
+                                                                    .font_weight(FontWeight::MEDIUM)
+                                                            }
                                                         })
                                                         .when(!active, |s| {
                                                             s.text_color(theme.muted_foreground)
                                                                 .hover(|h| {
-                                                                    h.bg(theme.muted.opacity(0.5))
+                                                                    h.bg(surface.row_hover)
                                                                         .text_color(
                                                                             theme.foreground,
                                                                         )
@@ -346,6 +378,7 @@ impl Render for DocumentationView {
                             )
                             .child(Scrollbar::vertical(&self.toc_scroll)),
                     ),
+                    ),
             )
             // Right Markdown Content
             .child(
@@ -363,9 +396,24 @@ impl Render for DocumentationView {
                             .pl_6()
                             .pr(px(controls_room + 12.0))
                             .items_center()
-                            .border_b_1()
-                            .border_color(theme.border)
-                            .bg(surface.page_background)
+                            .when(!chrome.floating_panels, |bar| {
+                                bar.border_b_1()
+                                    .border_color(surface.titlebar_border)
+                                    .bg(surface.titlebar_background)
+                            })
+                            .when(chrome.floating_panels, |bar| {
+                                bar.mt(px(8.))
+                                    .mr(px(8.))
+                                    .mb(px(6.))
+                                    .h(px(46.))
+                                    .pl(px(16.))
+                                    .pr(px(controls_room + 4.))
+                                    .rounded(px(chrome.rail_radius))
+                                    .border_1()
+                                    .border_color(surface.border)
+                                    .bg(surface.glass(surface.control_fill))
+                                    .shadow(vec![surface.sidebar_rim()])
+                            })
                             .child(
                                 div()
                                     .text_xs()

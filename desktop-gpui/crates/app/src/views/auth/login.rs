@@ -7,7 +7,8 @@ use gpui::{
 use crate::components::ui::{h_flex, v_flex, Icon, IconName};
 use crate::components::ui::button;
 use crate::state::auth::{AuthState, LoginTab};
-use crate::theme::manager::{AppThemeExt, ThemeManager};
+use crate::theme::manager::AppThemeExt;
+use crate::theme::surface::SurfaceExt;
 use crate::window_material;
 use super::qr::QrCodeView;
 
@@ -31,7 +32,6 @@ impl Render for LoginView {
         let theme = cx.app_theme();
         let framed = !crate::popover::is_popover(cx)
             && window_material::is_framed_window(window);
-        let window_transparency = ThemeManager::global(cx).window_transparency;
         let active_tab = if cx.has_global::<AuthState>() {
             AuthState::global(cx).active_tab
         } else {
@@ -41,7 +41,7 @@ impl Render for LoginView {
         v_flex()
             .id("login-view")
             .size_full()
-            .bg(window_material::glass_fill(theme.background, window_transparency))
+            .bg(cx.surface().page_background)
             // Sits beside the navigation sidebar, which owns the bottom-left corner.
             .when(framed, |s| s.rounded_br(px(window_material::corner_radius(cx))))
             .items_center()

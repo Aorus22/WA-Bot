@@ -325,15 +325,25 @@ impl ChatView {
             // Header
             .child(
                 v_flex()
-                    .border_b_1()
-                    .border_color(sheet_border)
-                    .bg(header_bg)
+                    .when(!cx.design_system().chrome.floating_panels, |bar| {
+                        bar.border_b_1()
+                            .border_color(sheet_border)
+                            .bg(header_bg)
+                    })
                     // Header Title row
                     .child(
                         h_flex()
                             .h(px(shape.header_height))
                             .pl_4()
                             .pr(px(crate::components::titlebar::controls_room(cx) + 8.0))
+                            .when(cx.design_system().chrome.floating_panels, |bar| {
+                                let inset = cx.design_system().chrome.sheet_inset;
+                                bar.mx(px(inset)).mt(px(8.)).mb(px(6.)).h(px(46.))
+                                    .pl(px(12.)).rounded(px(cx.design_system().chrome.rail_radius)).border_1()
+                                    .border_color(sheet_border)
+                                    .bg(surface.glass(surface.control_fill))
+                                    .shadow(vec![surface.sidebar_rim()])
+                            })
                             .justify_between()
                             .items_center()
                             .child(

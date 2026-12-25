@@ -1267,10 +1267,10 @@ impl CronView {
                     .w_full()
                     .p_3()
                     .gap_2()
-                    .rounded(px(8.0))
+                    .rounded(px(shape.radius_card))
                     .border_1()
-                    .border_color(theme.border)
-                    .bg(surface.card)
+                    .border_color(surface.border)
+                    .bg(surface.glass(surface.card))
                     .child(
                         h_flex()
                             .w_full()
