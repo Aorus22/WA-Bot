@@ -48,19 +48,39 @@ func (h *Handler) enrichMessageMentions(msg *repository.Message, ownJIDs []strin
 	if msg.Extra == nil || len(msg.Extra.Mentions) == 0 {
 		return
 	}
+	h.enrichMessageMentionsWithResolver(msg, ownJIDs, h.nameResolver(false))
+}
+
+func (h *Handler) enrichMessageMentionsWithResolver(msg *repository.Message, ownJIDs []string, resolver *nameResolver) {
+	if msg.Extra == nil || len(msg.Extra.Mentions) == 0 {
+		return
+	}
 	extra := msg.Extra
 	extra.MentionsMe = false
 	if extra.MentionNames == nil {
 		extra.MentionNames = make(map[string]string)
 	}
 	extra.MentionChats = make(map[string]string)
-	resolver := h.newNameResolver()
-	own := make(map[string]bool)
+	resolveJID := func(jid string) string {
+		if resolver.lids != nil {
+			if mapped, ok := resolver.lids[jid]; ok && mapped != "" {
+				return mapped
+			}
+			if !strings.HasSuffix(jid, "@lid") {
+				return jid
+			}
+			resolved := h.resolveMentionJID(jid)
+			resolver.lids[jid] = resolved
+			return resolved
+		}
+		return h.resolveMentionJID(jid)
+	}
+	own := make(map[string]bool, len(ownJIDs))
 	for _, jid := range ownJIDs {
-		own[h.resolveMentionJID(jid)] = true
+		own[resolveJID(jid)] = true
 	}
 	for _, mentioned := range extra.Mentions {
-		jid := h.resolveMentionJID(mentioned)
+		jid := resolveJID(mentioned)
 		extra.MentionChats[mentioned] = jid
 		isOwn := own[jid]
 		if isOwn && msg.Status == "received" && !msg.IsAutomatic {
@@ -70,11 +90,19 @@ func (h *Handler) enrichMessageMentions(msg *repository.Message, ownJIDs []strin
 		if h.msgRepo != nil {
 			name, _ = h.msgRepo.GetContactName(jid)
 		}
-		if strings.TrimSpace(name) == "" && h.client != nil && h.client.CoreClient() != nil {
-			client := h.client.CoreClient()
-			parsed, err := waTypes.ParseJID(jid)
-			if err == nil && client.Store != nil && client.Store.Contacts != nil {
-				if contact, err := client.Store.Contacts.GetContact(context.Background(), parsed); err == nil && contact.Found {
+		if strings.TrimSpace(name) == "" {
+			if parsed, err := waTypes.ParseJID(jid); err == nil {
+				var contact waTypes.ContactInfo
+				var ok bool
+				if resolver.contacts != nil {
+					contact, ok = resolver.contacts[parsed]
+				} else if h.client != nil && h.client.CoreClient() != nil && h.client.CoreClient().Store != nil && h.client.CoreClient().Store.Contacts != nil {
+					if fetched, err := h.client.CoreClient().Store.Contacts.GetContact(context.Background(), parsed); err == nil && fetched.Found {
+						contact = fetched
+						ok = true
+					}
+				}
+				if ok && contact.Found {
 					for _, candidate := range []string{contact.FullName, contact.PushName, contact.FirstName, contact.BusinessName} {
 						if strings.TrimSpace(candidate) != "" {
 							name = candidate
@@ -87,7 +115,7 @@ func (h *Handler) enrichMessageMentions(msg *repository.Message, ownJIDs []strin
 		if strings.TrimSpace(name) == "" && h.msgRepo != nil {
 			if group, err := h.msgRepo.GetGroupCache(msg.ChatID); err == nil {
 				for _, member := range group.Participants {
-					if h.resolveMentionJID(member.JID) == jid && strings.TrimSpace(member.Name) != "" {
+					if resolveJID(member.JID) == jid && strings.TrimSpace(member.Name) != "" {
 						name = member.Name
 						break
 					}
@@ -114,10 +142,21 @@ func (h *Handler) enrichMessageMentions(msg *repository.Message, ownJIDs []strin
 }
 
 func (h *Handler) enrichMessagesMentions(messages []repository.Message) {
-	h.applySenderNames(messages)
+	if len(messages) == 0 {
+		return
+	}
+	resolver := h.newNameResolver()
+	for i := range messages {
+		if messages[i].From == "me" || messages[i].From == "" {
+			continue
+		}
+		if name := resolver.resolve(messages[i].From, messages[i].SenderName); name != "" {
+			messages[i].SenderName = name
+		}
+	}
 	own := h.ownMentionJIDs()
 	for i := range messages {
-		h.enrichMessageMentions(&messages[i], own)
+		h.enrichMessageMentionsWithResolver(&messages[i], own, resolver)
 	}
 }
 
@@ -146,20 +185,27 @@ func applyMentionNames(content string, extra *repository.MessageExtra) string {
 
 // applyChatPreviewMentions shows people's names instead of numbers in the
 // last-message preview of the chat list.
-func (h *Handler) applyChatPreviewMentions(chats []repository.Chat) {
-	if h.msgRepo == nil {
+func (h *Handler) applyChatPreviewMentions(chats []repository.Chat, resolver *nameResolver) {
+	var ids []string
+	for i := range chats {
+		if chats[i].LastMessageID != "" && mentionToken.MatchString(chats[i].LastMsg) {
+			ids = append(ids, chats[i].LastMessageID)
+		}
+	}
+	if len(ids) == 0 {
+		return
+	}
+	messages, err := h.msgRepo.PreviewMessages(ids)
+	if err != nil {
 		return
 	}
 	own := h.ownMentionJIDs()
 	for i := range chats {
-		if !mentionToken.MatchString(chats[i].LastMsg) {
+		msg := messages[chats[i].LastMessageID]
+		if msg == nil || msg.Content != chats[i].LastMsg {
 			continue
 		}
-		msg, err := h.msgRepo.LastMessage(chats[i].ID)
-		if err != nil || msg.Content != chats[i].LastMsg || msg.Extra == nil {
-			continue
-		}
-		h.enrichMessageMentions(msg, own)
+		h.enrichMessageMentionsWithResolver(msg, own, resolver)
 		chats[i].LastMsg = applyMentionNames(chats[i].LastMsg, msg.Extra)
 	}
 }

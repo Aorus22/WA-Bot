@@ -26,6 +26,10 @@ func TestUnreadMentionTracksUnreadIncomingWindowAndAliases(t *testing.T) {
 		}
 	}
 	write("mention", "received", 1, lid)
+	previews, err := store.PreviewMessages([]string{"missing", "mention"})
+	if err != nil || len(previews) != 1 || previews["mention"] == nil || len(previews["mention"].Extra.Mentions) != 1 || previews["mention"].Extra.Mentions[0] != lid {
+		t.Fatalf("preview metadata: %v, err=%v", previews, err)
+	}
 	want(true)
 	write("plain", "received", 2)
 	write("outgoing", "sent", 3, phone)
@@ -61,5 +65,24 @@ func TestMentionDisplayNameUsesContactAliasesBeforePushNames(t *testing.T) {
 	name, err := store.GetContactName(lid)
 	if err != nil || name != "Saved name" {
 		t.Fatalf("name = %q, err=%v", name, err)
+	}
+}
+
+func TestMessagePageTimestampTie(t *testing.T) {
+	store := newTestMessageStore(t)
+	const chat = "123@g.us"
+	for _, id := range []string{"first", "middle", "last"} {
+		if err := store.SaveMessage(&Message{ID: id, ChatID: chat, From: "peer", Timestamp: 50, Status: "received", Type: "text", Content: id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		before, after int64
+		want          string
+	}{{50, 0, "first"}, {0, 50, "last"}} {
+		page, err := store.GetMessagePage(chat, 1, tc.before, tc.after, "middle")
+		if err != nil || len(page) != 1 || page[0].ID != tc.want {
+			t.Fatalf("want %s, got %v, err=%v", tc.want, page, err)
+		}
 	}
 }

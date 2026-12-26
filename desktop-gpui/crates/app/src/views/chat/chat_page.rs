@@ -39,6 +39,7 @@ pub struct ChatView {
     pub is_sending: bool,
     pub is_loading_chats: bool,
     pub is_loading_messages: bool,
+    pub(super) message_refresh: Option<gpui::Task<()>>,
     pub is_loading_more: bool,
     pub is_loading_newer: bool,
     pub has_more: bool,
@@ -53,7 +54,7 @@ pub struct ChatView {
     pub(crate) community: CommunityState,
     pub(crate) group_settings: GroupSettingsState,
     pub last_filter_key: (u64, String, ChatFilter, bool),
-    // Last ChatStore::messages_version seen by the render cache
+    // Last selected chat revision seen by the render cache
     pub last_messages_version: u64,
 
     // Cached messages for 60fps scrolling
@@ -300,6 +301,7 @@ impl ChatView {
             is_sending: false,
             is_loading_chats: false,
             is_loading_messages: false,
+            message_refresh: None,
             is_loading_more: false,
             is_loading_newer: false,
             has_more: true,
@@ -629,11 +631,15 @@ impl Render for ChatView {
 
         // The backend re-resolved names (or the chat list changed): fetch again
         // what is on screen, since nothing else would.
-        let (reload_chats, reload_names) = if cx.has_global::<ChatStore>() {
+        let (reload_chats, reload_names, reload_messages) = if cx.has_global::<ChatStore>() {
             let store = ChatStore::global_mut(cx);
-            (std::mem::take(&mut store.chats_stale), std::mem::take(&mut store.names_changed))
+            (
+                !self.is_loading_chats && std::mem::take(&mut store.chats_stale),
+                std::mem::take(&mut store.names_changed),
+                selected_chat.is_some() && !self.is_loading_messages && std::mem::take(&mut store.messages_stale),
+            )
         } else {
-            (false, false)
+            (false, false, false)
         };
         if reload_chats {
             self.load_chats(cx);
@@ -670,10 +676,10 @@ impl Render for ChatView {
                 self.load_starred(false, cx);
             }
         }
-        if reload_names {
+        if reload_names || reload_messages {
             if let Some(chat) = selected_chat.as_ref() {
                 self.refresh_messages_in_place(&chat.id, cx);
-                if chat.is_group {
+                if reload_names && chat.is_group {
                     self.load_group_info(&chat.id, cx);
                 }
             }
@@ -701,27 +707,18 @@ impl Render for ChatView {
         // Ensure cached messages match currently selected chat, and rebuild
         // when the store reports any change (new/edited/deleted messages,
         // status ticks, reactions) so live WS updates repaint the bubbles.
-        let messages_version = if cx.has_global::<ChatStore>() {
-            ChatStore::global(cx).messages_version
-        } else {
-            0
-        };
-        if let Some(ref sc) = selected_chat {
-            if self.cached_chat_id.as_deref() != Some(&sc.id) {
-                if cx.has_global::<ChatStore>() {
-                    if let Some(entry) = ChatStore::global(cx).messages_by_chat.get(&sc.id) {
-                        self.rebuild_message_cache(&sc.id, &entry.messages);
-                    }
+        if let Some(sc) = selected_chat.as_ref().filter(|_| cx.has_global::<ChatStore>()) {
+            if let Some(entry) = ChatStore::global(cx).messages_by_chat.get(&sc.id) {
+                self.has_more = entry.has_more;
+                self.has_more_next = entry.has_more_next;
+                if self.cached_chat_id.as_deref() != Some(&sc.id) {
+                    self.rebuild_message_cache(&sc.id, &entry.messages);
+                } else if self.last_messages_version != entry.revision {
+                    self.rebuild_message_cache_preserve_scroll(&sc.id, &entry.messages);
                 }
-            } else if self.last_messages_version != messages_version {
-                if cx.has_global::<ChatStore>() {
-                    if let Some(entry) = ChatStore::global(cx).messages_by_chat.get(&sc.id) {
-                        self.rebuild_message_cache_preserve_scroll(&sc.id, &entry.messages);
-                    }
-                }
+                self.last_messages_version = entry.revision;
             }
         }
-        self.last_messages_version = messages_version;
 
         h_flex()
             .size_full()

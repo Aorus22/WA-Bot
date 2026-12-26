@@ -10,6 +10,7 @@ pub const MAX_ACTIVE_CHAT_MESSAGES: usize = 350;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ChatMessagesEntry {
+    pub revision: u64,
     pub messages: Vec<Message>,
     pub has_more: bool,
     pub has_more_next: bool,
@@ -22,6 +23,7 @@ pub struct ChatMessagesEntry {
 impl Default for ChatMessagesEntry {
     fn default() -> Self {
         Self {
+            revision: 0,
             messages: Vec::new(),
             has_more: true,
             has_more_next: false,
@@ -29,6 +31,32 @@ impl Default for ChatMessagesEntry {
             loading: false,
             loading_more: false,
             loading_newer: false,
+        }
+    }
+}
+
+impl ChatMessagesEntry {
+    fn replace_message(&mut self, index: usize, msg: Message) {
+        if self.messages[index].timestamp == msg.timestamp {
+            self.messages[index] = msg;
+        } else {
+            self.messages.remove(index);
+            let pos = self.messages.partition_point(|m| m.timestamp <= msg.timestamp);
+            self.messages.insert(pos, msg);
+        }
+    }
+
+    fn trim_window(&mut self, keep_oldest: bool) {
+        let excess = self.messages.len().saturating_sub(MAX_ACTIVE_CHAT_MESSAGES);
+        if excess == 0 {
+            return;
+        }
+        if keep_oldest {
+            self.messages.truncate(MAX_ACTIVE_CHAT_MESSAGES);
+            self.has_more_next = true;
+        } else {
+            self.messages.drain(..excess);
+            self.has_more = true;
         }
     }
 }
@@ -77,6 +105,8 @@ pub struct ChatStore {
     /// Set when contact names were re-resolved: the open chat's messages and
     /// group members carry the old names and must be fetched again.
     pub names_changed: bool,
+    /// Set after WebSocket reconnect so the open chat refreshes missed messages.
+    pub messages_stale: bool,
     pub chats_version: u64,
     pub messages_by_chat: HashMap<String, ChatMessagesEntry>,
     /// Most-recently-active chat IDs (front = newest), used to evict stale
@@ -267,22 +297,47 @@ impl ChatStore {
         entry.has_more_next = false;
         entry.loaded = true;
         entry.loading = false;
+        entry.trim_window(false);
+        entry.revision = entry.revision.wrapping_add(1);
+        self.messages_version = self.messages_version.wrapping_add(1);
+    }
+
+    /// Merge the latest page without discarding older pages or their cursors.
+    pub fn merge_refresh(&mut self, chat_id: &str, msgs: Vec<Message>) {
+        let entry = self.ensure_chat_state(chat_id);
+        if entry.has_more_next {
+            return; // Keep the historical window contiguous.
+        }
+        if !entry.loaded {
+            entry.has_more = msgs.len() >= 100;
+        }
+        entry.messages = merge_by_id(std::mem::take(&mut entry.messages), msgs);
+        entry.loaded = true;
+        entry.loading = false;
+        entry.trim_window(false);
+        entry.revision = entry.revision.wrapping_add(1);
         self.messages_version = self.messages_version.wrapping_add(1);
     }
 
     pub fn prepend_messages(&mut self, chat_id: &str, msgs: Vec<Message>, has_more: bool) {
         let entry = self.ensure_chat_state(chat_id);
-        entry.messages = merge_by_id(msgs, entry.messages.clone());
+        entry.messages = merge_by_id(msgs, std::mem::take(&mut entry.messages));
         entry.has_more = has_more;
         entry.loading_more = false;
+        entry.trim_window(true);
+        entry.revision = entry.revision.wrapping_add(1);
+        self.messages_version = self.messages_version.wrapping_add(1);
     }
 
     pub fn append_messages(&mut self, chat_id: &str, msgs: Vec<Message>) {
         let entry = self.ensure_chat_state(chat_id);
-        let has_next = !msgs.is_empty();
-        entry.messages = merge_by_id(entry.messages.clone(), msgs);
+        let has_next = msgs.len() >= 40;
+        entry.messages = merge_by_id(std::mem::take(&mut entry.messages), msgs);
         entry.has_more_next = has_next;
         entry.loading_newer = false;
+        entry.trim_window(false);
+        entry.revision = entry.revision.wrapping_add(1);
+        self.messages_version = self.messages_version.wrapping_add(1);
     }
 
     pub fn upsert_message(&mut self, chat_id: &str, msg: Message) {
@@ -306,19 +361,28 @@ impl ChatStore {
             });
 
             if let Some(p_idx) = pending_index {
-                entry.messages[p_idx] = msg;
+                entry.replace_message(p_idx, msg);
+                entry.revision = entry.revision.wrapping_add(1);
                 self.messages_version = self.messages_version.wrapping_add(1);
                 return;
             }
         }
 
         if let Some(idx) = existing_index {
-            entry.messages[idx] = msg;
+            entry.replace_message(idx, msg);
         } else {
-            let mut msgs = entry.messages.clone();
-            msgs.push(msg);
-            entry.messages = sort_asc(msgs);
+            if entry.has_more_next {
+                return;
+            }
+            if entry.messages.last().is_none_or(|last| last.timestamp <= msg.timestamp) {
+                entry.messages.push(msg);
+            } else {
+                let pos = entry.messages.partition_point(|m| m.timestamp <= msg.timestamp);
+                entry.messages.insert(pos, msg);
+            }
+            entry.trim_window(false);
         }
+        entry.revision = entry.revision.wrapping_add(1);
         self.messages_version = self.messages_version.wrapping_add(1);
     }
 
@@ -329,6 +393,7 @@ impl ChatStore {
         if let Some(entry) = self.messages_by_chat.get_mut(chat_id) {
             if let Some(msg) = entry.messages.iter_mut().find(|m| m.id == msg_id) {
                 patch_fn(msg);
+                entry.revision = entry.revision.wrapping_add(1);
                 self.messages_version = self.messages_version.wrapping_add(1);
             }
         }
@@ -339,6 +404,7 @@ impl ChatStore {
             let before = entry.messages.len();
             entry.messages.retain(|m| m.id != msg_id);
             if entry.messages.len() != before {
+                entry.revision = entry.revision.wrapping_add(1);
                 self.messages_version = self.messages_version.wrapping_add(1);
             }
         }
@@ -433,14 +499,13 @@ impl ChatStore {
                 if let Some(cid) = chat_id {
                     self.patch_message(cid, id, |m| m.status = status.clone());
                 } else {
-                    // The backend sends no chat id here. The render cache keys on
-                    // messages_version, so a changed tick must bump it or the
-                    // bubble keeps its old ticks until something else repaints.
+                    // Without a chat ID, bump only the entries containing this message.
                     let mut changed = false;
                     for entry in self.messages_by_chat.values_mut() {
                         if let Some(m) = entry.messages.iter_mut().find(|m| m.id == *id) {
                             if m.status != *status {
                                 m.status = status.clone();
+                                entry.revision = entry.revision.wrapping_add(1);
                                 changed = true;
                             }
                         }
@@ -639,6 +704,7 @@ impl ChatStore {
             WsEvent::ChatCleared { chat_id } => {
                 if let Some(entry) = self.messages_by_chat.get_mut(chat_id) {
                     entry.messages.clear();
+                    entry.revision = entry.revision.wrapping_add(1);
                     entry.has_more = false;
                     entry.has_more_next = false;
                     self.messages_version = self.messages_version.wrapping_add(1);
@@ -697,6 +763,49 @@ mod tests {
             extra: None,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn sliding_window_and_revisions_are_local_to_each_chat() {
+        let mut store = ChatStore::new();
+        let msg = |n: i64| make_test_msg(&n.to_string(), n, "text", "received");
+        store.set_messages("a", (1..=350).map(msg).collect(), true);
+        let rev = store.messages_by_chat["a"].revision;
+        store.upsert_message("b", msg(5));
+        store.upsert_message("b", msg(2));
+        assert_eq!(store.messages_by_chat["b"].messages[0].timestamp, 2);
+        assert_eq!(store.messages_by_chat["a"].revision, rev);
+        store.prepend_messages("a", vec![msg(0)], false);
+        store.upsert_message("a", msg(500));
+        let historical = &store.messages_by_chat["a"];
+        assert!(historical.has_more_next);
+        assert_eq!(historical.messages.last().unwrap().timestamp, 349);
+        store.append_messages("a", vec![msg(350)]);
+        store.upsert_message("a", msg(351));
+        let latest = &store.messages_by_chat["a"];
+        assert!(latest.has_more && !latest.has_more_next);
+        assert_eq!(latest.messages.len(), MAX_ACTIVE_CHAT_MESSAGES);
+        assert_eq!(latest.messages[0].timestamp, 2);
+        assert_ne!(latest.revision, rev);
+    }
+
+    #[test]
+    fn refresh_preserves_older_pages_and_updates_duplicates() {
+        let mut store = ChatStore::new();
+        store.set_messages("chat", vec![
+            make_test_msg("old", 1, "older", "received"),
+            make_test_msg("shared", 2, "before", "received"),
+        ], false);
+        store.merge_refresh("chat", vec![
+            make_test_msg("shared", 2, "edited", "received"),
+            make_test_msg("new", 3, "latest", "received"),
+        ]);
+        let entry = &store.messages_by_chat["chat"];
+        assert!(!entry.has_more);
+        assert_eq!(entry.messages.len(), 3);
+        assert_eq!(entry.messages[0].id, "old");
+        assert_eq!(entry.messages[1].content, "edited");
+        assert_eq!(entry.messages[2].id, "new");
     }
 
     #[test]

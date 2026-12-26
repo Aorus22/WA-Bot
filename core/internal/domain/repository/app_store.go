@@ -18,7 +18,7 @@ type AppStore struct {
 }
 
 func NewAppStore(dbPath string) (*AppStore, error) {
-	db, err := sql.Open("sqlite3", dbPath)
+	db, err := sql.Open("sqlite3", messageStoreDSN(dbPath, false))
 	if err != nil {
 		return nil, fmt.Errorf("failed to open app database: %w", err)
 	}
@@ -35,6 +35,13 @@ func NewAppStore(dbPath string) (*AppStore, error) {
 func (s *AppStore) init() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	for _, pragma := range []string{
+		`PRAGMA journal_mode=WAL;`,
+		`PRAGMA synchronous=NORMAL;`,
+		`PRAGMA busy_timeout=5000;`,
+	} {
+		_, _ = s.db.Exec(pragma)
+	}
 
 	queries := []string{
 		`CREATE TABLE IF NOT EXISTS triggers (

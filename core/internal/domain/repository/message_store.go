@@ -298,8 +298,27 @@ type Contact struct {
 	About  string `json:"about,omitempty"`
 }
 
+func messageStoreDSN(dbPath string, foreignKeys bool) string {
+	if dbPath == ":memory:" || strings.HasPrefix(dbPath, "file:") {
+		return dbPath
+	}
+	u := &url.URL{
+		Scheme: "file",
+		Path:   filepath.ToSlash(dbPath),
+	}
+	q := u.Query()
+	q.Set("_journal_mode", "WAL")
+	q.Set("_busy_timeout", "5000")
+	q.Set("_synchronous", "NORMAL")
+	if foreignKeys {
+		q.Set("_foreign_keys", "on")
+	}
+	u.RawQuery = q.Encode()
+	return u.String()
+}
+
 func NewMessageStore(dbPath string) (*MessageStore, error) {
-	db, err := sql.Open("sqlite3", dbPath)
+	db, err := sql.Open("sqlite3", messageStoreDSN(dbPath, false))
 	if err != nil {
 		return nil, fmt.Errorf("failed to open database: %w", err)
 	}
@@ -323,7 +342,7 @@ func (s *MessageStore) Switch(dbPath string) error {
 			return fmt.Errorf("failed to create database directory: %w", err)
 		}
 	}
-	next, err := sql.Open("sqlite3", "file:"+dbPath+"?_foreign_keys=on")
+	next, err := sql.Open("sqlite3", messageStoreDSN(dbPath, true))
 	if err != nil {
 		return fmt.Errorf("failed to open database: %w", err)
 	}
@@ -350,6 +369,13 @@ func (s *MessageStore) init() error {
 
 // initLocked creates/migrates the schema; the caller holds s.mu.
 func (s *MessageStore) initLocked() error {
+	for _, pragma := range []string{
+		`PRAGMA journal_mode=WAL;`,
+		`PRAGMA synchronous=NORMAL;`,
+		`PRAGMA busy_timeout=5000;`,
+	} {
+		_, _ = s.db.Exec(pragma)
+	}
 	queries := []string{
 		`CREATE TABLE IF NOT EXISTS contacts (
                         id TEXT PRIMARY KEY,
@@ -505,10 +531,13 @@ func (s *MessageStore) initLocked() error {
 			reason TEXT DEFAULT '',
 			run_id INTEGER NOT NULL
 		)`,
-		`CREATE INDEX IF NOT EXISTS idx_messages_chat_id ON messages(chat_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_messages_timestamp ON messages(timestamp DESC)`,
 		`CREATE INDEX IF NOT EXISTS idx_messages_chat_timestamp ON messages(chat_id, timestamp DESC)`,
+		`CREATE INDEX IF NOT EXISTS idx_lid_mapping_pn ON lid_mapping(pn_jid)`,
 		`CREATE INDEX IF NOT EXISTS idx_history_staged_pending ON history_staged_messages(chat_id, imported, timestamp DESC)`,
+		// Redundant with idx_messages_chat_timestamp; dropping it keeps SQLite
+		// from picking chat_id-only scans plus temp B-tree sorts in GetMessages.
+		`DROP INDEX IF EXISTS idx_messages_chat_id`,
 		`CREATE TRIGGER IF NOT EXISTS update_chat_timestamp
                         AFTER INSERT ON messages
                         BEGIN
@@ -551,6 +580,14 @@ func (s *MessageStore) initLocked() error {
 	_, _ = s.db.Exec("ALTER TABLE chats ADD COLUMN deleted_at INTEGER")
 	_, _ = s.db.Exec("ALTER TABLE contacts ADD COLUMN about TEXT")
 	_, _ = s.db.Exec("ALTER TABLE chats ADD COLUMN ephemeral_secs INTEGER DEFAULT 0")
+	// Partial indexes rely on migrated columns (deleted_at, raw_message, fwd_proto).
+	_, _ = s.db.Exec(`CREATE INDEX IF NOT EXISTS idx_messages_live_media_repair
+		ON messages(id)
+		WHERE msg_type IN ('image','video','gif','sticker','document','audio','ptt')
+		AND ifnull(media_url, '') = '' AND raw_message IS NULL AND fwd_proto IS NOT NULL AND deleted_at IS NULL`)
+	_, _ = s.db.Exec(`CREATE INDEX IF NOT EXISTS idx_messages_history_media_pending
+		ON messages(msg_type, timestamp DESC)
+		WHERE raw_message IS NOT NULL AND deleted_at IS NULL AND media_url LIKE '` + historyMediaPlaceholder + `'`)
 	_, _ = s.db.Exec("UPDATE chats SET unread = 0 WHERE unread IS NULL")
 	_, _ = s.db.Exec("UPDATE chats SET archived = 0 WHERE archived IS NULL")
 	_, _ = s.db.Exec("UPDATE chats SET mute_mode = 'off' WHERE mute_mode IS NULL OR mute_mode = ''")
@@ -676,11 +713,19 @@ func (s *MessageStore) backfillStickerAudioMeta() {
 }
 
 func (s *MessageStore) SaveLIDMapping(lid, pnJID string) error {
+	s.mu.RLock()
+	var existing string
+	err := s.db.QueryRow(`SELECT pn_jid FROM lid_mapping WHERE lid = ?`, lid).Scan(&existing)
+	s.mu.RUnlock()
+	if err == nil && existing == pnJID {
+		return nil
+	}
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	fmt.Printf("[DB] Saving LID mapping: %s -> %s\n", lid, pnJID)
-	_, err := s.db.Exec(`
+	_, err = s.db.Exec(`
                 INSERT OR REPLACE INTO lid_mapping (lid, pn_jid)
                 VALUES (?, ?)
         `, lid, pnJID)
@@ -707,6 +752,30 @@ func (s *MessageStore) ResolveChatID(chatID string) string {
 	}
 
 	return chatID
+}
+
+// GetAllLIDMappings returns the full lid -> pn_jid map in a single query.
+func (s *MessageStore) GetAllLIDMappings() (map[string]string, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	rows, err := s.db.Query(`SELECT lid, pn_jid FROM lid_mapping`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	mappings := make(map[string]string)
+	for rows.Next() {
+		var lid, pn string
+		if err := rows.Scan(&lid, &pn); err != nil {
+			return nil, err
+		}
+		if lid != "" && pn != "" {
+			mappings[lid] = pn
+		}
+	}
+	return mappings, rows.Err()
 }
 
 // messageColumns is the shared SELECT list for the messages table. Every
@@ -895,6 +964,12 @@ func (s *MessageStore) HasMessage(messageID string) bool {
 	return exists
 }
 func (s *MessageStore) GetMessages(chatID string, limit int, before int64, after int64) ([]Message, error) {
+	return s.GetMessagePage(chatID, limit, before, after, "")
+}
+
+// GetMessagePage breaks timestamp ties with the boundary row's ID. Older
+// clients without a cursor retain strict timestamp-only pagination.
+func (s *MessageStore) GetMessagePage(chatID string, limit int, before, after int64, cursor string) ([]Message, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
@@ -914,7 +989,13 @@ func (s *MessageStore) GetMessages(chatID string, limit int, before int64, after
 		WHERE chat_id IN (SELECT id FROM linked_chats WHERE id IS NOT NULL)
 		AND deleted_at IS NULL`
 
-	if before > 0 {
+	if before > 0 && cursor != "" {
+		query = baseQuery + ` AND (timestamp, rowid) < (?, COALESCE((SELECT rowid FROM messages WHERE id = ?), 0)) ORDER BY timestamp DESC, rowid DESC LIMIT ?`
+		args = []interface{}{chatID, chatID, chatID, before, cursor, limit}
+	} else if after > 0 && cursor != "" {
+		query = baseQuery + ` AND (timestamp, rowid) > (?, COALESCE((SELECT rowid FROM messages WHERE id = ?), 9223372036854775807)) ORDER BY timestamp ASC, rowid ASC LIMIT ?`
+		args = []interface{}{chatID, chatID, chatID, after, cursor, limit}
+	} else if before > 0 {
 		query = baseQuery + ` AND timestamp < ? ORDER BY timestamp DESC, rowid DESC LIMIT ?`
 		args = []interface{}{chatID, chatID, chatID, before, limit}
 	} else if after > 0 {
@@ -1058,24 +1139,42 @@ func (s *MessageStore) GetChats() ([]Chat, error) {
                     FROM normalized_chats
                     GROUP BY target_id
                 ),
-                chat_last_messages AS (
+                per_raw_last_message AS (
                     SELECT
-                        g.target_id,
+                        c.id AS chat_id,
                         (
                             SELECT m.id
-                            FROM normalized_chats nc2
-                            JOIN messages m ON m.chat_id = nc2.original_id
-                            WHERE nc2.target_id = g.target_id AND m.deleted_at IS NULL
+                            FROM messages m
+                            WHERE m.chat_id = c.id AND m.deleted_at IS NULL
                             ORDER BY m.timestamp DESC, m.rowid DESC
                             LIMIT 1
                         ) AS message_id
-                    FROM grouped_chats g
+                    FROM chats c
+                    WHERE c.deleted_at IS NULL
+                ),
+                chat_last_messages AS (
+                    SELECT
+                        nc.target_id,
+                        m.id,
+                        m.status,
+                        m.sender_id,
+                        ROW_NUMBER() OVER (PARTITION BY nc.target_id ORDER BY m.timestamp DESC, m.rowid DESC) AS rn
+                    FROM normalized_chats nc
+                    JOIN per_raw_last_message pr ON pr.chat_id = nc.original_id
+                    JOIN messages m ON m.id = pr.message_id
+                ),
+                chat_last_previews AS (
+                    SELECT
+                        target_id,
+                        last_msg,
+                        ROW_NUMBER() OVER (PARTITION BY target_id ORDER BY last_time DESC) AS rn
+                    FROM normalized_chats
                 )
                 SELECT 
                     g.target_id, 
                     g.name, 
                     g.avatar, 
-                    COALESCE((SELECT last_msg FROM normalized_chats nc2 WHERE nc2.target_id = g.target_id ORDER BY last_time DESC LIMIT 1), '') as last_msg,
+                    COALESCE(lp.last_msg, '') as last_msg,
                     g.last_time,
                     COALESCE(last_message.id, ''),
                     COALESCE(last_message.status, ''),
@@ -1094,8 +1193,8 @@ func (s *MessageStore) GetChats() ([]Chat, error) {
 			COALESCE(gc.announce, 0),
 			COALESCE(gc.own_role, '')
                 FROM grouped_chats g
-                LEFT JOIN chat_last_messages lm ON lm.target_id = g.target_id
-                LEFT JOIN messages last_message ON last_message.id = lm.message_id
+                LEFT JOIN chat_last_messages last_message ON last_message.target_id = g.target_id AND last_message.rn = 1
+                LEFT JOIN chat_last_previews lp ON lp.target_id = g.target_id AND lp.rn = 1
                 LEFT JOIN group_cache gc ON gc.jid = g.target_id
                 LEFT JOIN group_cache parent ON parent.jid = gc.community_jid AND gc.community_jid <> ''
                 WHERE COALESCE(gc.is_community, 0) = 0
@@ -1987,9 +2086,10 @@ func (s *MessageStore) GroupMessagesWithReceipts() ([]MessageStatusRow, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	rows, err := s.db.Query(`SELECT m.id, m.chat_id, ifnull(m.status, '')
-		FROM messages m JOIN chats c ON c.id = m.chat_id
-		WHERE m.sender_id = 'me' AND c.is_group = 1
-		  AND EXISTS (SELECT 1 FROM message_read_receipts r WHERE r.message_id = m.id)`)
+		FROM (SELECT DISTINCT message_id FROM message_read_receipts) r
+		JOIN messages m ON m.id = r.message_id
+		JOIN chats c ON c.id = m.chat_id
+		WHERE m.sender_id = 'me' AND c.is_group = 1`)
 	if err != nil {
 		return nil, err
 	}
@@ -2009,14 +2109,15 @@ func (s *MessageStore) GroupMessagesWithReceipts() ([]MessageStatusRow, error) {
 // stored read receipt but a lower tick (a late "delivered" receipt used to
 // overwrite "read"). It returns the ids it changed.
 func (s *MessageStore) RepairPrivateReadStatuses() ([]string, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	rows, err := s.db.Query(`SELECT m.id FROM messages m
+	s.mu.RLock()
+	rows, err := s.db.Query(`SELECT m.id
+		FROM (SELECT DISTINCT message_id FROM message_read_receipts WHERE read_at > 0) r
+		JOIN messages m ON m.id = r.message_id
 		LEFT JOIN chats c ON c.id = m.chat_id
 		WHERE m.sender_id = 'me' AND ifnull(c.is_group, 0) = 0
-		  AND ifnull(m.status, '') IN ('', 'sent', 'delivered')
-		  AND EXISTS (SELECT 1 FROM message_read_receipts r WHERE r.message_id = m.id AND r.read_at > 0)`)
+		  AND ifnull(m.status, '') IN ('', 'sent', 'delivered')`)
 	if err != nil {
+		s.mu.RUnlock()
 		return nil, err
 	}
 	var ids []string
@@ -2024,11 +2125,23 @@ func (s *MessageStore) RepairPrivateReadStatuses() ([]string, error) {
 		var id string
 		if err := rows.Scan(&id); err != nil {
 			rows.Close()
+			s.mu.RUnlock()
 			return nil, err
 		}
 		ids = append(ids, id)
 	}
 	rows.Close()
+	err = rows.Err()
+	s.mu.RUnlock()
+	if err != nil {
+		return nil, err
+	}
+	if len(ids) == 0 {
+		return nil, nil
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	for _, id := range ids {
 		if _, err := s.db.Exec(`UPDATE messages SET status = 'read' WHERE id = ?`, id); err != nil {
 			return nil, err

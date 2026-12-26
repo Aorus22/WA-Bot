@@ -410,9 +410,21 @@ fn main() {
             let ws_rx = ws_client.subscribe();
 
             cx.spawn(async move |cx| {
+                let mut ws_has_connected = false;
                 while let Ok(event) = ws_rx.recv_async().await {
                     let _ = cx.update(|cx| {
                         let mut needs_refresh = false;
+                        // After a disconnect/sleep-wake, pull chats and the open
+                        // conversation again so nothing missed while offline stays stale.
+                        if matches!(event, wabot_backend_client::ws::WsEvent::Connected) {
+                            if ws_has_connected && cx.has_global::<ChatStore>() {
+                                let store = ChatStore::global_mut(cx);
+                                store.chats_stale = true;
+                                store.messages_stale = true;
+                                needs_refresh = true;
+                            }
+                            ws_has_connected = true;
+                        }
                         let chat_is_visible = wabot_app::notifications::chat_is_visible(cx);
                         // Before the store applies it, so a repeat is still recognisable.
                         if let wabot_backend_client::ws::WsEvent::NewMessage(msg) = &event {

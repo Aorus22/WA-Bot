@@ -49,18 +49,23 @@ impl ChatView {
             let cx_handle = cx.clone();
             async move {
                 let client = HttpClient::new(&base_url);
-                let result = crate::runtime::spawn(async move {
-                    for delay in [1, 3] {
-                        match client.get_chats().await {
-                            Ok(chats) => return Ok(chats),
-                            Err(error) => {
-                                eprintln!("[chats] Load failed, retrying in {delay}s: {error}");
-                                crate::runtime::sleep(std::time::Duration::from_secs(delay)).await;
-                            }
-                        }
+                let mut delay = 1;
+                let result = loop {
+                    let request = client.clone();
+                    let result = crate::runtime::spawn(async move { request.get_chats().await }).await;
+                    if matches!(result, Ok(Ok(_))) {
+                        break result;
                     }
-                    client.get_chats().await
-                }).await;
+                    eprintln!("[chats] Load failed, retrying in {delay}s: {result:?}");
+                    cx_handle.background_executor().timer(std::time::Duration::from_secs(delay)).await;
+                    if view_weak.upgrade().is_none() {
+                        return;
+                    }
+                    if !cx_handle.update(|cx| Self::compose_base_url(cx) == base_url && cx.has_global::<ChatStore>()) {
+                        break result;
+                    }
+                    delay = (delay * 2).min(30);
+                };
 
                 let _ = cx_handle.update(|cx: &mut App| {
                     if let Some(view) = view_weak.upgrade() {
@@ -85,6 +90,7 @@ impl ChatView {
 
     /// Select a chat, mark as read, and load its messages
     pub fn select_chat(&mut self, chat_id: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.message_refresh = None;
         self.selected_chat_id = Some(chat_id.clone());
         // WhatsApp only sends typing indicators while the account is online, and
         // one-to-one chats also need a subscription. The backend handles both,
@@ -342,39 +348,51 @@ impl ChatView {
         self.mark_fresh_messages(chat_id, msgs);
         let old_msgs = std::mem::take(&mut self.cached_render_messages);
         let old_ids: Vec<String> = old_msgs.iter().map(|m| m.msg.id.clone()).collect();
-        let new_ids: Vec<String> = msgs.iter().map(|m| m.id.clone()).collect();
+        let new_ids: Vec<&str> = msgs.iter().map(|m| m.id.as_str()).collect();
+        let mut anchor = self.messages_list_state.logical_scroll_top();
+        let following = self.messages_list_state.is_following_tail();
+        let mut previous: std::collections::HashMap<_, _> = old_ids.iter()
+            .map(String::as_str).zip(old_msgs).collect();
+        let mut changed = Vec::new();
+        // Only quoted targets need a preview. Reuse their decoded body when possible.
+        let targets: HashSet<_> = msgs.iter().filter_map(|m| m.reply_to_id.as_deref()).collect();
         let mut lookup = std::collections::HashMap::new();
-        for m in msgs {
+        for m in msgs.iter().filter(|m| targets.contains(m.id.as_str())) {
             let sender = if m.from == "me" {
                 "You".to_string()
             } else {
                 m.sender_name.clone().unwrap_or_else(|| "Sender".to_string())
             };
-            let decoded = MessageBubbleHelper::decode_content(&m.content);
-            let first_line = decoded.lines().find(|l| !l.trim().is_empty()).unwrap_or("").trim().to_string();
-            lookup.insert(m.id.clone(), (sender, first_line));
+            let decoded;
+            let body = if let Some(row) = previous.get(m.id.as_str()).filter(|r| r.msg.content == m.content) {
+                row.content.as_str()
+            } else {
+                decoded = MessageBubbleHelper::decode_content(&m.content);
+                decoded.as_str()
+            };
+            let line = body.lines().find(|l| !l.trim().is_empty()).unwrap_or("").trim();
+            lookup.insert(m.id.as_str(), (sender, line.to_owned()));
         }
 
         self.cached_chat_id = Some(chat_id.to_string());
-        self.cached_render_messages = msgs
-            .iter()
-            .map(|m| {
-                let is_from_me = MessageBubbleHelper::is_from_me(m, "me");
-                let content = MessageBubbleHelper::decode_content(&m.content);
-                let time_str = Self::format_chat_time(m.timestamp);
-                let ticks = MessageBubbleHelper::ticks(m, is_from_me);
-                let quoted = m.reply_to_id.as_ref().and_then(|rid| lookup.get(rid).cloned());
-
-                RenderMessage {
-                    msg: m.clone(),
-                    is_from_me,
-                    content,
-                    time_str,
-                    ticks,
-                    quoted,
+        self.cached_render_messages = msgs.iter().enumerate().map(|(i, m)| {
+            let quote = m.reply_to_id.as_deref().and_then(|id| lookup.get(id));
+            if let Some(row) = previous.remove(m.id.as_str()) {
+                if row.msg == *m && row.quoted.as_ref() == quote {
+                    return row;
                 }
-            })
-            .collect();
+                changed.push(i);
+            }
+            let is_from_me = MessageBubbleHelper::is_from_me(m, "me");
+            RenderMessage {
+                msg: m.clone(),
+                is_from_me,
+                content: MessageBubbleHelper::decode_content(&m.content),
+                time_str: Self::format_chat_time(m.timestamp),
+                ticks: MessageBubbleHelper::ticks(m, is_from_me),
+                quoted: quote.cloned(),
+            }
+        }).collect();
 
         let total_items = if self.cached_render_messages.is_empty() { 0 } else { self.cached_render_messages.len() + 1 };
 
@@ -408,22 +426,17 @@ impl ChatView {
                 self.messages_list_state.splice(old_start..old_end, new_count);
             }
 
-            // Only remeasure surviving rows whose content/metadata actually changed
-            // instead of wiping measured heights across the whole list.
-            for i in 0..prefix {
-                if old_msgs[i].msg != self.cached_render_messages[i].msg
-                    || old_msgs[i].quoted != self.cached_render_messages[i].quoted
-                {
-                    self.messages_list_state.remeasure_items((i + 1)..(i + 2));
-                }
+            for i in changed {
+                self.messages_list_state.remeasure_items((i + 1)..(i + 2));
             }
-            for s in 0..suffix {
-                let old_ix = old_msgs.len() - 1 - s;
-                let new_ix = self.cached_render_messages.len() - 1 - s;
-                if old_msgs[old_ix].msg != self.cached_render_messages[new_ix].msg
-                    || old_msgs[old_ix].quoted != self.cached_render_messages[new_ix].quoted
-                {
-                    self.messages_list_state.remeasure_items((new_ix + 1)..(new_ix + 2));
+            // A sliding window can change both ends at once. Restore the
+            // visible message and pixel offset when the splice covered it.
+            if !following && prefix == 0 && suffix == 0 {
+                if let Some(id) = anchor.item_ix.checked_sub(1).and_then(|i| old_ids.get(i)) {
+                    if let Some(i) = new_ids.iter().position(|new| *new == id.as_str()) {
+                        anchor.item_ix = i + 1;
+                        self.messages_list_state.scroll_to(anchor);
+                    }
                 }
             }
         }
@@ -444,9 +457,43 @@ impl ChatView {
             let cx_handle = cx.clone();
             async move {
                 let client = HttpClient::new(&base_url);
-                let cid_fetch = cid.clone();
-                let res = crate::runtime::spawn(async move { client.get_messages(&cid_fetch, Some(100), None, None).await })
-                    .await;
+                let mut loaded_msgs: Option<Vec<Message>> = None;
+                for attempt in 0..3 {
+                    let cid_fetch = cid.clone();
+                    let client_attempt = client.clone();
+                    match crate::runtime::spawn(async move {
+                        client_attempt.get_messages(&cid_fetch, Some(100), None, None).await
+                    })
+                    .await
+                    {
+                        Ok(Ok(msgs)) => {
+                            loaded_msgs = Some(msgs);
+                            break;
+                        }
+                        Ok(Err(err)) => {
+                            eprintln!("[messages] Load failed for {cid} (attempt {}): {err}", attempt + 1);
+                        }
+                        Err(err) => {
+                            eprintln!("[messages] Task failed for {cid} (attempt {}): {err}", attempt + 1);
+                            break;
+                        }
+                    }
+                    if attempt < 2 {
+                        let still_current = view_weak
+                            .upgrade()
+                            .map(|v| {
+                                cx_handle.update(|cx: &mut App| {
+                                    v.read(cx).selected_chat_id.as_deref() == Some(cid.as_str())
+                                })
+                            })
+                            .unwrap_or(false);
+                        if !still_current {
+                            return;
+                        }
+                        let delay = if attempt == 0 { 1 } else { 2 };
+                        cx_handle.background_executor().timer(std::time::Duration::from_secs(delay)).await;
+                    }
+                }
 
                 let _ = cx_handle.update(|cx: &mut App| {
                     if let Some(view) = view_weak.upgrade() {
@@ -455,7 +502,7 @@ impl ChatView {
                             if is_current {
                                 this.is_loading_messages = false;
                             }
-                            if let Ok(Ok(msgs)) = res {
+                            if let Some(msgs) = loaded_msgs {
                                 let has_more = msgs.len() >= 100;
                                 if is_current {
                                     this.has_more = has_more;
@@ -493,31 +540,52 @@ impl ChatView {
     /// the store's version bump makes the next render rebuild its cache in
     /// place. Used when the backend re-resolves names.
     pub(crate) fn refresh_messages_in_place(&mut self, chat_id: &str, cx: &mut Context<Self>) {
-        let base_url = if cx.has_global::<AuthState>() {
-            AuthState::global(cx).base_url.clone()
-        } else {
-            "http://127.0.0.1:3000/api".to_string()
-        };
-        let cid = chat_id.to_string();
-        cx.spawn(move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let cx_handle = cx.clone();
+        let base_url = Self::compose_base_url(cx);
+        let cid = chat_id.to_owned();
+        // The task owns the pending refresh until success. Replacing it cancels
+        // retries and prevents an older response from overwriting a newer one.
+        self.message_refresh = Some(cx.spawn(move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let cx = cx.clone();
             async move {
                 let client = HttpClient::new(&base_url);
-                let cid_fetch = cid.clone();
-                let res = crate::runtime::spawn(async move { client.get_messages(&cid_fetch, Some(100), None, None).await })
-                    .await;
-                let _ = cx_handle.update(|cx: &mut App| {
-                    if let (Ok(Ok(msgs)), Some(view)) = (res, this.upgrade()) {
-                        let has_more = msgs.len() >= 100;
-                        if cx.has_global::<ChatStore>() {
-                            ChatStore::global_mut(cx).set_messages(&cid, msgs, has_more);
-                        }
-                        view.update(cx, |_, cx| cx.notify());
+                let mut delay = 1;
+                loop {
+                    let current = || cx.update(|cx| {
+                        this.upgrade().is_some_and(|view| {
+                            view.read(cx).selected_chat_id.as_deref() == Some(cid.as_str())
+                                && Self::compose_base_url(cx) == base_url
+                                && cx.has_global::<ChatStore>()
+                        })
+                    });
+                    if !current() {
+                        return;
                     }
-                });
+                    let request = client.clone();
+                    let id = cid.clone();
+                    let result = crate::runtime::spawn(async move {
+                        request.get_messages(&id, Some(100), None, None).await
+                    }).await;
+                    if !current() {
+                        return;
+                    }
+                    match result {
+                        Ok(Ok(msgs)) => {
+                            cx.update(|cx| {
+                                ChatStore::global_mut(cx).merge_refresh(&cid, msgs);
+                                if let Some(view) = this.upgrade() {
+                                    view.update(cx, |_, cx| cx.notify());
+                                }
+                            });
+                            return;
+                        }
+                        Ok(Err(err)) => eprintln!("[messages] Refresh failed: {err}"),
+                        Err(err) => eprintln!("[messages] Refresh task failed: {err}"),
+                    }
+                    cx.background_executor().timer(std::time::Duration::from_secs(delay)).await;
+                    delay = (delay * 2).min(30);
+                }
             }
-        })
-        .detach();
+        }));
     }
 
     /// Load older messages when scrolling near the top (paginating backwards)
@@ -529,7 +597,10 @@ impl ChatView {
             Some(id) => id.clone(),
             None => return,
         };
-        let oldest_ts = self.cached_render_messages.first().map(|m| m.msg.timestamp).unwrap_or(0);
+        let Some(boundary) = self.cached_render_messages.first() else { return };
+        let oldest_ts = boundary.msg.timestamp;
+        let cursor = boundary.msg.id.clone();
+        let expected = cursor.clone();
         if oldest_ts == 0 {
             return;
         }
@@ -548,27 +619,24 @@ impl ChatView {
             let cid_async = cid_fetch.clone();
             async move {
                 let client = HttpClient::new(&base_url);
-                let res = crate::runtime::spawn(async move { client.get_messages(&cid_async, Some(40), Some(oldest_ts), None).await })
+                let res = crate::runtime::spawn(async move { client.get_message_page(&cid_async, Some(40), Some(oldest_ts), None, Some(&cursor)).await })
                     .await;
 
                 let _ = cx_handle.update(|cx: &mut App| {
                     if let Some(view) = view_weak.upgrade() {
                         view.update(cx, |this, cx| {
+                            if this.selected_chat_id.as_deref() != Some(cid_fetch.as_str()) {
+                                return;
+                            }
                             this.is_loading_more = false;
                             if let Ok(Ok(older_msgs)) = res {
-                                if older_msgs.is_empty() {
-                                    this.has_more = false;
-                                } else {
-                                    this.has_more = older_msgs.len() >= 40;
-                                    let mut all_msgs = older_msgs;
-                                    for rm in &this.cached_render_messages {
-                                        all_msgs.push(rm.msg.clone());
-                                    }
-                                    all_msgs.sort_by_key(|m| m.timestamp);
-                                    all_msgs.dedup_by(|a, b| a.id == b.id);
-                                    this.rebuild_message_cache_preserve_scroll(&cid_fetch, &all_msgs);
-                                    if cx.has_global::<ChatStore>() {
-                                        ChatStore::global_mut(cx).set_messages(&cid_fetch, all_msgs, this.has_more);
+                                if cx.has_global::<ChatStore>() {
+                                    let store = ChatStore::global_mut(cx);
+                                    let edge = store.messages_by_chat.get(&cid_fetch)
+                                        .and_then(|e| e.messages.first()).map(|m| &m.id);
+                                    if edge == Some(&expected) {
+                                        let has_more = older_msgs.len() >= 40;
+                                        store.prepend_messages(&cid_fetch, older_msgs, has_more);
                                     }
                                 }
                             }
@@ -590,7 +658,10 @@ impl ChatView {
             Some(id) => id.clone(),
             None => return,
         };
-        let newest_ts = self.cached_render_messages.last().map(|m| m.msg.timestamp).unwrap_or(0);
+        let Some(boundary) = self.cached_render_messages.last() else { return };
+        let newest_ts = boundary.msg.timestamp;
+        let cursor = boundary.msg.id.clone();
+        let expected = cursor.clone();
         if newest_ts == 0 {
             return;
         }
@@ -609,25 +680,23 @@ impl ChatView {
             let cid_async = cid_fetch.clone();
             async move {
                 let client = HttpClient::new(&base_url);
-                let res = crate::runtime::spawn(async move { client.get_messages(&cid_async, Some(40), None, Some(newest_ts)).await })
+                let res = crate::runtime::spawn(async move { client.get_message_page(&cid_async, Some(40), None, Some(newest_ts), Some(&cursor)).await })
                     .await;
 
                 let _ = cx_handle.update(|cx: &mut App| {
                     if let Some(view) = view_weak.upgrade() {
                         view.update(cx, |this, cx| {
+                            if this.selected_chat_id.as_deref() != Some(cid_fetch.as_str()) {
+                                return;
+                            }
                             this.is_loading_newer = false;
                             if let Ok(Ok(newer_msgs)) = res {
-                                if newer_msgs.is_empty() {
-                                    this.has_more_next = false;
-                                } else {
-                                    this.has_more_next = newer_msgs.len() >= 40;
-                                    let mut all_msgs: Vec<Message> = this.cached_render_messages.iter().map(|rm| rm.msg.clone()).collect();
-                                    all_msgs.extend(newer_msgs);
-                                    all_msgs.sort_by_key(|m| m.timestamp);
-                                    all_msgs.dedup_by(|a, b| a.id == b.id);
-                                    this.rebuild_message_cache_preserve_scroll(&cid_fetch, &all_msgs);
-                                    if cx.has_global::<ChatStore>() {
-                                        ChatStore::global_mut(cx).set_messages(&cid_fetch, all_msgs, this.has_more);
+                                if cx.has_global::<ChatStore>() {
+                                    let store = ChatStore::global_mut(cx);
+                                    let edge = store.messages_by_chat.get(&cid_fetch)
+                                        .and_then(|e| e.messages.last()).map(|m| &m.id);
+                                    if edge == Some(&expected) {
+                                        store.append_messages(&cid_fetch, newer_msgs);
                                     }
                                 }
                             }

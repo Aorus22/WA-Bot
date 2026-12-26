@@ -432,7 +432,7 @@ func (h *Handler) SaveAndBroadcastMessage(msg *repository.Message) {
 			}
 			senderName, chatName := msg.SenderName, msg.ChatName
 			if msg.From != "me" {
-				resolver := h.newNameResolver()
+				resolver := h.nameResolver(false)
 				senderName = resolver.resolve(msg.From, senderName)
 				if !strings.HasSuffix(resolvedChatID, "@g.us") {
 					chatName = resolver.resolve(resolvedChatID, chatName)

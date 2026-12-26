@@ -72,6 +72,10 @@ type WhatsAppClient struct {
 	presenceMu   sync.Mutex
 	presenceIdle *time.Timer
 
+	// watchdogStop stops the sleep/wake reconnect watchdog on Disconnect or ResetSession.
+	watchdogMu   sync.Mutex
+	watchdogStop context.CancelFunc
+
 	appStateMutationMu      sync.Mutex
 	appStateRecoveryMu      sync.Mutex
 	appStateRecoveryWaiters map[appstate.WAPatchName][]chan struct{}
@@ -765,15 +769,95 @@ func (w *WhatsAppClient) GetGroupParticipants(groupJID waTypes.JID) ([]waTypes.G
 }
 
 func (w *WhatsAppClient) Connect() error {
-	return w.client.Connect()
+	if err := w.client.Connect(); err != nil {
+		return err
+	}
+	w.startWakeWatchdog()
+	return nil
 }
 
 func (w *WhatsAppClient) Disconnect() {
+	w.stopWakeWatchdog()
 	w.client.Disconnect()
 }
 
+// startWakeWatchdog detects OS suspend/resume via a jump between wall clock
+// and monotonic clock, and forces an immediate reconnect so half-open TCP
+// sockets do not hang for minutes waiting on keepalive timeouts.
+func (w *WhatsAppClient) startWakeWatchdog() {
+	w.watchdogMu.Lock()
+	if w.watchdogStop != nil {
+		w.watchdogStop()
+	}
+	ctx, stop := context.WithCancel(context.Background())
+	w.watchdogStop = stop
+	client := w.client
+	w.watchdogMu.Unlock()
+
+	go func() {
+		ticker := time.NewTicker(10 * time.Second)
+		defer ticker.Stop()
+		lastWall := time.Now().Round(0)
+		lastMono := time.Now()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case now := <-ticker.C:
+				wallDelta := now.Round(0).Sub(lastWall)
+				monoDelta := now.Sub(lastMono)
+				lastWall = now.Round(0)
+				lastMono = now
+				if wallJump := wallDelta - monoDelta; wallJump > 20*time.Second {
+					if client == nil || client.Store == nil || client.Store.ID == nil {
+						continue
+					}
+					fmt.Printf("[WATCHDOG] System wake detected (clock jumped %v), reconnecting WhatsApp...\n", wallJump.Round(time.Second))
+					client.Disconnect()
+					retryWakeConnect(ctx, client.ConnectContext, 500*time.Millisecond)
+					lastWall = time.Now().Round(0)
+					lastMono = time.Now()
+				}
+			}
+		}
+	}()
+}
+
+// Keep the connection context alive until the session is stopped.
+func retryWakeConnect(ctx context.Context, connect func(context.Context) error, delay time.Duration) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(delay):
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		err := connect(ctx)
+		if err == nil || errors.Is(err, whatsmeow.ErrAlreadyConnected) || errors.Is(err, waStore.ErrDeviceDeleted) || ctx.Err() != nil {
+			return
+		}
+		delay = min(2*delay, 30*time.Second)
+		fmt.Printf("[WATCHDOG] Reconnect failed: %v, retrying in %v\n", err, delay)
+	}
+}
+
+func (w *WhatsAppClient) stopWakeWatchdog() {
+	w.watchdogMu.Lock()
+	if w.watchdogStop != nil {
+		w.watchdogStop()
+		w.watchdogStop = nil
+	}
+	w.watchdogMu.Unlock()
+}
+
 func (w *WhatsAppClient) Logout() error {
-	return w.client.Logout(context.Background())
+	err := w.client.Logout(context.Background())
+	if err == nil {
+		w.stopWakeWatchdog()
+	}
+	return err
 }
 
 func (w *WhatsAppClient) GetClient() interface{} {
@@ -983,6 +1067,7 @@ func (w *WhatsAppClient) Phone() string {
 // the process. The WhatsAppClient pointer, registered event handlers and the
 // call client wiring stay valid. Call it after Logout / events.LoggedOut.
 func (w *WhatsAppClient) ResetSession() {
+	w.stopWakeWatchdog()
 	refreshWAVersion()
 	old := w.client
 	if old != nil {

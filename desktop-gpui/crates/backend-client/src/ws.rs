@@ -556,24 +556,47 @@ impl WsClient {
                         }
 
                         let mut normal_close = false;
+                        let mut ping_interval = tokio::time::interval(Duration::from_secs(20));
+                        // Consume the immediate first tick so we ping after 20s.
+                        ping_interval.tick().await;
+                        let mut last_activity = tokio::time::Instant::now();
+                        const READ_TIMEOUT: Duration = Duration::from_secs(45);
 
-                        while let Some(msg_res) = stream.next().await {
-                            match msg_res {
-                                Ok(TungsteniteMessage::Text(text)) => {
-                                    if let Ok(msg) = serde_json::from_str::<WsMessage>(&text) {
-                                        let _ = sender.send(msg.to_event());
-                                    }
-                                }
-                                Ok(TungsteniteMessage::Close(frame)) => {
-                                    if let Some(CloseFrame { code, .. }) = frame {
-                                        if code == CloseCode::Normal {
-                                            normal_close = true;
+                        loop {
+                            tokio::select! {
+                                msg_opt = stream.next() => {
+                                    let Some(msg_res) = msg_opt else {
+                                        break;
+                                    };
+                                    last_activity = tokio::time::Instant::now();
+                                    match msg_res {
+                                        Ok(TungsteniteMessage::Text(text)) => {
+                                            if let Ok(msg) = serde_json::from_str::<WsMessage>(&text) {
+                                                let _ = sender.send(msg.to_event());
+                                            }
                                         }
+                                        Ok(TungsteniteMessage::Close(frame)) => {
+                                            if let Some(CloseFrame { code, .. }) = frame {
+                                                if code == CloseCode::Normal {
+                                                    normal_close = true;
+                                                }
+                                            }
+                                            break;
+                                        }
+                                        Ok(_) => {}
+                                        Err(_) => break,
                                     }
-                                    break;
                                 }
-                                Ok(_) => {}
-                                Err(_) => break,
+                                _ = ping_interval.tick() => {
+                                    if last_activity.elapsed() >= READ_TIMEOUT {
+                                        eprintln!("[websocket] Read timeout ({:?}), reconnecting...", READ_TIMEOUT);
+                                        break;
+                                    }
+                                    if stream.send(TungsteniteMessage::Ping(Vec::new().into())).await.is_err() {
+                                        eprintln!("[websocket] Ping failed, reconnecting...");
+                                        break;
+                                    }
+                                }
                             }
                         }
 

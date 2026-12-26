@@ -228,7 +228,9 @@ impl ChatView {
                                     this.has_more_next = true;
                                     this.rebuild_message_cache(&cid, &msgs);
                                     if cx.has_global::<ChatStore>() {
-                                        ChatStore::global_mut(cx).set_messages(&cid, msgs, true);
+                                        let store = ChatStore::global_mut(cx);
+                                        store.set_messages(&cid, msgs, true);
+                                        store.ensure_chat_state(&cid).has_more_next = true;
                                     }
                                     if let Some(pos) = this.cached_render_messages.iter().position(|m| m.msg.id == target_mid) {
                                         this.scroll_to_message_item(pos + 1);

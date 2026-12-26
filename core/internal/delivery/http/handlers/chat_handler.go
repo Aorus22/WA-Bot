@@ -31,8 +31,9 @@ func (ch *ChatHandler) GetChats(w http.ResponseWriter, r *http.Request) {
 
 	chats, err := ch.handler.msgRepo.GetChats()
 	if err == nil {
-		ch.handler.applyChatNames(chats)
-		ch.handler.applyChatPreviewMentions(chats)
+		resolver := ch.handler.newNameResolver()
+		resolver.applyChatNames(chats)
+		ch.handler.applyChatPreviewMentions(chats, resolver)
 	}
 	if err != nil {
 		fmt.Printf("Error getting chats: %v\n", err)
@@ -84,7 +85,7 @@ func (ch *ChatHandler) GetMessages(w http.ResponseWriter, r *http.Request) {
 		fmt.Sscanf(afterStr, "%d", &after)
 	}
 
-	messages, err := ch.handler.msgRepo.GetMessages(chatID, limit, before, after)
+	messages, err := ch.handler.msgRepo.GetMessagePage(chatID, limit, before, after, r.URL.Query().Get("cursor"))
 	if err != nil {
 		ch.handler.sendError(w, http.StatusInternalServerError, err.Error())
 		return

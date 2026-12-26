@@ -4,6 +4,7 @@ use http_client::{
     http::HeaderValue, AsyncBody, HttpClient, RedirectPolicy, Request, RequestTimeout, Response,
     Url,
 };
+use std::time::Duration;
 use reqwest::{redirect::Policy, Client};
 use wabot_app::runtime;
 
@@ -17,8 +18,15 @@ impl AssetClient {
     pub fn new() -> anyhow::Result<Self> {
         Ok(Self {
             agent: HeaderValue::from_static("wabot/1.0"),
-            direct: Client::builder().redirect(Policy::none()).build()?,
-            redirects: Client::builder().build()?,
+            direct: Client::builder()
+                .connect_timeout(Duration::from_secs(5))
+                .timeout(Duration::from_secs(30))
+                .redirect(Policy::none())
+                .build()?,
+            redirects: Client::builder()
+                .connect_timeout(Duration::from_secs(5))
+                .timeout(Duration::from_secs(30))
+                .build()?,
         })
     }
 }
@@ -40,6 +48,8 @@ impl HttpClient for AssetClient {
         let client = match parts.extensions.get::<RedirectPolicy>() {
             Some(RedirectPolicy::FollowAll) => Ok(self.redirects.clone()),
             Some(RedirectPolicy::FollowLimit(n)) => Client::builder()
+                .connect_timeout(Duration::from_secs(5))
+                .timeout(Duration::from_secs(30))
                 .redirect(Policy::limited(*n as usize))
                 .build(),
             _ => Ok(self.direct.clone()),

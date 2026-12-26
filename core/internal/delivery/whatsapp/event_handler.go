@@ -1093,7 +1093,9 @@ func (h *WhatsAppEventHandler) handleMessage(evt *events.Message) {
 	// Update sender info in background
 	if h.msgStore != nil && !evt.Info.IsFromMe {
 		go func() {
-			avatar, _ := h.waClient.GetProfilePictureInfo(context.Background(), senderJID.String())
+			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+			defer cancel()
+			avatar, _ := h.waClient.GetProfilePictureInfo(ctx, senderJID.String())
 			h.msgStore.SaveContact(&repository.Contact{
 				ID:     senderJID.String(),
 				Name:   senderName,
@@ -1170,9 +1172,11 @@ func (h *WhatsAppEventHandler) handleMessage(evt *events.Message) {
 	// 2. Update group name/avatar in background if it's a group
 	if evt.Info.IsGroup {
 		go func() {
-			groupInfo, err := h.waClient.GetGroupInfo(context.Background(), chatID)
+			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+			defer cancel()
+			groupInfo, err := h.waClient.GetGroupInfo(ctx, chatID)
 			if err == nil && groupInfo != nil {
-				avatarURL, _ := h.waClient.GetProfilePictureInfo(context.Background(), chatID)
+				avatarURL, _ := h.waClient.GetProfilePictureInfo(ctx, chatID)
 				if h.msgStore != nil {
 					if groupInfo.Name != "" {
 						h.msgStore.UpdateChatName(chatID, groupInfo.Name)
@@ -1193,7 +1197,9 @@ func (h *WhatsAppEventHandler) handleMessage(evt *events.Message) {
 		}()
 	} else {
 		go func() {
-			avatarURL, err := h.waClient.GetProfilePictureInfo(context.Background(), chatID)
+			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+			defer cancel()
+			avatarURL, err := h.waClient.GetProfilePictureInfo(ctx, chatID)
 			if err == nil && avatarURL != "" && h.msgStore != nil {
 				h.msgStore.UpdateChatAvatar(chatID, avatarURL)
 			}

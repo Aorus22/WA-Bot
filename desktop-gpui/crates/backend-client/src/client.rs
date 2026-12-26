@@ -23,9 +23,24 @@ impl HttpClient {
         if !base_url.ends_with("/api") {
             base_url.push_str("/api");
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        let client = {
+            static SHARED_CLIENT: std::sync::OnceLock<Client> = std::sync::OnceLock::new();
+            SHARED_CLIENT
+                .get_or_init(|| {
+                    Client::builder()
+                        .connect_timeout(std::time::Duration::from_secs(5))
+                        .timeout(std::time::Duration::from_secs(30))
+                        .build()
+                        .unwrap_or_default()
+                })
+                .clone()
+        };
+        #[cfg(target_arch = "wasm32")]
+        let client = Client::builder().build().unwrap_or_default();
         Self {
             base_url,
-            client: Client::builder().build().unwrap_or_default(),
+            client,
         }
     }
 
@@ -61,6 +76,14 @@ impl HttpClient {
             let root = self.base_url.trim_end_matches("/api");
             format!("{root}/{}", url.trim_start_matches('/'))
         };
+        #[cfg(not(target_arch = "wasm32"))]
+        let resp = self
+            .client
+            .get(&target)
+            .timeout(std::time::Duration::from_secs(120))
+            .send()
+            .await?;
+        #[cfg(target_arch = "wasm32")]
         let resp = self.client.get(&target).send().await?;
         if !resp.status().is_success() {
             return Err(ClientError::Api {
@@ -228,6 +251,17 @@ impl HttpClient {
         before: Option<i64>,
         after: Option<i64>,
     ) -> Result<Vec<Message>> {
+        self.get_message_page(chat_id, limit, before, after, None).await
+    }
+
+    pub async fn get_message_page(
+        &self,
+        chat_id: &str,
+        limit: Option<usize>,
+        before: Option<i64>,
+        after: Option<i64>,
+        cursor: Option<&str>,
+    ) -> Result<Vec<Message>> {
         let mut url = format!(
             "{}/chats/{}/messages?limit={}",
             self.base_url,
@@ -239,6 +273,9 @@ impl HttpClient {
         }
         if let Some(a) = after {
             url.push_str(&format!("&after={}", a));
+        }
+        if let Some(id) = cursor {
+            url.push_str(&format!("&cursor={}", urlencoding(id)));
         }
         let resp = self.client.get(url).send().await?;
         Self::handle_response(resp).await

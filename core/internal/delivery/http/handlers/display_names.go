@@ -18,15 +18,23 @@ const (
 )
 
 // nameResolver turns a JID into the name to display under the current mode.
-// Create one per request: it caches lookups for its lifetime.
+// Create one per request: it preloads contacts and LID mappings once instead
+// of issuing per-chat SQLite queries.
 type nameResolver struct {
-	h     *Handler
-	mode  string
-	own   map[string]bool
-	cache map[string]string
+	h        *Handler
+	mode     string
+	own      map[string]bool
+	cache    map[string]string
+	contacts map[waTypes.JID]waTypes.ContactInfo
+	lids     map[string]string
 }
 
 func (h *Handler) newNameResolver() *nameResolver {
+	return h.nameResolver(true)
+}
+
+// Live messages only need a handful of contacts. Use targeted lookups there.
+func (h *Handler) nameResolver(bulk bool) *nameResolver {
 	mode := nameModeProfile
 	if h.settingsRepo != nil {
 		if value, err := h.settingsRepo.Get(context.Background(), settingContactNameMode); err == nil && value == nameModeSaved {
@@ -37,7 +45,26 @@ func (h *Handler) newNameResolver() *nameResolver {
 	for _, jid := range h.ownMentionJIDs() {
 		own[jid] = true
 	}
-	return &nameResolver{h: h, mode: mode, own: own, cache: make(map[string]string)}
+	var contacts map[waTypes.JID]waTypes.ContactInfo
+	if bulk && h.client != nil && h.client.CoreClient() != nil && h.client.CoreClient().Store != nil && h.client.CoreClient().Store.Contacts != nil {
+		if all, err := h.client.CoreClient().Store.Contacts.GetAllContacts(context.Background()); err == nil {
+			contacts = all
+		}
+	}
+	var lids map[string]string
+	if bulk && h.msgRepo != nil {
+		if all, err := h.msgRepo.GetAllLIDMappings(); err == nil {
+			lids = all
+		}
+	}
+	return &nameResolver{
+		h:        h,
+		mode:     mode,
+		own:      own,
+		cache:    make(map[string]string),
+		contacts: contacts,
+		lids:     lids,
+	}
 }
 
 // resolve returns the display name for jid. stored is the name saved with the
@@ -60,34 +87,52 @@ func (r *nameResolver) resolve(jid, stored string) string {
 }
 
 func (r *nameResolver) compute(jid, stored string) string {
-	phoneJID := r.h.resolveMentionJID(jid)
+	phoneJID := jid
+	if r.lids != nil {
+		if mapped, ok := r.lids[jid]; ok && mapped != "" {
+			phoneJID = mapped
+		} else if strings.HasSuffix(jid, "@lid") {
+			phoneJID = r.h.resolveMentionJID(jid)
+			r.lids[jid] = phoneJID
+		}
+	} else {
+		phoneJID = r.h.resolveMentionJID(jid)
+	}
 	if r.own[phoneJID] {
 		return stored
 	}
 	var saved, push, business string
-	if r.h.client != nil && r.h.client.CoreClient() != nil && r.h.client.CoreClient().Store != nil {
-		contacts := r.h.client.CoreClient().Store.Contacts
-		if contacts != nil {
-			for _, candidate := range []string{phoneJID, jid} {
-				parsed, err := waTypes.ParseJID(candidate)
-				if err != nil {
-					continue
-				}
-				info, err := contacts.GetContact(context.Background(), parsed)
-				if err != nil || !info.Found {
-					continue
-				}
-				if saved == "" {
-					saved = firstNonEmpty(info.FullName, info.FirstName)
-				}
-				if push == "" {
-					push = strings.TrimSpace(info.PushName)
-				}
-				if business == "" {
-					business = strings.TrimSpace(info.BusinessName)
-				}
+	lookup := func(candidate string) {
+		parsed, err := waTypes.ParseJID(candidate)
+		if err != nil {
+			return
+		}
+		var info waTypes.ContactInfo
+		var ok bool
+		if r.contacts != nil {
+			info, ok = r.contacts[parsed]
+		} else if r.h.client != nil && r.h.client.CoreClient() != nil && r.h.client.CoreClient().Store != nil && r.h.client.CoreClient().Store.Contacts != nil {
+			if fetched, err := r.h.client.CoreClient().Store.Contacts.GetContact(context.Background(), parsed); err == nil && fetched.Found {
+				info = fetched
+				ok = true
 			}
 		}
+		if !ok || !info.Found {
+			return
+		}
+		if saved == "" {
+			saved = firstNonEmpty(info.FullName, info.FirstName)
+		}
+		if push == "" {
+			push = strings.TrimSpace(info.PushName)
+		}
+		if business == "" {
+			business = strings.TrimSpace(info.BusinessName)
+		}
+	}
+	lookup(phoneJID)
+	if jid != phoneJID {
+		lookup(jid)
 	}
 	number := ""
 	if strings.HasSuffix(phoneJID, "@s.whatsapp.net") {
@@ -119,7 +164,10 @@ func firstNonEmpty(values ...string) string {
 
 // applyChatNames renames one-to-one chats; group names are not affected.
 func (h *Handler) applyChatNames(chats []repository.Chat) {
-	resolver := h.newNameResolver()
+	h.newNameResolver().applyChatNames(chats)
+}
+
+func (resolver *nameResolver) applyChatNames(chats []repository.Chat) {
 	for i := range chats {
 		if !chats[i].IsGroup {
 			if name := resolver.resolve(chats[i].ID, chats[i].Name); name != "" {
