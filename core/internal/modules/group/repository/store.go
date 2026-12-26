@@ -34,33 +34,76 @@ func ReadOnlyRole(announce bool, ownRole string) bool {
 }
 
 func (s *Store) SaveGroupCache(g *GroupCache) error {
+	db := s.ms.DB().Cur()
+	if err := ResolveParticipantNames(db, []*GroupCache{g}); err != nil {
+		return err
+	}
 	s.ms.Lock()
 	defer s.ms.Unlock()
+	if db != s.ms.DB().Cur() {
+		return fmt.Errorf("account changed while resolving group participants")
+	}
 	return s.SaveGroupCacheLocked(g)
 }
 
+// ResolveParticipantNames runs without the shared store lock. Pin the account
+// handle so a switch cannot mix names from two different databases.
+func ResolveParticipantNames(db *sql.DB, groups []*GroupCache) error {
+	names := make(map[string]string)
+	var ids []any
+	for _, g := range groups {
+		for _, p := range g.Participants {
+			if _, seen := names[p.JID]; !seen && p.Name == "" && p.JID != "" {
+				names[p.JID] = ""
+				ids = append(ids, p.JID)
+			}
+		}
+	}
+	for len(ids) > 0 {
+		n := min(len(ids), 400)
+		rows, err := db.Query(`WITH wanted(jid) AS (VALUES `+strings.Repeat("(?),", n-1)+`(?))
+			SELECT w.jid, COALESCE(NULLIF(c.name, ''), (
+				SELECT sender_name FROM messages INDEXED BY idx_messages_sender_timestamp
+				WHERE sender_id IN (w.jid,
+					(SELECT lid FROM lid_mapping WHERE pn_jid = w.jid),
+					(SELECT pn_jid FROM lid_mapping WHERE lid = w.jid))
+				AND trim(ifnull(sender_name, '')) <> ''
+				ORDER BY timestamp DESC, rowid DESC LIMIT 1
+			), '')
+			FROM wanted w LEFT JOIN contacts c ON c.jid = w.jid`, ids[:n]...)
+		if err != nil {
+			return fmt.Errorf("resolve group names: %w", err)
+		}
+		for rows.Next() {
+			var id, name string
+			if err := rows.Scan(&id, &name); err != nil {
+				rows.Close()
+				return err
+			}
+			names[id] = name
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		ids = ids[n:]
+	}
+	for _, g := range groups {
+		for i, p := range g.Participants {
+			if p.Name == "" {
+				g.Participants[i].Name = names[p.JID]
+			}
+		}
+	}
+	return nil
+}
+
+// SaveGroupCacheLocked persists a group with resolved participant names.
 func (s *Store) SaveGroupCacheLocked(g *GroupCache) error {
 	db := s.ms.DB()
 	participants := g.Participants
 	if participants == nil {
 		participants = []GroupParticipantInfo{}
-	}
-	for i := range participants {
-		if participants[i].Name == "" {
-			var name string
-			_ = db.QueryRow("SELECT name FROM contacts WHERE jid = ?", participants[i].JID).Scan(&name)
-			if name == "" {
-				_ = db.QueryRow(`
-					SELECT sender_name FROM messages
-					WHERE (sender_id = ?
-					   OR sender_id = COALESCE((SELECT lid FROM lid_mapping WHERE pn_jid = ?), '')
-					   OR sender_id = COALESCE((SELECT pn_jid FROM lid_mapping WHERE lid = ?), ''))
-					  AND trim(ifnull(sender_name, '')) <> ''
-					ORDER BY timestamp DESC LIMIT 1
-				`, participants[i].JID, participants[i].JID, participants[i].JID).Scan(&name)
-			}
-			participants[i].Name = name
-		}
 	}
 	raw, err := json.Marshal(participants)
 	if err != nil {
@@ -68,8 +111,20 @@ func (s *Store) SaveGroupCacheLocked(g *GroupCache) error {
 	}
 
 	_, err = db.Exec(`
-		INSERT OR REPLACE INTO group_cache (jid, name, description, owner, locked, announce, join_approval, member_add_mode, own_role, participants, updated_at, is_community, is_announcement, community_jid)
+		INSERT INTO group_cache (jid, name, description, owner, locked, announce, join_approval, member_add_mode, own_role, participants, updated_at, is_community, is_announcement, community_jid)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	ON CONFLICT(jid) DO UPDATE SET
+		name=excluded.name, description=excluded.description, owner=excluded.owner,
+		locked=excluded.locked, announce=excluded.announce, join_approval=excluded.join_approval,
+		member_add_mode=excluded.member_add_mode, own_role=excluded.own_role,
+		participants=excluded.participants, updated_at=excluded.updated_at,
+		is_community=excluded.is_community, is_announcement=excluded.is_announcement,
+		community_jid=excluded.community_jid
+	WHERE (name, description, owner, locked, announce, join_approval, member_add_mode,
+		own_role, participants, is_community, is_announcement, community_jid)
+	IS NOT (excluded.name, excluded.description, excluded.owner, excluded.locked,
+		excluded.announce, excluded.join_approval, excluded.member_add_mode, excluded.own_role,
+		excluded.participants, excluded.is_community, excluded.is_announcement, excluded.community_jid)
 	`, g.JID, g.Name, g.Description, g.Owner,
 		database.BoolInt(g.Locked), database.BoolInt(g.Announce), database.BoolInt(g.JoinApproval),
 		g.MemberAddMode, g.OwnRole, string(raw), time.Now().UnixMilli(),
@@ -78,7 +133,8 @@ func (s *Store) SaveGroupCacheLocked(g *GroupCache) error {
 		return err
 	}
 	if g.Name != "" {
-		_, _ = db.Exec("UPDATE chats SET name = ?, updated_at = ? WHERE id = ?", g.Name, time.Now().Unix(), g.JID)
+		_, err = db.Exec("UPDATE chats SET name = ?, updated_at = ? WHERE id = ? AND name IS NOT ?", g.Name, time.Now().Unix(), g.JID, g.Name)
+		return err
 	}
 	return nil
 }

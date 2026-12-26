@@ -1,6 +1,7 @@
 package community_test
 
 import (
+	"fmt"
 	"testing"
 
 	chatrepo "wa-bot/internal/modules/chat/repository"
@@ -108,5 +109,47 @@ func TestRemovingACommunityKeepsItsGroups(t *testing.T) {
 	}
 	if group, err := stores.Groups.GetGroupCache(testSubgroup); err != nil || group.CommunityJID != "" {
 		t.Fatalf("subgroup = %+v, %v", group, err)
+	}
+}
+
+func TestBatchNamesAndUnchangedGroupCache(t *testing.T) {
+	stores := testkit.NewMessageStore(t)
+	db := stores.Messages.SharedDB().DB()
+	if _, err := db.Exec(`INSERT INTO contacts(id,jid,name) VALUES('a','a','Saved');
+ INSERT INTO lid_mapping(lid,pn_jid) VALUES('b@lid','b@s.whatsapp.net');
+ INSERT INTO messages(id,chat_id,sender_id,sender_name,timestamp) VALUES
+ ('1','x','a','Other',1),('2','x','b@lid','Older',2),('3','x','b@s.whatsapp.net','Latest',3)`); err != nil {
+		t.Fatal(err)
+	}
+	g := &groupmodel.GroupCache{JID: testPlainGroup, OwnRole: "member", Participants: []groupmodel.GroupParticipantInfo{
+		{JID: "a"}, {JID: "b@lid"}, {JID: "a", Name: "Provided"}, {JID: "missing"}}}
+	for i := 0; i < 420; i++ {
+		g.Participants = append(g.Participants, groupmodel.GroupParticipantInfo{JID: fmt.Sprintf("missing%d", i)})
+	}
+	save := func() {
+		t.Helper()
+		if err := stores.Communities.SaveJoinedGroups([]*groupmodel.GroupCache{g}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save()
+	for i, want := range []string{"Saved", "Latest", "Provided", ""} {
+		if g.Participants[i].Name != want {
+			t.Fatalf("participant %d got %q", i, g.Participants[i].Name)
+		}
+	}
+	if _, err := db.Exec("UPDATE group_cache SET updated_at=42"); err != nil {
+		t.Fatal(err)
+	}
+	save()
+	cached, err := stores.Groups.GetGroupCache(g.JID)
+	if err != nil || cached.UpdatedAt != 42 {
+		t.Fatalf("unchanged group rewritten: %v", err)
+	}
+	g.Name = "Renamed"
+	save()
+	cached, err = stores.Groups.GetGroupCache(g.JID)
+	if err != nil || cached.Name != g.Name {
+		t.Fatalf("changed group not updated: %v", err)
 	}
 }

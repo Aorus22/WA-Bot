@@ -2,6 +2,9 @@ package repository
 
 import (
 	"database/sql"
+	"fmt"
+	"sync"
+	"time"
 
 	"wa-bot/internal/modules/community/model"
 	groupmodel "wa-bot/internal/modules/group/model"
@@ -10,6 +13,7 @@ import (
 )
 
 type Store struct {
+	syncMu sync.Mutex
 	ms     *msgstore.Store
 	groups *grouprepo.Store
 }
@@ -19,21 +23,36 @@ func NewStore(ms *msgstore.Store, groups *grouprepo.Store) *Store {
 }
 
 func (s *Store) SaveJoinedGroups(groups []*groupmodel.GroupCache) error {
-	s.ms.Lock()
-	defer s.ms.Unlock()
-
-	db := s.ms.DB()
+	db := s.ms.DB().Cur()
+	// Serialize full snapshots without blocking ordinary chat reads/writes.
+	s.syncMu.Lock()
+	defer s.syncMu.Unlock()
+	start := time.Now()
+	if err := grouprepo.ResolveParticipantNames(db, groups); err != nil {
+		return err
+	}
+	namesElapsed := time.Since(start)
 	joined := make(map[string]bool, len(groups))
 	for _, g := range groups {
 		joined[g.JID] = true
-		if err := s.groups.SaveGroupCacheLocked(g); err != nil {
+		s.ms.Lock()
+		if db != s.ms.DB().Cur() {
+			s.ms.Unlock()
+			return fmt.Errorf("account changed during group sync")
+		}
+		err := s.groups.SaveGroupCacheLocked(g)
+		if err == nil && g.CommunityJID != "" && !g.IsCommunity {
+			err = s.groups.EnsureGroupChatLocked(g.JID, g.Name, 0)
+		}
+		s.ms.Unlock()
+		if err != nil {
 			return err
 		}
-		if g.CommunityJID != "" && !g.IsCommunity {
-			if err := s.groups.EnsureGroupChatLocked(g.JID, g.Name, 0); err != nil {
-				return err
-			}
-		}
+	}
+	s.ms.Lock()
+	defer s.ms.Unlock()
+	if db != s.ms.DB().Cur() {
+		return fmt.Errorf("account changed during group sync")
 	}
 	rows, err := db.Query("SELECT jid FROM group_cache WHERE ifnull(own_role,'') <> ''")
 	if err != nil {
@@ -50,6 +69,10 @@ func (s *Store) SaveJoinedGroups(groups []*groupmodel.GroupCache) error {
 			left = append(left, jid)
 		}
 	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
 	if err := rows.Close(); err != nil {
 		return err
 	}
@@ -58,6 +81,7 @@ func (s *Store) SaveJoinedGroups(groups []*groupmodel.GroupCache) error {
 			return err
 		}
 	}
+	fmt.Printf("[GROUP] Synced %d groups in %v (names %v)\n", len(groups), time.Since(start), namesElapsed)
 	return nil
 }
 

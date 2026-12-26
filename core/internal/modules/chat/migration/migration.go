@@ -201,6 +201,12 @@ func Up(db *sql.DB) error {
 	_, _ = db.Exec("ALTER TABLE message_read_receipts ADD COLUMN delivered_at INTEGER NOT NULL DEFAULT 0")
 	_, _ = db.Exec("ALTER TABLE messages ADD COLUMN is_automatic INTEGER DEFAULT 0")
 	_, _ = db.Exec("ALTER TABLE messages ADD COLUMN sender_name TEXT")
+	// Create only after older databases have acquired sender_name.
+	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS idx_messages_sender_timestamp
+		ON messages(sender_id, timestamp DESC) WHERE trim(ifnull(sender_name, '')) <> ''`); err != nil {
+		return fmt.Errorf("index sender names: %w", err)
+	}
+
 	_, _ = db.Exec("ALTER TABLE chats ADD COLUMN unread INTEGER DEFAULT 0")
 	_, _ = db.Exec("ALTER TABLE chats ADD COLUMN archived INTEGER DEFAULT 0")
 	_, _ = db.Exec("ALTER TABLE chats ADD COLUMN pinned_at INTEGER")
