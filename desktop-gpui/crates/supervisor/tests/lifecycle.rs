@@ -171,13 +171,13 @@ async fn live_backend_if_go_available() {
     }
     // Locate repo root (crates/supervisor -> crates -> desktop-gpui -> repo).
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let repo_root = manifest
+    let core_dir = manifest
         .ancestors()
         .nth(3)
         .expect("repo root above desktop-gpui")
-        .to_path_buf();
-    if !repo_root.join("cmd/api").is_dir() {
-        eprintln!("SKIP: cmd/api not found under {}", repo_root.display());
+        .join("core");
+    if !core_dir.join("cmd").is_dir() {
+        eprintln!("SKIP: cmd not found under {}", core_dir.display());
         return;
     }
     let tmp = tempfile::tempdir().unwrap();
@@ -188,8 +188,8 @@ async fn live_backend_if_go_available() {
     let build = std::process::Command::new("go")
         .args(["build", "-o"])
         .arg(&bin)
-        .arg("./cmd/api")
-        .current_dir(&repo_root)
+        .arg("./cmd")
+        .current_dir(&core_dir)
         .output();
     let Ok(out) = build else {
         eprintln!("SKIP: `go build` could not run");
@@ -197,7 +197,7 @@ async fn live_backend_if_go_available() {
     };
     if !out.status.success() {
         eprintln!(
-            "SKIP: `go build ./cmd/api` failed: {}",
+            "SKIP: `go build ./cmd` failed: {}",
             String::from_utf8_lossy(&out.stderr)
         );
         return;

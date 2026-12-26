@@ -12,7 +12,7 @@ COPY core/ ./
 COPY bin/ ./bin/
 
 RUN --mount=type=cache,target=/root/.cache/go-build \
-    CGO_ENABLED=1 GOOS=linux GOARCH=amd64 go build -o wa-bot ./cmd/api
+    CGO_ENABLED=1 GOOS=linux GOARCH=amd64 go build -o wa-bot ./cmd
 
 # Frontend Builder Stage
 FROM node:22-alpine AS web-builder

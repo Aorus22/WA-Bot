@@ -18,7 +18,7 @@ ifeq ($(OS),Windows_NT)
     NPM_INSTALL_DESKTOP = cd /D desktop && npm install
     NPM_BUILD_WEB = cd /D web && npm run build
     NPM_BUILD_ELECTRON = cd /D desktop && npm run build:win -- --config.directories.output=../compiled/electron
-    BUILD_CORE = cd /D core && go build -trimpath -ldflags "-s -w" -o ../wa-bot-backend$(EXE_EXT) ./cmd/api
+    BUILD_CORE = cd /D core && go build -trimpath -ldflags "-s -w" -o ../wa-bot-backend$(EXE_EXT) ./cmd
     DOWNLOAD_CORE = cd /D core && go mod download
     TEST_CORE = cd /D core && go test ./...
     BUILD_GPUI_WINDOWS = powershell -NoProfile -ExecutionPolicy Bypass -File "desktop-gpui/scripts/build-windows.ps1"
@@ -32,7 +32,7 @@ else
     NPM_INSTALL_DESKTOP = cd desktop && npm install
     NPM_BUILD_WEB = cd web && npm run build
     NPM_BUILD_ELECTRON = cd desktop && npm run $(ELECTRON_BUILD_SCRIPT) -- --config.directories.output=../compiled/electron
-    BUILD_CORE = cd core && go build -trimpath -ldflags "-s -w" -o ../wa-bot-backend$(EXE_EXT) ./cmd/api
+    BUILD_CORE = cd core && go build -trimpath -ldflags "-s -w" -o ../wa-bot-backend$(EXE_EXT) ./cmd
     DOWNLOAD_CORE = cd core && go mod download
     TEST_CORE = cd core && go test ./...
     BUILD_GPUI_WINDOWS = bash desktop-gpui/scripts/build-windows.sh

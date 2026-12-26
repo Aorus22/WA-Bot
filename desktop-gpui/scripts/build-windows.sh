@@ -23,16 +23,16 @@ fi
 
 echo "==> [1/3] Building Go backend (Windows release)..."
 if [[ "$IS_WINDOWS" -eq 1 ]]; then
-    (cd "$ROOT_DIR/core" && go build -trimpath -ldflags "-s -w" -o "$ROOT_DIR/wa-bot-backend.exe" ./cmd/api)
+    (cd "$ROOT_DIR/core" && go build -trimpath -ldflags "-s -w" -o "$ROOT_DIR/wa-bot-backend.exe" ./cmd)
 else
     if command -v x86_64-w64-mingw32-gcc >/dev/null 2>&1; then
         (cd "$ROOT_DIR/core" && CGO_ENABLED=1 CC=x86_64-w64-mingw32-gcc GOOS=windows GOARCH=amd64 \
-            go build -trimpath -ldflags "-s -w" -o "$ROOT_DIR/wa-bot-backend.exe" ./cmd/api)
+            go build -trimpath -ldflags "-s -w" -o "$ROOT_DIR/wa-bot-backend.exe" ./cmd)
     else
         echo "WARNING: x86_64-w64-mingw32-gcc not found. Building backend with CGO_ENABLED=0."
         echo "For SQLite CGO support, install mingw-w64."
         (cd "$ROOT_DIR/core" && CGO_ENABLED=0 GOOS=windows GOARCH=amd64 \
-            go build -trimpath -ldflags "-s -w" -o "$ROOT_DIR/wa-bot-backend.exe" ./cmd/api)
+            go build -trimpath -ldflags "-s -w" -o "$ROOT_DIR/wa-bot-backend.exe" ./cmd)
     fi
 fi
 cp "$ROOT_DIR/wa-bot-backend.exe" "$OUTPUT_DIR/be/wa-bot-backend.exe"

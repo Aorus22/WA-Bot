@@ -17,7 +17,7 @@ OUTPUT_DIR="${OUTPUT_DIR:-$ROOT_DIR/compiled/gpui-linux}"
 mkdir -p "$OUTPUT_DIR/be"
 
 echo "==> [1/3] Building Go backend (Linux release)..."
-(cd "$ROOT_DIR/core" && go build -trimpath -ldflags "-s -w" -o "$ROOT_DIR/wa-bot-backend" ./cmd/api)
+(cd "$ROOT_DIR/core" && go build -trimpath -ldflags "-s -w" -o "$ROOT_DIR/wa-bot-backend" ./cmd)
 cp "$ROOT_DIR/wa-bot-backend" "$OUTPUT_DIR/be/wa-bot-backend"
 cp "$ROOT_DIR/wa-bot-backend" "$OUTPUT_DIR/wa-bot-backend"
 

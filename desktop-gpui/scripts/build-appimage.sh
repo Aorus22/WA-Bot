@@ -64,7 +64,7 @@ log() { printf '\033[0;36m[appimage]\033[0m %s\n' "$1"; }
 fail() { printf '\033[0;31m[appimage] %s\033[0m\n' "$1" >&2; exit 1; }
 
 command -v cargo >/dev/null || fail "cargo not found (install Rust: https://rustup.rs)"
-command -v go >/dev/null || fail "go not found (the bundled backend is built from core/cmd/api)"
+command -v go >/dev/null || fail "go not found (the bundled backend is built from core/cmd)"
 command -v mksquashfs >/dev/null || fail "mksquashfs not found (install squashfs-tools)"
 
 VERSION="$(awk -F'"' '/^version/ {print $2; exit}' "$DESKTOP_DIR/Cargo.toml")"
@@ -84,10 +84,10 @@ run_appimage_tool() { "$1" --appimage-extract-and-run "${@:2}"; }
 
 # --- Build ------------------------------------------------------------------
 
-log "Building Go backend (core/cmd/api)"
+log "Building Go backend (core/cmd)"
 BACKEND_BIN="$DESKTOP_DIR/target/appimage/wa-bot-backend"
 mkdir -p "$(dirname "$BACKEND_BIN")"
-(cd "$REPO_ROOT/core" && go build -trimpath -ldflags "-s -w" -o "$BACKEND_BIN" ./cmd/api)
+(cd "$REPO_ROOT/core" && go build -trimpath -ldflags "-s -w" -o "$BACKEND_BIN" ./cmd)
 
 log "Building GPUI shell (cargo build --release)"
 cargo build --release --manifest-path "$DESKTOP_DIR/Cargo.toml" -p wabot

@@ -1,6 +1,10 @@
 .env
 docker-compose
 database/
+!core/internal/platform/database/
+!core/internal/platform/database/*.go
+!core/tests/unit/platform/database/
+!core/tests/unit/platform/database/*_test.go
 accounts/
 *.sqlite
 *.sqlite-wal
