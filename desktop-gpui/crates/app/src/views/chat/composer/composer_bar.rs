@@ -310,6 +310,18 @@ impl ChatView {
                                 let view = cx.entity();
                                 div().flex_1().min_w(px(0.0)).px_1().child(
                                     Textarea::new(state)
+                                        .token(move |context, _, _| {
+                                            let chip = gpui_component::input::InputToken::new(context)
+                                                .rounded(px(5.0))
+                                                .px(px(5.0));
+                                            if context.is_selected() {
+                                                chip
+                                            } else {
+                                                chip.bg(primary_color.opacity(0.16))
+                                                    .border_color(primary_color.opacity(0.36))
+                                                    .text_color(text_color)
+                                            }
+                                        })
                                         .on_paste(move |item, _window, cx| {
                                             view.update(cx, |this, cx| this.stage_clipboard_image(item, cx))
                                         })

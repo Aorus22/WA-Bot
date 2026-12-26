@@ -33,6 +33,9 @@ impl ChatView {
                 InputEvent::Change => {
                     this.compose_text = textarea.read(cx).value().to_string();
                     this.refresh_mention_query();
+                    if textarea.read(cx).tokens().last().is_some_and(|span| span.range().end == this.compose_text.len()) {
+                        this.mention_query = None;
+                    }
                     this.on_compose_text_changed(cx);
                     cx.notify();
                 }
@@ -265,10 +268,21 @@ impl ChatView {
         };
         let label = member.name.filter(|name| !name.trim().is_empty())
             .unwrap_or_else(|| member.jid.split('@').next().unwrap_or(&member.jid).to_string());
-        self.compose_text.replace_range(at.., &format!("@{label} "));
+        let Some(textarea) = self.compose_textarea.clone() else { return };
+        let token = gpui_component::input::InlineToken::new(jid.to_owned(), format!("@{label}"));
+        let end = self.compose_text.len();
+        let inserted = textarea.update(cx, |state, cx| {
+            if state.replace_range_with_token(at..end, token, window, cx).is_err() {
+                return false;
+            }
+            state.insert(" ", window, cx);
+            true
+        });
+        if !inserted {
+            return;
+        }
+        self.compose_text = textarea.read(cx).value().to_string();
         self.mention_query = None;
-        let value = self.compose_text.clone();
-        self.set_compose_text(value, window, cx);
         self.focus_composer(window, cx);
         cx.notify();
     }
@@ -327,8 +341,7 @@ impl ChatView {
             textarea.update(cx, |state, cx| state.set_submit_on_enter(submit_on_enter, cx));
         }
         self.attach_panel = AttachPanel::None;
-        let text = self.compose_text.clone();
-        self.set_compose_text(text, window, cx);
+        self.update_compose_placeholder(window, cx);
         self.focus_composer(window, cx);
         if self.is_md_mode {
             toast::info("Markdown aktif untuk pesan berikutnya", cx);
@@ -340,9 +353,14 @@ impl ChatView {
 
     /// Append an emoji to the compose box (web's `addEmoji`).
     pub fn insert_emoji(&mut self, emoji: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.compose_text.push_str(emoji);
-        let text = self.compose_text.clone();
-        self.set_compose_text(text, window, cx);
+        if let Some(textarea) = self.compose_textarea.clone() {
+            textarea.update(cx, |state, cx| state.insert(emoji.to_owned(), window, cx));
+            self.compose_text = textarea.read(cx).value().to_string();
+            self.refresh_mention_query();
+            self.on_compose_text_changed(cx);
+        } else {
+            self.compose_text.push_str(emoji);
+        }
         cx.notify();
     }
 

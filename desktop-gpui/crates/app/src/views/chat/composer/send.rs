@@ -998,6 +998,12 @@ impl ChatView {
             None => return,
         };
 
+        // Capture the selected identities before clearing the textarea.
+        let selected_mentions = self.compose_textarea.as_ref().and_then(|area| {
+            let tokens = area.read(cx).tokens();
+            (!tokens.is_empty()).then(|| encode_selected_mentions(&self.compose_text, tokens))
+        });
+
         // The user may have dismissed the card for this link; read that before the field clears.
         let no_link_preview = self.editing_message.is_none()
             && super::link_preview::first_url(&text).is_some_and(|url| self.dismissed_link_previews.contains(&url));
@@ -1067,7 +1073,8 @@ impl ChatView {
         }
 
         // Case 2: Replying to message or Case 3: Regular send
-        let (mention_text, mention_jids) = prepare_mention_text(&text, self.group_info.as_ref());
+        let (mention_text, mention_jids) = selected_mentions
+            .unwrap_or_else(|| prepare_mention_text(&text, self.group_info.as_ref()));
         let wire_text = if self.is_md_mode {
             encode_markdown(&mention_text)
         } else {
@@ -1312,4 +1319,47 @@ fn attachment_mime_type(file_name: &str) -> Option<String> {
         _ => return None,
     };
     Some(mime.to_string())
+}
+
+fn encode_selected_mentions(
+    text: &str,
+    tokens: &[gpui_component::input::InlineTokenSpan],
+) -> (String, Vec<String>) {
+    let mut content = String::new();
+    let mut mentions = Vec::new();
+    let mut offset = 0;
+    for span in tokens {
+        let range = span.range();
+        if text.get(range.clone()) != Some(span.token().text().as_ref()) {
+            continue;
+        }
+        let jid = span.token().id().to_string();
+        content.push_str(&text[offset..range.start]);
+        content.push('@');
+        content.push_str(jid.split('@').next().unwrap_or(&jid));
+        offset = range.end;
+        if !mentions.contains(&jid) {
+            mentions.push(jid);
+        }
+    }
+    content.push_str(&text[offset..]);
+    (content.trim().to_owned(), mentions)
+}
+
+#[cfg(test)]
+mod mention_tests {
+    use super::encode_selected_mentions;
+    use gpui_component::input::{InlineToken, InputContent};
+
+    #[test]
+    fn same_name_mentions_keep_selected_ids_and_plain_text() {
+        let text = " 🌿 @Ayu S @Ayu S @Ayu S @Ayu S ";
+        let mut content = InputContent::new(text);
+        for ((start, label), id) in text.match_indices("@Ayu S").zip(["12@lid", "34@lid", "12@lid"]) {
+            content = content.with_token(start..start + label.len(), InlineToken::new(id, label.to_owned())).unwrap();
+        }
+        let (wire, ids) = encode_selected_mentions(text, content.tokens());
+        assert_eq!(wire, "🌿 @12 @34 @12 @Ayu S");
+        assert_eq!(ids, ["12@lid", "34@lid"]);
+    }
 }
