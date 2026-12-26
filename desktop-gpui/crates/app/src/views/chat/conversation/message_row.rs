@@ -21,13 +21,19 @@ impl ChatView {
             }
         }).unwrap_or(false);
 
-        // Auto-load older messages when user scrolls near top
-        if index <= 2 && this.has_more && !this.is_loading_more && !this.is_loading_messages {
-            this.load_older_messages(cx);
-        }
-        // Auto-load newer messages when user scrolls near bottom
-        if index + 3 >= this.cached_render_messages.len() && this.has_more_next && !this.is_loading_newer && !this.is_loading_messages {
-            this.load_newer_messages(cx);
+        // Auto-load older/newer pages near either edge, except while the user is
+        // actively dragging the scrollbar thumb (wait until release).
+        let is_dragging_scrollbar = this.messages_list_state.is_scrollbar_dragging();
+        if !is_dragging_scrollbar && !this.is_loading_messages {
+            if index <= 2 && this.has_more && !this.is_loading_more {
+                this.load_older_messages(cx);
+            }
+            if index + 3 >= this.cached_render_messages.len()
+                && this.has_more_next
+                && !this.is_loading_newer
+            {
+                this.load_newer_messages(cx);
+            }
         }
 
         let body: AnyElement = if index == 0 {

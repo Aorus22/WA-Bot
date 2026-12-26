@@ -157,6 +157,7 @@ impl ChatView {
         self.has_more = true;
         self.has_more_next = false;
         self.highlighted_message_id = None;
+        self.messages_list_state.set_follow_mode(FollowMode::Tail);
         self.messages_list_state.scroll_to_end();
 
         // Keep decoded chat media and thumbnails warm across chat switches;
@@ -254,7 +255,12 @@ impl ChatView {
 
         let total_items = if self.cached_render_messages.is_empty() { 0 } else { self.cached_render_messages.len() + 1 };
         self.messages_list_state.reset(total_items);
-        self.messages_list_state.scroll_to_end();
+        if self.has_more_next {
+            self.messages_list_state.set_follow_mode(FollowMode::Normal);
+        } else {
+            self.messages_list_state.set_follow_mode(FollowMode::Tail);
+            self.messages_list_state.scroll_to_end();
+        }
     }
 
     /// Record a freshly landed (sent or received) message for settle + glow animations.
@@ -419,6 +425,42 @@ impl ChatView {
                 suffix += 1;
             }
 
+            let restore_anchor: Option<(String, Pixels)> = if anchor.item_ix == 0 {
+                // Row 0 is the in-flow date pill before old_ids[0]. When older
+                // messages are prepended at index 1, ListState::splice leaves
+                // anchor.item_ix at 0, jumping to the new top and re-triggering
+                // load_older_messages forever. Pin the previously oldest row.
+                if prefix == 0
+                    && !old_ids.is_empty()
+                    && new_ids.first().copied() != Some(old_ids[0].as_str())
+                {
+                    Some((old_ids[0].clone(), px(0.)))
+                } else {
+                    None
+                }
+            } else if self.has_more_next && anchor.item_ix >= old_items {
+                // Tail-follow anchor pointed past the end of a historical window
+                // right before appending newer rows. Pin the first visible row.
+                let vp_top = self.messages_list_state.viewport_bounds().top();
+                (1..old_items).find_map(|ix| {
+                    let b = self.messages_list_state.bounds_for_item(ix)?;
+                    if b.bottom() > vp_top {
+                        let offset = (vp_top - b.top()).max(px(0.));
+                        old_ids.get(ix - 1).map(|id| (id.clone(), offset))
+                    } else {
+                        None
+                    }
+                })
+            } else if !following && prefix == 0 && suffix == 0 {
+                // A sliding window can change both ends at once. Restore the
+                // visible message and pixel offset when the splice covered it.
+                old_ids
+                    .get(anchor.item_ix - 1)
+                    .map(|id| (id.clone(), anchor.offset_in_item))
+            } else {
+                None
+            };
+
             let old_start = prefix + 1; // row zero is the in-flow date pill
             let old_end = old_ids.len() - suffix + 1;
             let new_count = new_ids.len() - prefix - suffix;
@@ -429,14 +471,13 @@ impl ChatView {
             for i in changed {
                 self.messages_list_state.remeasure_items((i + 1)..(i + 2));
             }
-            // A sliding window can change both ends at once. Restore the
-            // visible message and pixel offset when the splice covered it.
-            if !following && prefix == 0 && suffix == 0 {
-                if let Some(id) = anchor.item_ix.checked_sub(1).and_then(|i| old_ids.get(i)) {
-                    if let Some(i) = new_ids.iter().position(|new| *new == id.as_str()) {
-                        anchor.item_ix = i + 1;
-                        self.messages_list_state.scroll_to(anchor);
-                    }
+            if let Some((id, offset)) = restore_anchor {
+                if let Some(i) = new_ids.iter().position(|new| *new == id.as_str()) {
+                    anchor = ListOffset {
+                        item_ix: i + 1,
+                        offset_in_item: offset,
+                    };
+                    self.messages_list_state.scroll_to(anchor);
                 }
             }
         }
@@ -505,9 +546,11 @@ impl ChatView {
                             if let Some(msgs) = loaded_msgs {
                                 let has_more = msgs.len() >= 100;
                                 if is_current {
+                                    let was_has_more_next = this.has_more_next;
                                     this.has_more = has_more;
                                     this.has_more_next = false;
-                                    if this.cached_chat_id.as_deref() == Some(cid.as_str())
+                                    if !was_has_more_next
+                                        && this.cached_chat_id.as_deref() == Some(cid.as_str())
                                         && !this.cached_render_messages.is_empty()
                                     {
                                         this.rebuild_message_cache_preserve_scroll(&cid, &msgs);
@@ -632,10 +675,20 @@ impl ChatView {
                             if let Ok(Ok(older_msgs)) = res {
                                 if cx.has_global::<ChatStore>() {
                                     let store = ChatStore::global_mut(cx);
-                                    let edge = store.messages_by_chat.get(&cid_fetch)
-                                        .and_then(|e| e.messages.first()).map(|m| &m.id);
+                                    let (edge, has_new) = store
+                                        .messages_by_chat
+                                        .get(&cid_fetch)
+                                        .map(|e| {
+                                            let existing: HashSet<&str> =
+                                                e.messages.iter().map(|m| m.id.as_str()).collect();
+                                            let has_new = older_msgs
+                                                .iter()
+                                                .any(|m| !existing.contains(m.id.as_str()));
+                                            (e.messages.first().map(|m| &m.id), has_new)
+                                        })
+                                        .unwrap_or((None, false));
                                     if edge == Some(&expected) {
-                                        let has_more = older_msgs.len() >= 40;
+                                        let has_more = has_new && older_msgs.len() >= 40;
                                         store.prepend_messages(&cid_fetch, older_msgs, has_more);
                                     }
                                 }
@@ -693,10 +746,27 @@ impl ChatView {
                             if let Ok(Ok(newer_msgs)) = res {
                                 if cx.has_global::<ChatStore>() {
                                     let store = ChatStore::global_mut(cx);
-                                    let edge = store.messages_by_chat.get(&cid_fetch)
-                                        .and_then(|e| e.messages.last()).map(|m| &m.id);
+                                    let (edge, has_new) = store
+                                        .messages_by_chat
+                                        .get(&cid_fetch)
+                                        .map(|e| {
+                                            let existing: HashSet<&str> =
+                                                e.messages.iter().map(|m| m.id.as_str()).collect();
+                                            let has_new = newer_msgs
+                                                .iter()
+                                                .any(|m| !existing.contains(m.id.as_str()));
+                                            (e.messages.last().map(|m| &m.id), has_new)
+                                        })
+                                        .unwrap_or((None, false));
                                     if edge == Some(&expected) {
                                         store.append_messages(&cid_fetch, newer_msgs);
+                                        if !has_new {
+                                            if let Some(entry) =
+                                                store.messages_by_chat.get_mut(&cid_fetch)
+                                            {
+                                                entry.has_more_next = false;
+                                            }
+                                        }
                                     }
                                 }
                             }

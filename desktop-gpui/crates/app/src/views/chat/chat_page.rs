@@ -711,11 +711,15 @@ impl Render for ChatView {
             if let Some(entry) = ChatStore::global(cx).messages_by_chat.get(&sc.id) {
                 self.has_more = entry.has_more;
                 self.has_more_next = entry.has_more_next;
+                if self.has_more_next {
+                    self.messages_list_state.set_follow_mode(FollowMode::Normal);
+                }
                 if self.cached_chat_id.as_deref() != Some(&sc.id) {
                     self.rebuild_message_cache(&sc.id, &entry.messages);
                 } else if self.last_messages_version != entry.revision {
                     self.rebuild_message_cache_preserve_scroll(&sc.id, &entry.messages);
                 }
+                self.sync_message_follow_mode();
                 self.last_messages_version = entry.revision;
             }
         }

@@ -209,12 +209,27 @@ impl ChatView {
             && (self.has_more_next || !self.messages_list_state.is_following_tail())
     }
 
+    /// Keep tail-following disabled while viewing a historical window so
+    /// reaching the bottom of the loaded slice does not re-engage snapping
+    /// and cascade `load_newer_messages`. Re-enable it once back at the live end.
+    pub(crate) fn sync_message_follow_mode(&self) {
+        if self.has_more_next {
+            self.messages_list_state.set_follow_mode(FollowMode::Normal);
+        } else if self.messages_list_state.is_scrolled_to_end() == Some(true)
+            && !self.messages_list_state.is_following_tail()
+        {
+            self.messages_list_state.set_follow_mode(FollowMode::Tail);
+        }
+    }
+
     /// Scroll to the newest messages at the bottom.
     pub(crate) fn scroll_to_bottom(&mut self, cx: &mut Context<Self>) {
         if self.has_more_next {
             if let Some(chat_id) = self.selected_chat_id.clone() {
                 self.load_messages(&chat_id, cx);
             }
+        } else {
+            self.messages_list_state.set_follow_mode(FollowMode::Tail);
         }
         self.messages_list_state.scroll_to_end();
         cx.notify();
