@@ -26,6 +26,12 @@ impl StableListScrollbar {
             drag_offset: std::rc::Rc::new(std::cell::Cell::new(None)),
         }
     }
+
+    /// Reads the scrollbar's own drag flag without borrowing `ListState`'s
+    /// internal `RefCell` (safe inside `gpui::list` item render callbacks).
+    pub(crate) fn is_dragging(&self) -> bool {
+        self.dragging.get()
+    }
 }
 
 impl ScrollbarHandle for StableListScrollbar {

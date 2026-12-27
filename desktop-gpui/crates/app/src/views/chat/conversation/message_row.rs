@@ -22,8 +22,10 @@ impl ChatView {
         }).unwrap_or(false);
 
         // Auto-load older/newer pages near either edge, except while the user is
-        // actively dragging the scrollbar thumb (wait until release).
-        let is_dragging_scrollbar = this.messages_list_state.is_scrollbar_dragging();
+        // actively dragging the scrollbar thumb (wait until release). Read the
+        // scrollbar handle's own flag because GPUI holds a mutable `RefCell`
+        // borrow on `ListState` while running this item renderer.
+        let is_dragging_scrollbar = this.messages_scrollbar.is_dragging();
         if !is_dragging_scrollbar && !this.is_loading_messages {
             if index <= 2 && this.has_more && !this.is_loading_more {
                 this.load_older_messages(cx);
