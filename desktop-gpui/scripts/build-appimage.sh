@@ -84,13 +84,28 @@ run_appimage_tool() { "$1" --appimage-extract-and-run "${@:2}"; }
 
 # --- Build ------------------------------------------------------------------
 
-log "Building Go backend (core/cmd)"
 BACKEND_BIN="$DESKTOP_DIR/target/appimage/wa-bot-backend"
+GO_LOG="$(mktemp)"
+trap 'rm -f "$GO_LOG"' EXIT
 mkdir -p "$(dirname "$BACKEND_BIN")"
-(cd "$REPO_ROOT/core" && go build -trimpath -ldflags "-s -w" -o "$BACKEND_BIN" ./cmd)
 
-log "Building GPUI shell (cargo build --release)"
-cargo build --release --manifest-path "$DESKTOP_DIR/Cargo.toml" -p wabot
+log "Building Go backend (core/cmd) and GPUI shell (cargo build --release) in parallel"
+(cd "$REPO_ROOT/core" && go build -trimpath -ldflags "-s -w" -o "$BACKEND_BIN" ./cmd) >"$GO_LOG" 2>&1 &
+GO_PID=$!
+
+CARGO_STATUS=0
+(cd "$DESKTOP_DIR" && cargo build --release -p wabot) || CARGO_STATUS=$?
+
+GO_STATUS=0
+wait "$GO_PID" || GO_STATUS=$?
+
+if [[ -s "$GO_LOG" ]]; then
+    log "Go backend output:"
+    cat "$GO_LOG"
+fi
+(( GO_STATUS == 0 )) || fail "Go backend build failed (exit $GO_STATUS)"
+(( CARGO_STATUS == 0 )) || fail "GPUI shell build failed (exit $CARGO_STATUS)"
+
 BIN="${CARGO_TARGET_DIR:-$DESKTOP_DIR/target}/release/$BIN_NAME"
 [[ -x "$BIN" ]] || fail "release binary missing: $BIN"
 

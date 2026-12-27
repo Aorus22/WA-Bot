@@ -45,8 +45,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libdbus-1-dev \
     && rm -rf /var/lib/apt/lists/*
 
-# Go toolchain (matches go.mod)
-ARG GO_VERSION=1.25.0
+# Go toolchain (matches core/go.mod)
+ARG GO_VERSION=1.26.0
 RUN curl -fsSL "https://go.dev/dl/go${GO_VERSION}.linux-amd64.tar.gz" | tar -C /usr/local -xzf -
 
 # Rust toolchain + clippy/rustfmt + cargo-chef
@@ -74,16 +74,22 @@ RUN cargo chef prepare --recipe-path /tmp/recipe.json
 FROM base AS builder
 WORKDIR /opt/wabot-build
 
-# Pre-download Go modules
-COPY core/go.mod core/go.sum ./
-RUN go mod download
+# Pre-download Go modules (cached by go.mod/go.sum)
+COPY core/go.mod core/go.sum ./core/
+RUN cd /opt/wabot-build/core && go mod download
 
-# Pre-cook Rust dependencies (release + test/dev profiles)
+# Pre-warm Go build cache (stdlib + CGO go-sqlite3 + whatsmeow + all core/cmd deps)
+COPY core/ ./core/
+RUN cd /opt/wabot-build/core \
+    && go build -trimpath -ldflags "-s -w" -o /tmp/wa-bot-backend ./cmd \
+    && rm -f /tmp/wa-bot-backend
+
+# Pre-cook Rust dependencies (release profile only; keeps builder image lean)
 WORKDIR /opt/wabot-build/desktop-gpui
+COPY desktop-gpui/.cargo ./.cargo
 COPY desktop-gpui/vendor ./vendor
 COPY --from=planner /tmp/recipe.json ./recipe.json
 RUN cargo chef cook --release --locked --recipe-path recipe.json \
-    && cargo chef cook --tests --locked --recipe-path recipe.json \
     && rm -f recipe.json
 
 WORKDIR /opt/wabot-build
