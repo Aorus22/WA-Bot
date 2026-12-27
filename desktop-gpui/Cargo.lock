@@ -7440,40 +7440,25 @@ name = "wabot"
 version = "1.1.0"
 dependencies = [
  "anyhow",
- "arboard",
- "chrono",
- "cpal",
- "flume",
  "futures-util",
  "gpui",
- "gpui-base",
  "gpui-component",
  "gpui-kit-assets",
  "gpui_http_client",
  "gpui_platform",
- "image",
- "js-sys",
- "ksni",
  "mimalloc",
- "notify-rust",
- "parking_lot",
  "qrcode",
  "raw-window-handle",
  "reqwest",
- "semver",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tempfile",
- "tokio",
  "wabot-backend-client",
+ "wabot-core",
+ "wabot-platform",
  "wabot-settings",
- "wabot-supervisor",
- "wasm-bindgen",
- "wasm-bindgen-futures",
- "web-sys",
- "web-time",
- "zbus 5.19.0",
+ "wabot-state",
+ "wabot-ui",
+ "wabot-view-bot",
+ "wabot-view-chat",
+ "wabot-view-settings",
 ]
 
 [[package]]
@@ -7497,6 +7482,53 @@ dependencies = [
 ]
 
 [[package]]
+name = "wabot-core"
+version = "1.1.0"
+dependencies = [
+ "chrono",
+ "flume",
+ "gpui",
+ "gpui-component",
+ "js-sys",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "wabot-settings",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+ "web-time",
+]
+
+[[package]]
+name = "wabot-platform"
+version = "1.1.0"
+dependencies = [
+ "chrono",
+ "flume",
+ "gpui",
+ "image",
+ "ksni",
+ "notify-rust",
+ "parking_lot",
+ "reqwest",
+ "semver",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "tokio",
+ "wabot-backend-client",
+ "wabot-core",
+ "wabot-settings",
+ "wabot-state",
+ "wabot-supervisor",
+ "wabot-ui",
+ "zbus 5.19.0",
+]
+
+[[package]]
 name = "wabot-settings"
 version = "1.1.0"
 dependencies = [
@@ -7506,6 +7538,16 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.20",
  "web-sys",
+]
+
+[[package]]
+name = "wabot-state"
+version = "1.1.0"
+dependencies = [
+ "gpui",
+ "serde_json",
+ "wabot-backend-client",
+ "wabot-core",
 ]
 
 [[package]]
@@ -7520,6 +7562,70 @@ dependencies = [
  "thiserror 2.0.20",
  "tokio",
  "wabot-settings",
+]
+
+[[package]]
+name = "wabot-ui"
+version = "1.1.0"
+dependencies = [
+ "flume",
+ "gpui",
+ "gpui-base",
+ "gpui-component",
+ "raw-window-handle",
+ "wabot-backend-client",
+ "wabot-core",
+ "wabot-settings",
+]
+
+[[package]]
+name = "wabot-view-bot"
+version = "1.1.0"
+dependencies = [
+ "chrono",
+ "gpui",
+ "gpui-component",
+ "serde_json",
+ "wabot-backend-client",
+ "wabot-core",
+ "wabot-state",
+ "wabot-ui",
+]
+
+[[package]]
+name = "wabot-view-chat"
+version = "1.1.0"
+dependencies = [
+ "arboard",
+ "chrono",
+ "cpal",
+ "futures-util",
+ "gpui",
+ "gpui-base",
+ "gpui-component",
+ "image",
+ "serde_json",
+ "tempfile",
+ "wabot-backend-client",
+ "wabot-core",
+ "wabot-settings",
+ "wabot-state",
+ "wabot-ui",
+]
+
+[[package]]
+name = "wabot-view-settings"
+version = "1.1.0"
+dependencies = [
+ "chrono",
+ "gpui",
+ "gpui-component",
+ "wabot-backend-client",
+ "wabot-core",
+ "wabot-platform",
+ "wabot-settings",
+ "wabot-state",
+ "wabot-ui",
 ]
 
 [[package]]

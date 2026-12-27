@@ -26,23 +26,26 @@ change in the other, in the same commit or the same PR.
 
 ## Where the same thing lives
 
+gpui paths are relative to `desktop-gpui/crates/`; see "Crates" in
+[`GPUI-COMPONENTS.md`](GPUI-COMPONENTS.md) for what each crate holds.
+
 | Feature | gpui | web |
 | --- | --- | --- |
-| Settings page | `crates/app/src/views/settings.rs` and `settings_*.rs` | `src/pages/settings/SettingsPage.tsx` |
-| Chat history and media rows | `views/settings_history.rs` | `SettingsPage.tsx`, `HistoryMediaSection.tsx` |
-| Backup (back up now, per-backup Restore that merges: adds only what is missing, replaces nothing) | `views/settings/backup.rs` | `BackupSection.tsx` |
-| AI provider | `views/settings_ai.rs` | `SettingsPage.tsx` (AI) |
+| Settings page | `view-settings/src/` | `src/pages/settings/SettingsPage.tsx` |
+| Chat history and media rows | `view-settings/src/history.rs`, `history_media.rs` | `SettingsPage.tsx`, `HistoryMediaSection.tsx` |
+| Backup (back up now, per-backup Restore that merges: adds only what is missing, replaces nothing) | `view-settings/src/backup.rs` | `BackupSection.tsx` |
+| AI provider | `view-settings/src/ai.rs` | `SettingsPage.tsx` (AI) |
 | Theme picker | `settings.rs` (modal) | `SettingsPage.tsx` (dialog) |
-| WinUI / Fluent style | `theme/shape.rs` (`WINUI`), `SurfaceTokens::apply_fluent` in `theme/surface.rs`, setting `winui_style` | `--winui-*` vars and `:root[data-style="winui"]` rules in `index.css`, key `wa-bot-winui-style` |
-| GTK style (shape tokens) | `theme/shape.rs`, `ThemeManager::apply_gtk_style`, setting `gtk_style` | `--shape-*` vars in `index.css`, `data-style="adwaita"` set by `AppThemeProvider.tsx`, key `wa-bot-gtk-style` |
-| Typing indicator | `state/chat.rs`, `chat_list.rs`, `conversation/typing.rs` | `stores/typingStore.ts`, `ChatSidebar.tsx`, `ChatArea.tsx` |
-| Calls page | `views/calls.rs` | `src/pages/calls/CallHistoryPage.tsx` |
-| Message ticks | `state/chat.rs` (`MessageStatus`), `message_bubble.rs` | chat store, message bubble |
+| WinUI / Fluent style | `core/src/theme/shape.rs` (`WINUI`), `SurfaceTokens::apply_fluent` in `core/src/theme/surface.rs`, setting `winui_style` | `--winui-*` vars and `:root[data-style="winui"]` rules in `index.css`, key `wa-bot-winui-style` |
+| GTK style (shape tokens) | `core/src/theme/shape.rs`, `ThemeManager::apply_gtk_style`, setting `gtk_style` | `--shape-*` vars in `index.css`, `data-style="adwaita"` set by `AppThemeProvider.tsx`, key `wa-bot-gtk-style` |
+| Typing indicator | `state/src/chat.rs`, `chat_list.rs`, `conversation/typing.rs` | `stores/typingStore.ts`, `ChatSidebar.tsx`, `ChatArea.tsx` |
+| Calls page | `app/src/views/calls/mod.rs` | `src/pages/calls/CallHistoryPage.tsx` |
+| Message ticks | `state/src/chat.rs` (`MessageStatus`), `message_bubble.rs` | chat store, message bubble |
 | Unread and read receipts | `chat_actions.rs`, `data/loading.rs` | `ChatSidebar.tsx` |
 | Audio stickers (sound badge, tap-to-play, single-active audio, favorite/recent badge & resend) | `conversation/message_bubble.rs`, `media/sticker_audio.rs`, `composer/attach_panel.rs`, `composer/send.rs` | `ChatMessageItem.tsx`, `ChatStickerPickerPopover.tsx`, `ChatArea.tsx` |
-| Communities (list grouping, community info, create, add / create / remove groups, members) | `views/chat/community.rs`, `dialogs/community.rs`, `sidebar/chat_list.rs`, setting `collapsed_communities` | `pages/chat/communityList.ts`, `CommunityPanels.tsx`, `ChatSidebar.tsx` |
-| Group settings (name, description, photo, permissions, invite link, join requests, member roles) | `views/chat/group_settings.rs`, `sheets/info_main.rs` | `GroupPanels.tsx`, `ChatInfoSheetModal.tsx` |
-| API client | `crates/backend-client/src/client.rs`, `dto/` | `src/lib/api.ts` |
+| Communities (list grouping, community info, create, add / create / remove groups, members) | `view-chat/src/community.rs`, `dialogs/community.rs`, `sidebar/chat_list.rs`, setting `collapsed_communities` | `pages/chat/communityList.ts`, `CommunityPanels.tsx`, `ChatSidebar.tsx` |
+| Group settings (name, description, photo, permissions, invite link, join requests, member roles) | `view-chat/src/group_settings.rs`, `sheets/info_main.rs` | `GroupPanels.tsx`, `ChatInfoSheetModal.tsx` |
+| API client | `backend-client/src/client.rs`, `dto/` | `src/lib/api.ts` |
 
 ## Intentional differences
 

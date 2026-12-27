@@ -1,20 +1,9 @@
+//! App-level components that mount screens or follow app state. Everything
+//! reusable comes from `wabot-ui`.
+
 pub mod call_overlay;
-pub mod connection_banner;
-pub mod dialogs;
-pub mod emoji_picker;
-pub mod message_bubble;
-pub(crate) mod chat_shared;
-pub mod motion;
-pub mod overlay;
 pub mod shell;
-pub mod titlebar;
-pub mod toast;
-pub mod ui;
 
 pub use call_overlay::*;
-pub use connection_banner::*;
-pub use emoji_picker::*;
-pub use message_bubble::*;
 pub use shell::*;
-pub use titlebar::*;
-pub use toast::*;
+pub use wabot_ui::components::*;

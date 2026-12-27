@@ -1,0 +1,20 @@
+[package]
+name = "wabot-view-bot"
+description = "Triggers, cron jobs and webhooks screens"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+gpui = { workspace = true }
+gpui-component = { workspace = true }
+chrono = { workspace = true }
+serde_json = { workspace = true }
+wabot-backend-client = { workspace = true }
+wabot-core = { workspace = true }
+wabot-state = { workspace = true }
+wabot-ui = { workspace = true }
+
+[dev-dependencies]
+wabot-core = { workspace = true, features = ["test-utc"] }

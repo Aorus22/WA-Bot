@@ -1,0 +1,16 @@
+[package]
+name = "wabot-state"
+description = "App state shared by every screen"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+gpui = { workspace = true }
+serde_json = { workspace = true }
+wabot-backend-client = { workspace = true }
+wabot-core = { workspace = true }
+
+[dev-dependencies]
+wabot-core = { workspace = true, features = ["test-utc"] }

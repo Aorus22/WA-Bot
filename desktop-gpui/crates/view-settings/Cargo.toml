@@ -1,0 +1,21 @@
+[package]
+name = "wabot-view-settings"
+description = "Settings screen"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+gpui = { workspace = true }
+gpui-component = { workspace = true }
+chrono = { workspace = true }
+wabot-backend-client = { workspace = true }
+wabot-core = { workspace = true }
+wabot-platform = { workspace = true }
+wabot-settings = { workspace = true }
+wabot-state = { workspace = true }
+wabot-ui = { workspace = true }
+
+[dev-dependencies]
+wabot-core = { workspace = true, features = ["test-utc"] }

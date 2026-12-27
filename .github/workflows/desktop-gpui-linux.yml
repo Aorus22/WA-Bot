@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: 'ci (build+test+clippy), beta (rolling prerelease), or stable (published release)'
+        description: 'ci (release-profile build only), beta (rolling prerelease), or stable (published release)'
         required: true
         default: ci
         type: choice
@@ -104,15 +104,17 @@ jobs:
             --exclude='desktop-gpui/Cargo.lock' \
             --exclude='desktop-gpui/vendor' \
             "$GITHUB_WORKSPACE/" "$BUILD_ROOT/"
-          rsync -a --checksum "$GITHUB_WORKSPACE/desktop-gpui/.cargo/" "$BUILD_ROOT/desktop-gpui/.cargo/"
-          rsync -a --checksum "$GITHUB_WORKSPACE/desktop-gpui/Cargo.toml" "$BUILD_ROOT/desktop-gpui/Cargo.toml"
-          rsync -a --checksum "$GITHUB_WORKSPACE/desktop-gpui/Cargo.lock" "$BUILD_ROOT/desktop-gpui/Cargo.lock"
-          rsync -a --checksum "$GITHUB_WORKSPACE/desktop-gpui/vendor/" "$BUILD_ROOT/desktop-gpui/vendor/"
+          # --no-times: a newer mtime alone makes cargo rebuild the vendored gpui-component.
+          rsync -a --no-times --checksum "$GITHUB_WORKSPACE/desktop-gpui/.cargo/" "$BUILD_ROOT/desktop-gpui/.cargo/"
+          rsync -a --no-times --checksum "$GITHUB_WORKSPACE/desktop-gpui/Cargo.toml" "$BUILD_ROOT/desktop-gpui/Cargo.toml"
+          rsync -a --no-times --checksum "$GITHUB_WORKSPACE/desktop-gpui/Cargo.lock" "$BUILD_ROOT/desktop-gpui/Cargo.lock"
+          rsync -a --no-times --checksum "$GITHUB_WORKSPACE/desktop-gpui/vendor/" "$BUILD_ROOT/desktop-gpui/vendor/"
 
       - name: Build (CI mode)
         if: steps.ch.outputs.mode == 'ci'
         working-directory: /opt/wabot-build/desktop-gpui
-        run: cargo build --workspace --locked
+        # The builder image only holds release dependencies; a dev build would compile them all.
+        run: cargo build --workspace --release --locked
 
       - name: Check version and stamp beta (release mode)
         if: steps.ch.outputs.mode != 'ci'

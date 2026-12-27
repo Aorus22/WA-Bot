@@ -1056,3 +1056,35 @@ where
         )
         .into_any_element()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::CallOverlayHelper;
+    use crate::state::call::{now_millis, CallManager};
+    use wabot_backend_client::dto::{CallDirection, CallSource, CallState, CallStatus, CallType, MediaMode};
+
+    #[test]
+    fn overlay_helper_follows_call_state() {
+        // The overlay component's helper must agree with the global state.
+        let mut mgr = CallManager::new();
+        assert!(!CallOverlayHelper::is_overlay_needed(&mgr));
+        assert_eq!(CallOverlayHelper::format_duration(65), "01:05");
+
+        mgr.receive_incoming(CallState {
+            id: "inc-1".to_string(),
+            status: CallStatus::Ringing,
+            call_type: CallType::Audio,
+            direction: CallDirection::Incoming,
+            source: CallSource::Ui,
+            media_mode: MediaMode::Live,
+            target: "628123456789@s.whatsapp.net".to_string(),
+            group_jid: None,
+            participants: None,
+            started_at: now_millis() - 5_000,
+            answered_at: None,
+            video_enabled: false,
+            remote_video_enabled: false,
+        });
+        assert!(CallOverlayHelper::is_overlay_needed(&mgr));
+    }
+}

@@ -4,6 +4,13 @@ members = [
     "crates/supervisor",
     "crates/settings",
     "crates/backend-client",
+    "crates/core",
+    "crates/ui",
+    "crates/state",
+    "crates/platform",
+    "crates/view-chat",
+    "crates/view-bot",
+    "crates/view-settings",
     "crates/app",
 ]
 
@@ -18,11 +25,19 @@ authors = ["WA Bot contributors"]
 wabot-supervisor = { path = "crates/supervisor" }
 wabot-settings = { path = "crates/settings" }
 wabot-backend-client = { path = "crates/backend-client" }
+wabot-core = { path = "crates/core" }
+wabot-ui = { path = "crates/ui" }
+wabot-state = { path = "crates/state" }
+wabot-platform = { path = "crates/platform" }
+wabot-view-chat = { path = "crates/view-chat" }
+wabot-view-bot = { path = "crates/view-bot" }
+wabot-view-settings = { path = "crates/view-settings" }
 
 # Exact pins — gpui is pre-1.0 with real breaking-change churn; every core dep
 # is pinned exactly and Cargo.lock is committed (Phase 1, plan 01-01).
 # Keep the official GPUI crates in sync with the vendored component library.
 gpui = "=0.3.0"
+gpui-base = "=1.1.0"
 gpui_http_client = "=0.3.0"
 gpui-component = "=0.7.1"
 gpui-kit-assets = "=1.1.0"
@@ -51,6 +66,7 @@ tokio-tungstenite = { version = "=0.26.2", default-features = false, features = 
 futures-util = "=0.3.34"
 flume = "=0.12.0"
 dirs = "=6.0.0"
+chrono = { version = "=0.4.45", default-features = false, features = ["clock"] }
 thiserror = "=2.0.20"
 anyhow = "=1.0.104"
 parking_lot = "=0.12.5"
@@ -73,4 +89,8 @@ gpui-component = { path = "vendor/gpui-component" }
 opt-level = 2
 
 [profile.release]
-lto = "thin"
+# Thin LTO re-optimizes every dependency at link time, so the cooked builder image
+# saves nothing there. On the CI runner "off" builds the app crates in 40s instead
+# of 190s and the compressed binary stays the same size. The builder image must be
+# rebuilt after changing this, or all dependencies compile again.
+lto = "off"

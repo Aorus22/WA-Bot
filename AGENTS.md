@@ -31,6 +31,6 @@ For either release channel:
 ## GPUI Overlays (`desktop-gpui/`)
 
 - Never build popovers, dropdowns, context menus, or modals with raw `div().absolute()`, inline `deferred(...)`, manual `.occlude()`, manual `on_any_mouse_down`/`on_mouse_up`/`on_scroll_wheel` event-swallowing workarounds, or per-view background opacity hacks.
-- Always render overlays through the safe-by-default primitives in `desktop-gpui/crates/app/src/components/overlay.rs` (`Modal`, `modal_layer`, `positioned_overlay_layer`, `anchored_popover`, `pane_overlay`, `floating_surface`, `modal_surface`, `popover_surface`) and mount route-level overlays through `GlobalOverlayHost` (`render_global_overlays`).
+- Always render overlays through the safe-by-default primitives in `desktop-gpui/crates/ui/src/components/overlay.rs` (`Modal`, `modal_layer`, `positioned_overlay_layer`, `anchored_popover`, `pane_overlay`, `floating_surface`, `modal_surface`, `popover_surface`) and mount route-level overlays through `GlobalOverlayHost` (`render_global_overlays`).
 - Preserve the z-order priority ladder (`POPOVER_PRIORITY < CONTEXT_MENU_PRIORITY < MODAL_PRIORITY < MODAL_CONTEXT_MENU_PRIORITY < DIALOG_LAYER_PRIORITY < TOAST_PRIORITY`) and source opaque overlay backgrounds exclusively from `theme/surface.rs` (`surface.popover`, `surface.dialog`, `surface.menu_surface`).
 

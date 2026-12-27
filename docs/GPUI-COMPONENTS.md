@@ -3,9 +3,29 @@
 The GPUI client has three component layers. This is an internal organization
 for `desktop-gpui`; it does not change the React client.
 
+## Crates
+
+The client is split into crates under `desktop-gpui/crates/` so rustc can build
+them in parallel and an edit to one screen does not recompile the others.
+Dependencies only point down this table:
+
+| Crate | Holds |
+| --- | --- |
+| `app` (`wabot`) | Binary, root gate, app shell, call overlay, and the small screens (auth, calls, channels, documentation, status). |
+| `view-chat`, `view-bot`, `view-settings` | One large screen each. They never depend on each other. |
+| `platform` | Backend process, updater, tray, OS notifications, with browser stubs. |
+| `state` | App state, plus `mentions`, which bubbles, chat previews and notifications share. |
+| `ui` | `components/`, the popover surface, and the chat layout preference. |
+| `core` | Async runtime, theme, icons, router state, text and time helpers, window glass. |
+
+Something two screens need moves down to `ui`, `state` or `core`; a screen crate
+never imports another one. `app` may import any of them. Tests that compare
+formatted times get UTC from the `test-utc` feature of `wabot-core`, enabled in
+the crate's `[dev-dependencies]`.
+
 ## `components/ui`
 
-This is the app-facing UI kit, following shadcn/ui's one-component-per-module
+In `crates/ui/src/components/ui`. This is the app-facing UI kit, following shadcn/ui's one-component-per-module
 organization. The GPUI layer now has 57 component modules, with matching names
 for the web kit wherever GPUI has a suitable control or container.
 
@@ -43,7 +63,8 @@ These are app or feature components that combine UI controls and carry meaning
 or behavior beyond a single control. A component belongs here when it is used
 from more than one place. For example, `connection_banner` is used by both the
 shell and settings, `message_bubble` is used by chat and notifications, and the
-app shell wraps all routed pages from `components/shell/`.
+app shell wraps all routed pages from `components/shell/` in the `app` crate,
+because it mounts every screen.
 
 Shared components compose `components/ui` and keep reusable feature behavior in
 one place. They may use domain concepts, but should not become a second home
@@ -51,13 +72,12 @@ for generic controls.
 
 ## Local components beside a view
 
-Components used by only one screen live with that screen under `views/`, in the
-screen's module or subfolder. They can compose UI and shared components
-and own screen-specific content. Keep page-specific positioning, grouping, and
+Components used by only one screen live with that screen, in its crate
+(`crates/view-*`) or under `crates/app/src/views/`. They can compose UI and
+shared components and own screen-specific content. Keep page-specific positioning, grouping, and
 gaps at this layer when those choices do not generalize. Chat's composer state,
-layout preference, message renderers, and media viewers/player are examples of
-this local layer.
-Larger screens use a folder module: `views/settings/mod.rs` assembles the page,
+message renderers, and media viewers/player are examples of this local layer.
+Larger screens have their own crate: `view-settings/src/lib.rs` assembles the page,
 while `ai.rs`, `backup.rs`, `controls.rs`, `history.rs`, `history_media.rs`,
 and `history_sync.rs` hold its local sections and supporting logic. Their
 buttons come from `components/ui/button` like buttons elsewhere in the app.

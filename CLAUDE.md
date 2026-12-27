@@ -27,5 +27,5 @@ For GPUI component ownership, see [`docs/GPUI-COMPONENTS.md`](docs/GPUI-COMPONEN
 ## Checks
 
 - Go: `go build ./... && go test ./internal/...`
-- gpui: `cd desktop-gpui && cargo check -p wabot && cargo test -p wabot`
+- gpui: `cd desktop-gpui && cargo check --workspace && cargo test --workspace` (`-p wabot` alone skips the tests of the other crates)
 - web: `cd web && npx tsc -b` (plain `tsc --noEmit -p .` checks nothing here)

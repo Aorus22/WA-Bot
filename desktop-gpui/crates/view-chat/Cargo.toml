@@ -1,0 +1,33 @@
+[package]
+name = "wabot-view-chat"
+description = "Chat screen: list, conversation, composer, media"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+gpui = { workspace = true }
+gpui-base = { workspace = true }
+gpui-component = { workspace = true }
+chrono = { workspace = true }
+serde_json = { workspace = true }
+futures-util = { workspace = true, features = ["io"] }
+# Video frames handed to gpui as RenderImage (gpui uses the same version).
+image = { workspace = true }
+wabot-backend-client = { workspace = true }
+wabot-core = { workspace = true }
+wabot-settings = { workspace = true }
+wabot-state = { workspace = true }
+wabot-ui = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# Microphone capture for voice notes (ALSA on Linux, which the .deb already depends on).
+cpal = "=0.15.3"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+arboard = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+wabot-core = { workspace = true, features = ["test-utc"] }
