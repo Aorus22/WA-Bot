@@ -9,7 +9,7 @@ use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
 use std::time::Duration;
 use wabot_backend_client::client::HttpClient;
-use wabot_backend_client::dto::{Chat, Message};
+use wabot_backend_client::dto::{BotApproval, Chat, Message};
 use wabot_settings::DesktopSettings;
 
 use wabot_ui::components::message_bubble::MessageBubbleHelper;
@@ -46,6 +46,7 @@ pub struct Notice {
     pub title: String,
     pub body: String,
     pub avatar: Option<String>,
+    pub silent: bool,
 }
 
 fn is_muted(chat: &Chat, now_ms: i64) -> bool {
@@ -125,6 +126,7 @@ pub fn plan(msg: &Message, chat: Option<&Chat>, now_ms: i64) -> Option<Notice> {
         title,
         body,
         avatar,
+        silent: false,
     })
 }
 
@@ -202,6 +204,56 @@ pub fn notify_new_message(msg: &Message, cx: &App) {
             MessageBubbleHelper::is_from_me(msg, "me"),
             msg.timestamp > 0 && now_ms() - msg.timestamp > MAX_AGE_MS);
     }
+}
+
+/// Raise a desktop notification once per pending approval id using the
+/// existing notification path, with no approve button.
+pub fn notify_new_approval(approval: &BotApproval, cx: &mut App) {
+    if !enabled(cx) || approval.state != "pending" || approval.approval_id.is_empty() {
+        return;
+    }
+    let now = now_ms();
+    let visible = chat_is_visible(cx);
+    let (title, avatar, skip) = {
+        if !cx.has_global::<ChatStore>() {
+            return;
+        }
+        let store = cx.global_mut::<ChatStore>();
+        if !store.notified_approvals.insert(approval.approval_id.clone()) {
+            return;
+        }
+        let chat = store.chats.iter().find(|c| c.id == approval.chat_id);
+        let skip = is_reading_chat(&approval.chat_id, visible, store.active_chat_id.as_deref())
+            || chat.is_some_and(|c| c.archived || is_muted(c, now));
+        let title = chat
+            .map(|c| c.name.as_str())
+            .filter(|n| !n.trim().is_empty())
+            .unwrap_or("Muse")
+            .to_string();
+        let avatar = chat
+            .map(|c| c.avatar.trim())
+            .filter(|u| !u.is_empty())
+            .map(str::to_owned);
+        (title, avatar, skip)
+    };
+    if skip {
+        return;
+    }
+    let Some(auth) = cx.try_global::<AuthState>() else {
+        return;
+    };
+    let notice = Notice {
+        title,
+        body: "Approval needed".to_string(),
+        avatar,
+        silent: approval.attention_mode == "background",
+    };
+    show(
+        notice,
+        HttpClient::new(&auth.base_url),
+        approval.chat_id.clone(),
+        format!("approval:{}", approval.approval_id),
+    );
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -431,6 +483,7 @@ mod tests {
             community_name: String::new(),
             is_announcement: false,
             read_only: false,
+            bot: None,
         }
     }
 
@@ -454,7 +507,8 @@ mod tests {
             Notice {
                 title: "Budi S".into(),
                 body: "halo".into(),
-                avatar: None
+                avatar: None,
+                silent: false,
             }
         );
     }

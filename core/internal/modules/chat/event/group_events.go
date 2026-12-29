@@ -7,6 +7,7 @@ import (
 
 	"go.mau.fi/whatsmeow/types/events"
 
+	chatmodel "wa-bot/internal/modules/chat/model"
 	groupmodel "wa-bot/internal/modules/group/model"
 	"wa-bot/internal/platform/whatsapp"
 )
@@ -63,6 +64,7 @@ func (h *WhatsAppEventHandler) handleGroupInfo(evt *events.GroupInfo) {
 			h.msgStore.UpdateChatName(chatID, cache.Name)
 		}
 		if h.httpServer != nil {
+			cache.MentionBots = chatmodel.InlineMentionBots()
 			h.httpServer.BroadcastMessage("group_updated", map[string]interface{}{
 				"chatId": h.msgStore.ResolveChatID(chatID),
 				"group":  cache,

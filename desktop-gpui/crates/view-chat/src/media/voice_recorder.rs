@@ -56,7 +56,7 @@ impl VoiceRecorder {
         let thread = std::thread::Builder::new()
             .name("voice-capture".into())
             .spawn(move || capture(thread_shared, ready_tx))
-            .map_err(|error| format!("Tidak bisa memulai perekaman: {error}"))?;
+            .map_err(|error| format!("Could not start recording: {error}"))?;
         match ready_rx.recv_timeout(Duration::from_secs(5)) {
             Ok(Ok(rate)) => Ok(Self { shared, thread: Some(thread), rate }),
             Ok(Err(message)) => {
@@ -65,7 +65,7 @@ impl VoiceRecorder {
             }
             Err(_) => {
                 shared.stop.store(true, Ordering::SeqCst);
-                Err("Mikrofon tidak merespons".to_string())
+                Err("Microphone is not responding".to_string())
             }
         }
     }
@@ -116,13 +116,13 @@ fn capture(shared: Arc<Shared>, ready: mpsc::Sender<Result<u32, String>>) {
 /// backend's own wording ("ALSA function ... failed") goes to the log instead.
 fn unavailable(error: impl std::fmt::Display) -> String {
     eprintln!("[voice] microphone unavailable: {error}");
-    "Mikrofon tidak bisa dibuka. Periksa apakah mikrofon tersambung dan diizinkan.".to_string()
+    "Could not open microphone. Check that it is connected and allowed.".to_string()
 }
 
 fn open_stream(shared: &Arc<Shared>) -> Result<(cpal::Stream, u32), String> {
     let device = cpal::default_host()
         .default_input_device()
-        .ok_or_else(|| "Mikrofon tidak ditemukan".to_string())?;
+        .ok_or_else(|| "No microphone found".to_string())?;
     let supported = device.default_input_config().map_err(unavailable)?;
     let format = supported.sample_format();
     let config: cpal::StreamConfig = supported.into();
@@ -136,7 +136,7 @@ fn open_stream(shared: &Arc<Shared>) -> Result<(cpal::Stream, u32), String> {
         SampleFormat::U16 => build::<u16>(&device, &config, channels, in_rate, out_rate, shared),
         SampleFormat::I32 => build::<i32>(&device, &config, channels, in_rate, out_rate, shared),
         SampleFormat::U8 => build::<u8>(&device, &config, channels, in_rate, out_rate, shared),
-        other => Err(format!("Format audio mikrofon tidak didukung ({other:?})")),
+        other => Err(format!("Unsupported microphone audio format ({other:?})")),
     }?;
     stream.play().map_err(unavailable)?;
     Ok((stream, out_rate))

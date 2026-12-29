@@ -97,6 +97,8 @@ export function SettingsPage() {
 	const [formatMessages, setFormatMessages] = useState(isMessageFormattingEnabled)
 	const [contactNameMode, setContactNameMode] = useState<'profile' | 'saved'>('profile')
 	const [savingNames, setSavingNames] = useState(false)
+	const [museCustomIdentity, setMuseCustomIdentity] = useState(false)
+	const [savingMuseIdentity, setSavingMuseIdentity] = useState(false)
 
 	const [ttsProvider, setTtsProvider] = useState('')
 	const [ttsDefaultVoice, setTtsDefaultVoice] = useState('')
@@ -194,6 +196,7 @@ export function SettingsPage() {
 				setFishAudioVoiceId(res.call_tts_fish_audio_voice_id ?? '')
 				setReadReceipts((res.read_receipts ?? 'true') !== 'false')
 				setContactNameMode(res.contact_name_mode === 'saved' ? 'saved' : 'profile')
+				setMuseCustomIdentity(res.muse_custom_identity === 'true')
 			})
 			.catch(() => {
 				if (!cancelled) toast.error('Failed to load settings')
@@ -250,6 +253,21 @@ export function SettingsPage() {
 			toast.error(err instanceof Error ? err.message : 'Failed to save setting')
 		} finally {
 			setSavingNames(false)
+		}
+	}
+
+	const toggleMuseCustomIdentity = async (enabled: boolean) => {
+		const previous = museCustomIdentity
+		setMuseCustomIdentity(enabled)
+		setSavingMuseIdentity(true)
+		try {
+			const res = await api.updateSettings({ muse_custom_identity: enabled ? 'true' : 'false' })
+			setMuseCustomIdentity((res.muse_custom_identity ?? (enabled ? 'true' : 'false')) === 'true')
+		} catch (err) {
+			setMuseCustomIdentity(previous)
+			toast.error(err instanceof Error ? err.message : 'Failed to save setting')
+		} finally {
+			setSavingMuseIdentity(false)
 		}
 	}
 
@@ -677,6 +695,17 @@ export function SettingsPage() {
 										</span>
 									</button>
 								))}
+							</div>
+							<div className="flex items-center gap-3 px-4 py-3.5">
+								<div className="flex flex-col flex-1 min-w-0">
+									<span className="text-sm font-medium">Show Muse's custom name and photo</span>
+									<span className="text-xs text-muted-foreground">When off, the chat uses the name Muse and the default photo.</span>
+								</div>
+								<Switch
+									checked={museCustomIdentity}
+									onCheckedChange={(v) => toggleMuseCustomIdentity(Boolean(v))}
+									disabled={savingMuseIdentity}
+								/>
 							</div>
 						</div>
 					</div>

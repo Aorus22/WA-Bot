@@ -71,7 +71,7 @@ impl ChatView {
                 // error like the web client does.
                 if !matches!(res, Ok(Ok(_))) {
                     let _ = cx_handle.update(|cx: &mut App| {
-                        toast::error("Gagal mengirim reaksi", cx);
+                        toast::error("Failed to react", cx);
                     });
                 }
             }
@@ -111,7 +111,7 @@ impl ChatView {
                     .await;
                 if !matches!(res, Ok(Ok(_))) {
                     let _ = cx.update(|cx: &mut App| {
-                        toast::error("Gagal mengirim suara", cx);
+                        toast::error("Failed to vote", cx);
                     });
                 }
             }
@@ -169,7 +169,7 @@ impl ChatView {
     pub fn copy_message_text(&mut self, text: String, cx: &mut Context<Self>) {
         self.context_menu = None;
         cx.write_to_clipboard(ClipboardItem::new_string(text));
-        toast::success("Pesan disalin ke clipboard", cx);
+        toast::success("Copied to clipboard", cx);
         cx.notify();
     }
 
@@ -185,6 +185,7 @@ impl ChatView {
     pub fn delete_dialog_for_me(&mut self, cx: &mut Context<Self>) {
         let Some(dialog) = self.delete_message_dialog.take() else { return };
         let ids: Vec<String> = dialog.messages.into_iter().map(|message| message.id).collect();
+        let count = ids.len();
         if self.select_mode {
             self.exit_select_mode(cx);
         }
@@ -216,9 +217,11 @@ impl ChatView {
                 let _ = cx_handle.update(|cx: &mut App| {
                     if this.upgrade().is_some() {
                         if failed {
-                            toast::error("Gagal menghapus sebagian pesan", cx);
+                            toast::error("Failed to delete some messages", cx);
+                        } else if count == 1 {
+                            toast::success("Message deleted for you", cx);
                         } else {
-                            toast::success("Pesan dihapus untuk Anda", cx);
+                            toast::success(format!("{count} messages deleted for you"), cx);
                         }
                     }
                 });
@@ -276,13 +279,13 @@ impl ChatView {
                         view.update(cx, |_this, cx| {
                             match res {
                                 Ok(Ok(_)) => {
-                                    toast::success("Pesan berhasil dihapus", cx);
+                                    toast::success("Message deleted", cx);
                                 }
                                 _ => {
                                     if cx.has_global::<ChatStore>() {
                                         ChatStore::global_mut(cx).patch_message(&chat_id_back, &msg_id_back, |m| m.revoked_at = None);
                                     }
-                                    toast::error("Gagal menghapus pesan", cx);
+                                    toast::error("Failed to delete message", cx);
                                 }
                             }
                             cx.notify();
@@ -324,6 +327,7 @@ impl ChatView {
             return;
         }
         let targets: Vec<String> = self.forward_selected.iter().cloned().collect();
+        let target_count = targets.len();
         let ids: Vec<String> = if self.forward_ids.is_empty() { vec![msg.id.clone()] } else { self.forward_ids.clone() };
         let base_url = Self::compose_base_url(cx);
         self.is_forwarding = true;
@@ -338,19 +342,34 @@ impl ChatView {
                         Ok::<_, String>(())
                     })
                     .await;
-                let ok = matches!(res, Ok(Ok(_)));
+                let err_msg = match res {
+                    Ok(Ok(())) => None,
+                    Ok(Err(e)) => Some(e),
+                    Err(e) => Some(e.to_string()),
+                };
                 let _ = cx_handle.update(|cx: &mut App| {
                     if let Some(view) = this.upgrade() {
                         view.update(cx, |this, cx| {
                             this.is_forwarding = false;
-                            if ok {
+                            if let Some(err) = err_msg {
+                                let detail = err.trim();
+                                let msg = if detail.is_empty() {
+                                    "Failed to forward".to_string()
+                                } else {
+                                    format!("Failed to forward: {detail}")
+                                };
+                                toast::error(msg, cx);
+                            } else {
                                 this.forward_msg = None;
                                 this.forward_ids.clear();
                                 this.forward_selected.clear();
                                 this.exit_select_mode(cx);
-                                toast::success("Pesan diteruskan", cx);
-                            } else {
-                                toast::error("Gagal meneruskan pesan", cx);
+                                let message = if target_count == 1 {
+                                    "Forwarded to 1 chat".to_string()
+                                } else {
+                                    format!("Forwarded to {target_count} chats")
+                                };
+                                toast::success(message, cx);
                             }
                             cx.notify();
                         });
@@ -375,9 +394,9 @@ impl ChatView {
             .map(str::to_string)
             .unwrap_or_else(|| format!("{}.bin", msg.id));
         let what = match msg.message_type.as_str() {
-            "image" => "Gambar",
+            "image" => "Image",
             "video" => "Video",
-            "sticker" => "Stiker",
+            "sticker" => "Sticker",
             "audio" => "Audio",
             _ => "File",
         };
@@ -400,9 +419,9 @@ impl ChatView {
                 let ok = matches!(res, Ok(Ok(_)));
                 let _ = cx_handle.update(|cx: &mut App| {
                     if ok {
-                        toast::success("Stiker ditambahkan ke favorit", cx);
+                        toast::success("Sticker added to favorites", cx);
                     } else {
-                        toast::error("Gagal menambahkan stiker", cx);
+                        toast::error("Failed to favorite sticker", cx);
                     }
                 });
             }

@@ -47,6 +47,14 @@ export function ChatPage() {
 		}
 	}, [statusUpdate])
 
+	// Track the open chat id in the store so approval notifications know when Muse is open and focused.
+	useEffect(() => {
+		useChatStore.getState().setActiveChatId(selectedChat?.id ?? null)
+		return () => {
+			useChatStore.getState().setActiveChatId(null)
+		}
+	}, [selectedChat?.id])
+
 	// Auto-select chat from URL param when chats are loaded
 	useEffect(() => {
 		if (chatId && chats.length > 0) {

@@ -539,6 +539,7 @@ func (mth *MessageTypeHandler) SendAlbum(w http.ResponseWriter, r *http.Request)
 	chatID := mux.Vars(r)["chatId"]
 	var itemsIn []whatsappInfra.AlbumMediaInput
 	var caption string
+	var mentions []string
 
 	ct := r.Header.Get("Content-Type")
 	if strings.HasPrefix(ct, "multipart/form-data") {
@@ -551,6 +552,7 @@ func (mth *MessageTypeHandler) SendAlbum(w http.ResponseWriter, r *http.Request)
 			return
 		}
 		caption = r.FormValue("caption")
+		mentions = ParseFormMentions(r)
 		files := r.MultipartForm.File["files"]
 		if len(files) == 0 {
 			files = r.MultipartForm.File["file"]
@@ -606,6 +608,7 @@ func (mth *MessageTypeHandler) SendAlbum(w http.ResponseWriter, r *http.Request)
 			return
 		}
 		caption = req.Caption
+		mentions = req.Mentions
 		for i, it := range req.Items {
 			data, detectedType, err := mth.loadMediaBytes(r.Context(), it.MediaURL)
 			if err != nil {
@@ -625,7 +628,7 @@ func (mth *MessageTypeHandler) SendAlbum(w http.ResponseWriter, r *http.Request)
 		}
 	}
 
-	id, results, err := mth.handler.client.SendAlbum(r.Context(), chatID, itemsIn, caption, false)
+	id, results, err := mth.handler.client.SendAlbumWithMentions(r.Context(), chatID, itemsIn, caption, false, mentions)
 	if err != nil {
 		mth.handler.sendError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -633,7 +636,11 @@ func (mth *MessageTypeHandler) SendAlbum(w http.ResponseWriter, r *http.Request)
 
 	if len(results) == 1 {
 		r0 := results[0]
-		mth.saveSentRow(chatID, id, r0.Caption, r0.MediaType, nil, false)
+		var extra *chatrepo.MessageExtra
+		if len(mentions) > 0 {
+			extra = &chatrepo.MessageExtra{Mentions: append([]string(nil), mentions...)}
+		}
+		mth.saveSentRow(chatID, id, r0.Caption, r0.MediaType, extra, false)
 	} else {
 		albumItems := make([]chatrepo.AlbumItemMeta, 0, len(results))
 		for _, res := range results {
@@ -648,9 +655,13 @@ func (mth *MessageTypeHandler) SendAlbum(w http.ResponseWriter, r *http.Request)
 		if content == "" {
 			content = "[Album]"
 		}
-		mth.saveSentRow(chatID, id, content, "album", &chatrepo.MessageExtra{
+		extra := &chatrepo.MessageExtra{
 			Album: &chatrepo.AlbumMeta{Items: albumItems},
-		}, false)
+		}
+		if len(mentions) > 0 {
+			extra.Mentions = append([]string(nil), mentions...)
+		}
+		mth.saveSentRow(chatID, id, content, "album", extra, false)
 	}
 
 	mth.handler.sendSuccess(w, map[string]interface{}{"id": id})
@@ -863,32 +874,116 @@ func (mth *MessageTypeHandler) ForwardMessage(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	raw, err := mth.handler.msgRepo.GetMessageRawProto(msgID)
-	if err != nil || len(raw) == 0 {
-		mth.handler.sendError(w, http.StatusNotFound, "message proto not available")
-		return
-	}
 	stored, err := mth.handler.msgRepo.GetMessageByID(msgID)
 	if err != nil {
 		mth.handler.sendError(w, http.StatusNotFound, "message not found")
 		return
 	}
 
+	raw, rawErr := mth.handler.msgRepo.GetMessageRawProto(msgID)
+	useFallback := rawErr != nil || len(raw) == 0
+
 	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
 	defer cancel()
 
+	var fallbackBytes []byte
+	var fallbackMime string
+	if useFallback {
+		switch stored.Type {
+		case "image", "video", "gif", "document", "sticker", "audio", "ptt":
+			if stored.MediaURL == "" || !strings.HasPrefix(stored.MediaURL, "/media/") {
+				mth.handler.sendError(w, http.StatusNotFound, "message media not available for forwarding")
+				return
+			}
+			data, _, lerr := mth.loadMediaBytes(ctx, stored.MediaURL)
+			if lerr != nil || len(data) == 0 {
+				mth.handler.sendError(w, http.StatusNotFound, "message media not available for forwarding")
+				return
+			}
+			fallbackBytes = data
+			fallbackMime = http.DetectContentType(data)
+		default:
+			if strings.TrimSpace(stored.Content) == "" {
+				mth.handler.sendError(w, http.StatusNotFound, "message proto not available")
+				return
+			}
+		}
+	}
+
+	fwdExtra := cloneExtraForForward(stored.Extra)
 	forwardedIDs := make(map[string]string, len(req.Targets))
 	for _, target := range req.Targets {
-		fwdID, ferr := mth.handler.client.ForwardMessage(ctx, target, raw)
+		var fwdID string
+		var fwdRaw []byte
+		var ferr error
+		if useFallback {
+			fileName := stored.Content
+			if strings.TrimSpace(fileName) == "" {
+				fileName = filepath.Base(stored.MediaURL)
+			}
+			fwdID, fwdRaw, ferr = mth.handler.client.ForwardStoredFallback(
+				ctx,
+				target,
+				stored.Type,
+				stored.Content,
+				fallbackBytes,
+				fallbackMime,
+				fileName,
+			)
+		} else {
+			fwdID, fwdRaw, ferr = mth.handler.client.ForwardMessageWithProto(ctx, target, raw)
+		}
 		if ferr != nil {
 			mth.handler.sendError(w, http.StatusInternalServerError, ferr.Error())
 			return
 		}
 		forwardedIDs[target] = fwdID
-		mth.saveSentRow(target, fwdID, stored.Content, stored.Type, stored.Extra, true)
+		mth.handler.SaveAndBroadcastMessage(&chatrepo.Message{
+			ID:        fwdID,
+			ChatID:    target,
+			From:      "me",
+			To:        target,
+			Content:   stored.Content,
+			Timestamp: time.Now().Unix() * 1000,
+			Status:    "sent",
+			Type:      stored.Type,
+			MediaURL:  stored.MediaURL,
+			Extra:     fwdExtra,
+			Forwarded: true,
+			RawProto:  fwdRaw,
+		})
 	}
 
 	mth.handler.sendSuccess(w, map[string]interface{}{"ids": forwardedIDs})
+}
+
+func cloneExtraForForward(src *chatrepo.MessageExtra) *chatrepo.MessageExtra {
+	if src == nil {
+		return nil
+	}
+	copyExtra := *src
+	copyExtra.Edits = nil
+	copyExtra.EditedAt = 0
+	copyExtra.Disappearing = nil
+	copyExtra.StatusReply = nil
+	if len(src.Mentions) > 0 {
+		copyExtra.Mentions = append([]string(nil), src.Mentions...)
+	}
+	if copyExtra.Poll == nil &&
+		copyExtra.Location == nil &&
+		copyExtra.Contact == nil &&
+		copyExtra.ViewOnce == nil &&
+		!copyExtra.GIF &&
+		copyExtra.LinkPreview == nil &&
+		len(copyExtra.Mentions) == 0 &&
+		copyExtra.Thumbnail == "" &&
+		copyExtra.StickerAudioURL == "" &&
+		copyExtra.Album == nil &&
+		copyExtra.Interactive == nil &&
+		copyExtra.AI == nil {
+		return nil
+	}
+	return &copyExtra
 }
 
 func vcardDisplayName(vcard string) string {

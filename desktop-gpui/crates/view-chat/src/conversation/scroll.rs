@@ -1,3 +1,4 @@
+use gpui_component::theme::Colorize as _;
 use wabot_ui::components::ui::scroll_area::ScrollbarHandle;
 use crate::*;
 
@@ -130,6 +131,47 @@ impl ScrollbarHandle for StableListScrollbar {
     }
 }
 
+/// Alpha-composite `fg` over opaque `bg` in RGB so translucent overlays keep
+/// their appearance over empty space without letting message text bleed through.
+fn composite_over(fg: Hsla, bg: Hsla) -> Hsla {
+    let f = fg.to_rgb();
+    let b = bg.to_rgb();
+    let a = f.a.clamp(0.0, 1.0);
+    Hsla::from(gpui::Rgba {
+        r: f.r * a + b.r * (1.0 - a),
+        g: f.g * a + b.g * (1.0 - a),
+        b: f.b * a + b.b * (1.0 - a),
+        a: 1.0,
+    })
+}
+
+/// Pick opaque background and border colors for the floating sticky date pill
+/// across every design (Tahoe, Default, GTK, WinUI; light and dark).
+/// - Tahoe keeps its glass-tinted opaque `window_fill` + `card_stroke`.
+/// - Other designs blend `muted.opacity(0.4)` over the really visible
+///   background (`pane_bg` if opaque, else `window_fill`) so the pill looks
+///   identical over empty space while never letting scrolled text bleed through.
+pub(crate) fn sticky_day_pill_colors(
+    is_tahoe: bool,
+    pane_bg: Hsla,
+    window_fill: Hsla,
+    foreground: Hsla,
+    muted: Hsla,
+    card_stroke: Hsla,
+) -> (Hsla, Hsla) {
+    let mut base = if pane_bg.a >= 0.99 { pane_bg } else { window_fill };
+    base.a = 1.0;
+    if is_tahoe {
+        let mut ink = foreground;
+        ink.a = 1.0;
+        let dark = base.l < 0.5;
+        let tinted = base.mix_oklab(ink, if dark { 0.92 } else { 0.96 });
+        (tinted, card_stroke)
+    } else {
+        (composite_over(muted.opacity(0.4), base), rgba(0x00000000).into())
+    }
+}
+
 impl ChatView {
     /// Centered date pill, shared by the in-flow day separators and the
     /// sticky header at the top of the message list.
@@ -167,7 +209,7 @@ impl ChatView {
     /// the day group occupying the top of the message list. `None` while that
     /// group's own in-flow pill is still on screen (it *is* the header), and
     /// while the next group's pill has scrolled up to take its place.
-    pub(crate) fn sticky_day_label(&self) -> Option<String> {
+    pub(crate) fn sticky_day_label(&self, sticky_top: f32) -> Option<String> {
         let len = self.cached_render_messages.len();
         if len == 0 {
             return None;
@@ -189,15 +231,23 @@ impl ChatView {
         // Unknown (no layout yet) counts as "not above" so the header never
         // doubles up with the pill it mirrors.
         let pill_ix = MessageBubbleHelper::day_group_pill_index(&timestamps, msg_idx);
-        if !state.item_is_above_viewport(pill_ix).unwrap_or(false) {
+        let pill_above = if sticky_top > 16.0 {
+            state
+                .bounds_for_item(pill_ix)
+                .map(|b| b.top() <= state.viewport_bounds().top() + px(sticky_top))
+                .unwrap_or_else(|| state.item_is_above_viewport(pill_ix).unwrap_or(false))
+        } else {
+            state.item_is_above_viewport(pill_ix).unwrap_or(false)
+        };
+        if !pill_above {
             return None;
         }
 
         // The next day's pill has reached the top → it takes over from here.
         if let Some(next_ix) = MessageBubbleHelper::next_day_group_pill_index(&timestamps, msg_idx) {
             if let Some(bounds) = state.bounds_for_item(next_ix) {
-                // Header inset (8px) plus the pill's own height (~24px).
-                if bounds.top() <= state.viewport_bounds().top() + px(32.0) {
+                // Header inset (`sticky_top`) plus the pill's own height (~24px).
+                if bounds.top() <= state.viewport_bounds().top() + px(sticky_top + 24.0) {
                     return None;
                 }
             }
@@ -279,5 +329,48 @@ impl ChatView {
         }
         cx.notify();
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sticky_day_pill_is_opaque_in_tahoe_and_keeps_other_designs() {
+        let pane_opaque = Hsla::from(rgb(0x1f2c34));
+        let pane_clear = pane_opaque.opacity(0.0);
+        let win_dark = Hsla::from(rgb(0x162026));
+        let win_light = Hsla::from(rgb(0xf3f3f3));
+        let fg_dark = Hsla::from(rgb(0xffffff));
+        let fg_light = Hsla::from(rgb(0x101010));
+        let muted_dark = Hsla::from(rgb(0x223038));
+        let muted_light = Hsla::from(rgb(0xe0e0e0));
+        let stroke = fg_dark.opacity(0.14);
+
+        // Tahoe stays opaque with card_stroke.
+        let (tahoe_bg, tahoe_border) =
+            sticky_day_pill_colors(true, pane_clear, win_dark, fg_dark, muted_dark, stroke);
+        assert!(tahoe_bg.a >= 0.99, "Tahoe sticky date pill must be opaque");
+        assert_eq!(tahoe_border, stroke);
+
+        // Default / GTK / WinUI dark: opaque blend over opaque pane_bg.
+        let (dark_bg, dark_border) =
+            sticky_day_pill_colors(false, pane_opaque, win_dark, fg_dark, muted_dark, stroke);
+        assert!(dark_bg.a >= 0.99, "dark sticky date pill must be opaque");
+        assert_eq!(dark_border, Hsla::from(rgba(0x00000000)));
+        assert_eq!(dark_bg, composite_over(muted_dark.opacity(0.4), pane_opaque));
+
+        // Transparent pane_bg falls back to window_fill.
+        let (fallback_bg, _) =
+            sticky_day_pill_colors(false, pane_clear, win_dark, fg_dark, muted_dark, stroke);
+        assert!(fallback_bg.a >= 0.99);
+        assert_eq!(fallback_bg, composite_over(muted_dark.opacity(0.4), win_dark));
+
+        // Light mode with translucent window_fill still produces a fully opaque pill.
+        let (light_bg, _) =
+            sticky_day_pill_colors(false, win_light.opacity(0.8), win_light.opacity(0.8), fg_light, muted_light, stroke);
+        assert!(light_bg.a >= 0.99, "light sticky date pill must be opaque");
+        assert_eq!(light_bg, composite_over(muted_light.opacity(0.4), win_light));
     }
 }

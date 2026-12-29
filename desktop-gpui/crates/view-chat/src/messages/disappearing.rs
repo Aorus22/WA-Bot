@@ -64,9 +64,9 @@ impl ChatView {
                 let _ = cx_handle.update(|cx: &mut App| match res {
                     Ok(Ok(_)) => toast::success(
                         if seconds == 0 {
-                            "Pesan sementara dimatikan".to_string()
+                            "Disappearing messages turned off".to_string()
                         } else {
-                            format!("Pesan sementara aktif: {}", disappearing_label(seconds))
+                            format!("Disappearing messages set to {}", disappearing_label(seconds))
                         },
                         cx,
                     ),
@@ -77,9 +77,9 @@ impl ChatView {
                         let reason = match other {
                             Ok(Err(wabot_backend_client::error::ClientError::Api { message, .. })) => message,
                             Ok(Err(error)) => error.to_string(),
-                            _ => "permintaan terputus".to_string(),
+                            _ => "request interrupted".to_string(),
                         };
-                        toast::error(format!("Gagal mengubah pesan sementara: {reason}"), cx);
+                        toast::error(format!("Failed to change disappearing messages: {reason}"), cx);
                     }
                 });
             }

@@ -157,6 +157,7 @@ impl ChatView {
                     community_name: String::new(),
                     is_announcement: false,
                     read_only: false,
+                    bot: None,
                 });
                 store.chats_version = store.chats_version.wrapping_add(1);
             }
@@ -257,14 +258,14 @@ impl ChatView {
         let target_chat = chat_id.clone();
         let new_state = !is_archived;
         let success_message = if new_state {
-            "Chat berhasil diarsipkan"
+            "Chat archived"
         } else {
-            "Chat dikeluarkan dari arsip"
+            "Chat unarchived"
         };
         let error_message = if new_state {
-            "Gagal mengarsipkan chat"
+            "Failed to archive chat"
         } else {
-            "Gagal mengeluarkan chat dari arsip"
+            "Failed to unarchive chat"
         };
 
         cx.spawn(move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
@@ -343,7 +344,7 @@ impl ChatView {
     pub fn submit_create_group(&mut self, cx: &mut Context<Self>) {
         let name = self.new_group_name.trim().to_string();
         if name.is_empty() {
-            toast::error("Nama grup wajib diisi", cx);
+            toast::error("Group name is required", cx);
             cx.notify();
             return;
         }
@@ -397,11 +398,11 @@ impl ChatView {
                                     this.is_new_group_open = false;
                                     this.new_group_name.clear();
                                     this.new_group_selected.clear();
-                                    toast::success("Grup berhasil dibuat", cx);
+                                    toast::success("Group created", cx);
                                     this.load_chats(cx);
                                 }
                                 _ => {
-                                    toast::error("Gagal membuat grup", cx);
+                                    toast::error("Failed to create group", cx);
                                 }
                             }
                             cx.notify();
@@ -417,7 +418,7 @@ impl ChatView {
     pub fn submit_join_group(&mut self, cx: &mut Context<Self>) {
         let link = self.join_group_link.trim().to_string();
         if link.is_empty() {
-            toast::error("Tautan undangan wajib diisi", cx);
+            toast::error("Invite link is required", cx);
             cx.notify();
             return;
         }
@@ -445,11 +446,11 @@ impl ChatView {
                                 Ok(Ok(_)) => {
                                     this.is_join_group_open = false;
                                     this.join_group_link.clear();
-                                    toast::success("Berhasil bergabung ke grup", cx);
+                                    toast::success("Joined group", cx);
                                     this.load_chats(cx);
                                 }
                                 _ => {
-                                    toast::error("Gagal bergabung ke grup", cx);
+                                    toast::error("Failed to join group", cx);
                                 }
                             }
                             cx.notify();
@@ -481,7 +482,7 @@ impl ChatView {
         };
         let jids: Vec<String> = self.new_group_selected.iter().cloned().collect();
         if jids.is_empty() {
-            toast::error("Pilih minimal satu kontak", cx);
+            toast::error("Select at least one contact", cx);
             return;
         }
         self.is_creating_group = true;
@@ -505,9 +506,9 @@ impl ChatView {
                                     if this.selected_chat_id.as_deref() == Some(group.jid.as_str()) {
                                         this.group_info = Some(group);
                                     }
-                                    toast::success("Anggota ditambahkan", cx);
+                                    toast::success("Members added", cx);
                                 }
-                                _ => toast::error("Gagal menambahkan anggota", cx),
+                                _ => toast::error("Failed to add members", cx),
                             }
                             cx.notify();
                         });
@@ -557,7 +558,7 @@ impl ChatView {
             Vec::new()
         };
         if unread.is_empty() {
-            toast::success("Tidak ada pesan belum dibaca", cx);
+            toast::success("No unread messages", cx);
         }
         for chat_id in unread {
             self.mark_chat_read_action(chat_id, cx);
@@ -599,7 +600,7 @@ impl ChatView {
             return;
         }
         self.is_exporting_chat = true;
-        toast::success("Mengekspor chat…", cx);
+        toast::success("Exporting chat…", cx);
         let base_url = Self::compose_base_url(cx);
         cx.spawn(move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let cx_handle = cx.clone();
@@ -643,9 +644,14 @@ impl ChatView {
                             this.is_exporting_chat = false;
                             match result {
                                 Ok(Ok((path, count))) => {
-                                    toast::success(format!("{count} pesan diekspor ke {}", path.display()), cx)
+                                    let message = if count == 1 {
+                                        format!("1 message exported to {}", path.display())
+                                    } else {
+                                        format!("{count} messages exported to {}", path.display())
+                                    };
+                                    toast::success(message, cx)
                                 }
-                                _ => toast::error("Gagal mengekspor chat", cx),
+                                _ => toast::error("Failed to export chat", cx),
                             }
                             cx.notify();
                         });

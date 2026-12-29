@@ -321,7 +321,14 @@ pub(super) fn resolve_component_style(
     let table_cell = refined(themed.table_cell().clone(), &legacy.table_cell);
 
     let mut inline_code = themed.inline_code();
+    let legacy_inline_transparent = legacy.inline_code.background_color.is_some_and(|c| c.a == 0.0);
     refine_highlight_style(&mut inline_code, legacy.inline_code);
+    let mut inline_code_style = themed.inline_code_style().clone();
+    if legacy_inline_transparent {
+        inline_code_style.border_widths = Default::default();
+        inline_code_style.border_color = None;
+        inline_code_style.padding = Default::default();
+    }
 
     // `is_dark` only ever turns on: the component theme already answered the
     // question, and a legacy style left at its `false` default must not undo
@@ -351,6 +358,7 @@ pub(super) fn resolve_component_style(
         .with_table_head(table_head)
         .with_table_cell(table_cell)
         .with_inline_code(inline_code)
+        .with_inline_code_style(inline_code_style)
         .with_dark(is_dark);
     style
 }

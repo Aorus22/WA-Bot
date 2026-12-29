@@ -98,6 +98,7 @@ mod tests {
             community_name: String::new(),
             is_announcement: false,
             read_only: false,
+            bot: None,
         }
     }
 

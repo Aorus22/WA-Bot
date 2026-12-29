@@ -10,6 +10,7 @@ impl ChatView {
         is_dark_bg: bool,
         primary_color: Hsla,
         bubble_text: Rgba,
+        card_max_w: f32,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let name = if file_name.trim().is_empty() {
@@ -91,8 +92,8 @@ impl ChatView {
             .mb_1p5()
             .p_2()
             .gap_2()
-            .min_w(px(210.0))
-            .max_w(px(300.0))
+            .min_w(px(210.0_f32.min(card_max_w)))
+            .max_w(px(300.0_f32.min(card_max_w)))
             .rounded_xl()
             .bg(if is_dark_bg {
                 rgba(0xffffff14)
@@ -130,6 +131,8 @@ impl ChatView {
                             .overflow_hidden()
                             .child(
                                 div()
+                                    .min_w_0()
+                                    .truncate()
                                     .text_xs()
                                     .font_weight(FontWeight::BOLD)
                                     .text_color(bubble_text)
@@ -150,7 +153,7 @@ impl ChatView {
 
     /// "Save As" for a document: ask for a destination, download, write it.
     pub(crate) fn save_document(url: String, file_name: String, cx: &mut Context<Self>) {
-        Self::save_file(url, file_name, "Dokumen", cx);
+        Self::save_file(url, file_name, "Document", cx);
     }
 
     /// Save any downloaded file (`what` names it in the toasts).
@@ -189,11 +192,11 @@ impl ChatView {
                     if let Some(view) = this.upgrade() {
                         view.update(cx, |_this, cx| {
                             if saved {
-                                toast::success(&format!("{what} disimpan"), cx);
+                                toast::success(&format!("{what} saved"), cx);
                             } else if downloaded {
-                                toast::error(&format!("Gagal menyimpan {}", what.to_lowercase()), cx);
+                                toast::error(&format!("Failed to save {}", what.to_lowercase()), cx);
                             } else {
-                                toast::error(&format!("Gagal mengunduh {}", what.to_lowercase()), cx);
+                                toast::error(&format!("Failed to download {}", what.to_lowercase()), cx);
                             }
                             cx.notify();
                         });

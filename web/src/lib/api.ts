@@ -122,6 +122,62 @@ export type MessageEdit = {
 	timestamp: number
 }
 
+/** Accepts only http:// or https:// URLs with a non-empty host. */
+export function isSafeHttpUrl(raw: string | undefined | null): boolean {
+	if (!raw) return false
+	try {
+		const parsed = new URL(raw.trim())
+		return (parsed.protocol === "http:" || parsed.protocol === "https:") && parsed.host.length > 0
+	} catch {
+		return false
+	}
+}
+
+export type AITableRow = {
+	cells: string[]
+	isHeader?: boolean
+}
+
+export type AIImage = {
+	url?: string
+	mimeType?: string
+	width?: number
+	height?: number
+	expiresAt?: number
+	status?: string
+	statusText?: string
+	imagineType?: string
+	failed?: boolean
+}
+
+export type AISource = {
+	name?: string
+	subtitle?: string
+	url: string
+}
+
+export type AIBlock = {
+	type: "markdown" | "code" | "table" | "latex" | "images" | "sources" | "status" | "divider" | string
+	text?: string
+	language?: string
+	code?: string
+	rows?: AITableRow[]
+	latex?: string
+	images?: AIImage[]
+	sources?: AISource[]
+	title?: string
+	inProgress?: boolean
+}
+
+export type AIResponseMeta = {
+	assistant: string
+	responseId?: string
+	streaming?: boolean
+	final?: boolean
+	versionTs?: number
+	blocks: AIBlock[]
+}
+
 export type MessageExtra = {
 	/** Versions before the current content, oldest first. */
 	edits?: MessageEdit[]
@@ -133,6 +189,7 @@ export type MessageExtra = {
 	gif?: boolean
 	linkPreview?: LinkPreviewMeta
 	mentions?: string[]
+	mentionNames?: Record<string, string>
 	/** Sent inside a chat with a disappearing timer. We keep the message either way. */
 	disappearing?: DisappearingMeta
 	/** The message answers a status (story). */
@@ -142,6 +199,7 @@ export type MessageExtra = {
 	stickerAudioDuration?: number
 	album?: AlbumMeta
 	interactive?: InteractiveMeta
+	ai?: AIResponseMeta
 }
 
 export type DisappearingMeta = {
@@ -245,6 +303,94 @@ export type Chat = {
 	isAnnouncement?: boolean
 	/** Only admins may post here and this account is not one. */
 	readOnly?: boolean
+	/** Bot assistant kind provided by the backend ("muse", "meta_ai", "other"); absent for normal chats. */
+	bot?: string
+}
+
+/** Floating assistant shortcut returned by GET /api/bots (no hardcoded JIDs in clients). */
+export type BotShortcut = {
+	jid: string
+	kind: string
+	name: string
+	avatar?: string
+	hasChat: boolean
+	version?: number
+}
+
+export type ApprovalOption = {
+	kind: string
+	labelText: string
+	alwaysScope?: string
+}
+
+export type ApprovalRow = {
+	label: string
+	value: string
+}
+
+export type ApprovalLink = {
+	label?: string
+	url: string
+}
+
+export type ApprovalAttachment = {
+	kind?: string
+	fileName?: string
+	sizeBytes?: number
+}
+
+export type ApprovalPreviewBlock = {
+	type: string
+	label?: string
+	text?: string
+	rows?: ApprovalRow[]
+	items?: string[]
+	links?: ApprovalLink[]
+	attachments?: ApprovalAttachment[]
+}
+
+export type BotApproval = {
+	approvalId: string
+	chatId: string
+	threadId?: string
+	state: string
+	decision?: string
+	outcomeLabel?: string
+	error?: string
+	isExclusive?: boolean
+	requestedAtMs?: number
+	expiresAtMs?: number
+	editableMessageAvailable?: boolean
+	messageRevision: number
+	payloadType?: string
+	presentationKind?: string
+	title?: string
+	question?: string
+	purposeSummary?: string
+	summaryTitle?: string
+	reviewText?: string
+	permissionCaption?: string
+	attentionLabel?: string
+	attentionMode?: string
+	richExplanation?: string
+	scopeSummary?: string
+	footer?: string
+	iconKey?: string
+	host?: string
+	method?: string
+	policySubject?: string
+	payloadPreview?: string
+	detailRows?: ApprovalRow[]
+	previewBlocks?: ApprovalPreviewBlock[]
+	options: ApprovalOption[]
+	denyOnly?: boolean
+	denyOnlyReason?: string
+}
+
+export type ApprovalDecisionRequest = {
+	decision: string
+	alwaysScope?: string
+	messageRevision?: number
 }
 
 /**
@@ -277,6 +423,7 @@ export function normalizeChat(raw: Partial<Chat> | null | undefined): Chat {
 		communityName: value.communityName || undefined,
 		isAnnouncement: Boolean(value.isAnnouncement),
 		readOnly: Boolean(value.readOnly),
+		bot: typeof value.bot === "string" && value.bot ? value.bot : undefined,
 	}
 }
 
@@ -503,6 +650,12 @@ export type GroupParticipantInfo = {
 	isSuperAdmin?: boolean
 }
 
+export type MentionBot = {
+	jid: string
+	name: string
+	bot: string
+}
+
 export type GroupCache = {
 	jid: string
 	name: string
@@ -515,6 +668,7 @@ export type GroupCache = {
 	ownRole: string
 	participantCount: number
 	participants: GroupParticipantInfo[]
+	mentionBots?: MentionBot[]
 	updatedAt: number
 	isCommunity?: boolean
 	isAnnouncement?: boolean
@@ -757,6 +911,32 @@ class ApiClient {	private baseUrl: string
 		return (Array.isArray(raw) ? raw : [])
 			.map((chat) => normalizeChat(chat as Partial<Chat>))
 			.filter((chat) => chat.id.length > 0)
+	}
+
+	async getBots(): Promise<BotShortcut[]> {
+		const raw = await this.request<unknown[]>("/bots")
+		return (Array.isArray(raw) ? raw : [])
+			.filter((b): b is BotShortcut => Boolean(b && typeof b === "object" && typeof (b as BotShortcut).jid === "string" && (b as BotShortcut).jid.length > 0))
+	}
+
+	async getApprovals(): Promise<BotApproval[]> {
+		const raw = await this.request<unknown[]>("/approvals")
+		return (Array.isArray(raw) ? raw : []).filter(
+			(a): a is BotApproval =>
+				Boolean(
+					a &&
+						typeof a === "object" &&
+						typeof (a as BotApproval).approvalId === "string" &&
+						(a as BotApproval).approvalId.length > 0,
+				),
+		)
+	}
+
+	async decideApproval(approvalId: string, body: ApprovalDecisionRequest): Promise<void> {
+		await this.request<unknown>(`/approvals/${encodeURIComponent(approvalId)}/decide`, {
+			method: "POST",
+			body: JSON.stringify(body),
+		})
 	}
 
 	/** `cleared` is false when read receipts are off and the chat was left unread. */

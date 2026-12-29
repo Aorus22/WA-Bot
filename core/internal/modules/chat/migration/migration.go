@@ -119,6 +119,26 @@ func Up(db *sql.DB) error {
 			staged_at INTEGER DEFAULT (strftime('%s', 'now')),
 			PRIMARY KEY (chat_id, message_id)
 		)`,
+		`CREATE TABLE IF NOT EXISTS db_repairs (
+			name TEXT PRIMARY KEY,
+			ran_at INTEGER NOT NULL
+		)`,
+		`CREATE TABLE IF NOT EXISTS bot_identities (
+			bot_jid TEXT PRIMARY KEY,
+			custom_name TEXT NOT NULL DEFAULT '',
+			custom_avatar TEXT NOT NULL DEFAULT '',
+			default_name TEXT NOT NULL DEFAULT '',
+			default_avatar TEXT NOT NULL DEFAULT '',
+			version INTEGER NOT NULL DEFAULT 1,
+			updated_at INTEGER NOT NULL DEFAULT 0
+		)`,
+		`CREATE TABLE IF NOT EXISTS bot_metadata_state (
+			bot_jid TEXT NOT NULL,
+			event_name TEXT NOT NULL,
+			last_ts_ms INTEGER NOT NULL DEFAULT 0,
+			last_seq INTEGER NOT NULL DEFAULT 0,
+			PRIMARY KEY (bot_jid, event_name)
+		)`,
 		`CREATE TABLE IF NOT EXISTS history_sync_notifications (
 			id TEXT PRIMARY KEY,
 			processed_at INTEGER NOT NULL
@@ -191,13 +211,13 @@ func Up(db *sql.DB) error {
 		}
 	}
 
-
-
 	// Migration: Add is_automatic column if it doesn't exist
 	_, _ = db.Exec("ALTER TABLE history_media_runs ADD COLUMN recovered INTEGER DEFAULT 0")
 	_, _ = db.Exec("ALTER TABLE history_sync_runs ADD COLUMN options_json TEXT DEFAULT ''")
 	_, _ = db.Exec("ALTER TABLE history_sync_runs ADD COLUMN chats_skipped INTEGER DEFAULT 0")
 	_, _ = db.Exec("ALTER TABLE history_sync_runs ADD COLUMN active_ms INTEGER DEFAULT 0")
+	_, _ = db.Exec("ALTER TABLE history_staged_messages ADD COLUMN import_attempts INTEGER DEFAULT 0")
+	_, _ = db.Exec("ALTER TABLE history_staged_messages ADD COLUMN import_error TEXT DEFAULT ''")
 	_, _ = db.Exec("ALTER TABLE message_read_receipts ADD COLUMN delivered_at INTEGER NOT NULL DEFAULT 0")
 	_, _ = db.Exec("ALTER TABLE messages ADD COLUMN is_automatic INTEGER DEFAULT 0")
 	_, _ = db.Exec("ALTER TABLE messages ADD COLUMN sender_name TEXT")

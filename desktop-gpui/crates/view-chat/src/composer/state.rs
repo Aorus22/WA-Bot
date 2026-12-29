@@ -73,10 +73,10 @@ impl MediaKind {
     /// Title shown in the native file prompt.
     pub fn prompt(self) -> &'static str {
         match self {
-            MediaKind::Media => "Pilih media (gambar, video, audio)",
-            MediaKind::Document => "Pilih dokumen",
-            MediaKind::Audio => "Pilih audio",
-            MediaKind::Gif => "Pilih GIF",
+            MediaKind::Media => "Choose media (image, video, audio)",
+            MediaKind::Document => "Choose document",
+            MediaKind::Audio => "Choose audio",
+            MediaKind::Gif => "Choose GIF",
         }
     }
 
@@ -267,7 +267,7 @@ impl PollDraft {
     pub fn validated(&self) -> Result<(String, Vec<String>, bool), &'static str> {
         let question = self.question.trim().to_string();
         if question.is_empty() {
-            return Err("Poll perlu pertanyaan");
+            return Err("Poll needs a question");
         }
         let options: Vec<String> = self
             .options
@@ -276,7 +276,7 @@ impl PollDraft {
             .filter(|o| !o.is_empty())
             .collect();
         if options.len() < POLL_MIN_OPTIONS {
-            return Err("Poll minimal 2 opsi");
+            return Err("Poll needs at least 2 options");
         }
         Ok((question, options, self.multi_select))
     }
@@ -307,14 +307,14 @@ impl LocationDraft {
             .latitude
             .trim()
             .parse()
-            .map_err(|_| "Latitude tidak valid")?;
+            .map_err(|_| "Invalid latitude")?;
         let longitude: f64 = self
             .longitude
             .trim()
             .parse()
-            .map_err(|_| "Longitude tidak valid")?;
+            .map_err(|_| "Invalid longitude")?;
         if !latitude.is_finite() || !longitude.is_finite() {
-            return Err("Koordinat tidak valid");
+            return Err("Enter valid coordinates");
         }
         Ok((
             latitude,
@@ -347,7 +347,7 @@ impl ContactDraft {
         let name = self.name.trim().to_string();
         let phone = self.phone.trim().to_string();
         if name.is_empty() || phone.is_empty() {
-            return Err("Nama dan nomor telepon wajib diisi");
+            return Err("Name and phone number are required");
         }
         Ok((name, phone))
     }

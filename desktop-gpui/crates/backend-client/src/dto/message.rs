@@ -147,6 +147,113 @@ pub struct MessageExtra {
     pub album: Option<AlbumMeta>,
     #[serde(default)]
     pub interactive: Option<InteractiveMeta>,
+    #[serde(default)]
+    pub ai: Option<AIResponseMeta>,
+}
+
+/// Accepts only `http://` or `https://` URLs with a non-empty host.
+pub fn is_safe_http_url(raw: &str) -> bool {
+    let s = raw.trim();
+    let rest = if let Some(r) = s.strip_prefix("https://").or_else(|| s.strip_prefix("HTTPS://")) {
+        r
+    } else if let Some(r) = s.strip_prefix("http://").or_else(|| s.strip_prefix("HTTP://")) {
+        r
+    } else {
+        let lower = s.to_ascii_lowercase();
+        if let Some(r) = lower.strip_prefix("https://").or_else(|| lower.strip_prefix("http://")) {
+            return !r.is_empty() && !r.starts_with('/') && !r.starts_with('?') && !r.starts_with('#');
+        }
+        return false;
+    };
+    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+    !host.is_empty() && !host.chars().any(char::is_whitespace)
+}
+
+/// Structured response from Meta's AI assistants (Muse, Meta AI).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AIResponseMeta {
+    #[serde(default)]
+    pub assistant: String,
+    #[serde(default)]
+    pub response_id: Option<String>,
+    #[serde(default)]
+    pub streaming: bool,
+    #[serde(default)]
+    pub final_chunk: Option<bool>,
+    #[serde(default)]
+    pub version_ts: Option<i64>,
+    #[serde(default)]
+    pub blocks: Vec<AIBlock>,
+}
+
+/// One ordered block of an [`AIResponseMeta`].
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AIBlock {
+    #[serde(rename = "type", default)]
+    pub block_type: String,
+    #[serde(default)]
+    pub text: Option<String>,
+    #[serde(default)]
+    pub language: Option<String>,
+    #[serde(default)]
+    pub code: Option<String>,
+    #[serde(default)]
+    pub rows: Vec<AITableRow>,
+    #[serde(default)]
+    pub latex: Option<String>,
+    #[serde(default)]
+    pub images: Vec<AIImage>,
+    #[serde(default)]
+    pub sources: Vec<AISource>,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub in_progress: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AITableRow {
+    #[serde(default)]
+    pub cells: Vec<String>,
+    #[serde(default)]
+    pub is_header: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AIImage {
+    #[serde(default)]
+    pub url: Option<String>,
+    #[serde(default)]
+    pub mime_type: Option<String>,
+    #[serde(default)]
+    pub width: Option<i32>,
+    #[serde(default)]
+    pub height: Option<i32>,
+    #[serde(default)]
+    pub expires_at: Option<i64>,
+    #[serde(default)]
+    pub status: Option<String>,
+    #[serde(default)]
+    pub status_text: Option<String>,
+    #[serde(default)]
+    pub imagine_type: Option<String>,
+    #[serde(default)]
+    pub failed: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AISource {
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub subtitle: Option<String>,
+    #[serde(default)]
+    pub url: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -319,6 +426,10 @@ pub struct Message {
     /// Chat title; only filled on `/starred` rows, which span chats.
     #[serde(default)]
     pub chat_name: Option<String>,
+    /// Bot assistant kind provided by the backend on `new_message` WS events
+    /// (`"muse"`, `"meta_ai"`, `"other"`), absent for normal chats.
+    #[serde(default)]
+    pub bot: Option<String>,
 }
 
 /// One active in-chat pin (`GET /chats/{id}/pins`).
@@ -396,5 +507,29 @@ mod tests {
     fn link_preview_fields_may_be_empty() {
         let p: LinkPreview = serde_json::from_str(r#"{"url":"https://a.b","title":"T"}"#).unwrap();
         assert_eq!((p.title.as_str(), p.description.as_str(), p.thumbnail_url.as_str()), ("T", "", ""));
+    }
+
+    #[test]
+    fn ai_extra_and_bot_helpers_parse() {
+        let raw = r#"{"id":"a1","chatId":"assistant@bot","content":"Hi","type":"text","extra":{"ai":{
+            "assistant":"muse","streaming":true,
+            "blocks":[
+                {"type":"markdown","text":"Hello"},
+                {"type":"code","language":"rust","code":"fn main() {}"},
+                {"type":"sources","sources":[{"name":"Docs","url":"https://example.com"}]}
+            ]}}}"#;
+        let msg: Message = serde_json::from_str(raw).unwrap();
+        let ai = msg.extra.unwrap().ai.expect("ai meta");
+        assert_eq!(ai.assistant, "muse");
+        assert!(ai.streaming);
+        assert_eq!(ai.blocks.len(), 3);
+        assert_eq!(ai.blocks[1].language.as_deref(), Some("rust"));
+        assert_eq!(ai.blocks[2].sources[0].url, "https://example.com");
+
+        assert!(is_safe_http_url("https://example.com/a?b=1"));
+        assert!(is_safe_http_url("HTTP://example.com"));
+        assert!(!is_safe_http_url("javascript:alert(1)"));
+        assert!(!is_safe_http_url("data:image/png;base64,abc"));
+        assert!(!is_safe_http_url("file:///etc/passwd"));
     }
 }

@@ -1,3 +1,4 @@
+pub mod approval;
 pub mod bot;
 pub mod call;
 pub mod channel;
@@ -12,6 +13,7 @@ pub mod settings;
 pub mod status;
 pub mod system;
 
+pub use approval::*;
 pub use bot::*;
 pub use call::*;
 pub use channel::*;

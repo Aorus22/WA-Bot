@@ -943,14 +943,20 @@ impl App {
                     c.pinned_at = state.pinned_at;
                     c.mute_mode = state.mute_mode;
                     c.muted_until = state.muted_until;
+                    if state.bot.is_some() {
+                        c.bot = state.bot;
+                    }
                 }
             }
-            WsEvent::ChatNameUpdate { chat_id, name } => {
+            WsEvent::ChatNameUpdate { chat_id, name, bot, .. } => {
                 if let Some(c) = self.chats.iter_mut().find(|c| c.id == chat_id) {
                     c.name = name;
+                    if bot.is_some() {
+                        c.bot = bot;
+                    }
                 }
             }
-            WsEvent::ChatUpdate { chat_id, unread, last_msg, disappearing_secs } => {
+            WsEvent::ChatUpdate { chat_id, unread, last_msg, disappearing_secs, bot } => {
                 if let Some(c) = self.chats.iter_mut().find(|c| c.id == chat_id) {
                     if let Some(u) = unread {
                         c.unread = u;
@@ -963,6 +969,9 @@ impl App {
                     }
                     if let Some(d) = disappearing_secs {
                         c.disappearing_secs = d;
+                    }
+                    if bot.is_some() {
+                        c.bot = bot;
                     }
                 }
             }

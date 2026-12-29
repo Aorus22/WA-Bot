@@ -61,14 +61,23 @@ impl ChatView {
             return;
         }
         let attachments = std::mem::take(&mut self.pending_attachments);
-        let caption = self.compose_text.trim().to_string();
+        let caption_display = self.compose_text.trim().to_string();
+        let (caption_wire, mention_jids) = self.resolve_compose_mentions(&caption_display, cx);
         self.set_compose_text(String::new(), window, cx);
+        self.mention_query = None;
         if attachments.len() >= 2
             && attachments
                 .iter()
                 .all(|a| a.media_type == "image" || a.media_type == "video")
         {
-            self.send_album_attachments(chat_id, attachments, caption, cx);
+            self.send_album_attachments(
+                chat_id,
+                attachments,
+                caption_display,
+                caption_wire,
+                mention_jids,
+                cx,
+            );
             return;
         }
         for attachment in attachments {
@@ -79,7 +88,9 @@ impl ChatView {
                     attachment.kind,
                     attachment.media_type,
                     attachment.mime_type,
-                    caption.clone(),
+                    caption_display.clone(),
+                    caption_wire.clone(),
+                    mention_jids.clone(),
                     cx,
                 );
             } else if let Some(image) = attachment.image {
@@ -88,7 +99,9 @@ impl ChatView {
                     attachment.file_name,
                     attachment.media_type,
                     image.bytes.clone(),
-                    caption.clone(),
+                    caption_display.clone(),
+                    caption_wire.clone(),
+                    mention_jids.clone(),
                     attachment.mime_type,
                     attachment.kind,
                     cx,

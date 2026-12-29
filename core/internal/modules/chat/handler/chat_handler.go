@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/gorilla/mux"
 
+	chatmodel "wa-bot/internal/modules/chat/model"
 	chatrepo "wa-bot/internal/modules/chat/repository"
 	whatsappInfra "wa-bot/internal/platform/whatsapp"
 )
@@ -54,6 +56,69 @@ func (ch *ChatHandler) GetChats(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ch.handler.sendJSON(w, chats)
+}
+
+func (ch *ChatHandler) GetBots(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	if ch.handler.botIdentity == nil {
+		ch.handler.sendJSON(w, []chatmodel.BotShortcut{})
+		return
+	}
+	ch.handler.sendJSON(w, ch.handler.botIdentity.ListBots(r.Context()))
+}
+
+func (ch *ChatHandler) GetApprovals(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	if ch.handler.listApprovals == nil {
+		ch.handler.sendJSON(w, []chatmodel.BotApproval{})
+		return
+	}
+	ch.handler.sendJSON(w, ch.handler.listApprovals())
+}
+
+func (ch *ChatHandler) DecideApproval(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	if r.Method == http.MethodOptions {
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+	if ch.handler.decideApproval == nil {
+		ch.handler.sendError(w, http.StatusNotImplemented, "Approvals not configured")
+		return
+	}
+	approvalID := strings.TrimSpace(mux.Vars(r)["id"])
+	if approvalID == "" {
+		ch.handler.sendError(w, http.StatusBadRequest, "missing approval id")
+		return
+	}
+	var req chatmodel.ApprovalDecisionRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		ch.handler.sendError(w, http.StatusBadRequest, "invalid JSON body")
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	approval, err := ch.handler.decideApproval(ctx, approvalID, req)
+	if err != nil {
+		status := http.StatusBadRequest
+		msg := err.Error()
+		switch {
+		case strings.Contains(msg, "not found"):
+			status = http.StatusNotFound
+		case strings.Contains(msg, "expired"):
+			status = http.StatusGone
+		case strings.Contains(msg, "in flight"), strings.Contains(msg, "not pending"), strings.Contains(msg, "revision"):
+			status = http.StatusConflict
+		case strings.Contains(msg, "could not send"), strings.Contains(msg, "result unknown"):
+			status = http.StatusBadGateway
+		}
+		ch.handler.sendJSONWithStatus(w, status, map[string]interface{}{
+			"error":    msg,
+			"approval": approval,
+		})
+		return
+	}
+	ch.handler.sendJSON(w, approval)
 }
 
 func (ch *ChatHandler) GetMessages(w http.ResponseWriter, r *http.Request) {
@@ -260,6 +325,9 @@ func (ch *ChatHandler) SubscribePresence(w http.ResponseWriter, r *http.Request)
 
 	vars := mux.Vars(r)
 	chatID := vars["id"]
+	if ch.handler.onChatOpened != nil {
+		ch.handler.onChatOpened(chatID)
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
 	if err := ch.handler.client.SubscribeUserPresence(ctx, chatID); err != nil {

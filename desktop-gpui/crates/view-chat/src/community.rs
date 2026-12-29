@@ -11,6 +11,9 @@ use crate::*;
 pub enum ChatListEntry {
     Chat { index: usize, in_community: bool },
     Community { jid: String, name: String, unread: u32, collapsed: bool },
+    /// Empty row appended at the end so floating assistant buttons never cover
+    /// the last conversation when scrolled to the bottom.
+    BottomSpacer,
 }
 
 /// Turns the sorted chat list into rows: the groups of a community follow one
@@ -135,13 +138,19 @@ impl CommunityState {
 impl ChatView {
     /// Rows for the current filter. Search results and the archive stay a flat list.
     pub(crate) fn rebuild_chat_entries(&mut self) {
-        self.cached_chat_entries = if self.archived_mode || !self.search_query.trim().is_empty() {
+        let mut entries = if self.archived_mode || !self.search_query.trim().is_empty() {
             (0..self.cached_filtered_chats.len())
                 .map(|index| ChatListEntry::Chat { index, in_community: false })
                 .collect()
         } else {
             group_by_community(&self.cached_filtered_chats, &self.collapsed_communities)
         };
+        if !entries.is_empty() && self.last_bot_fab_count > 0 {
+            for _ in 0..self.last_bot_fab_count {
+                entries.push(ChatListEntry::BottomSpacer);
+            }
+        }
+        self.cached_chat_entries = entries;
     }
 
     pub(crate) fn toggle_community(&mut self, jid: &str, cx: &mut Context<Self>) {
@@ -422,6 +431,7 @@ mod tests {
                 ChatListEntry::Chat { index, in_community: true } => format!("-{}", chats[index].id),
                 ChatListEntry::Chat { index, .. } => chats[index].id.clone(),
                 ChatListEntry::Community { name, unread, .. } => format!("#{name} {unread}"),
+                ChatListEntry::BottomSpacer => "spacer".to_string(),
             })
             .collect()
     }

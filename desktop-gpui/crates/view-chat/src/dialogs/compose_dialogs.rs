@@ -243,7 +243,7 @@ impl ChatView {
                     .map(|idx| {
                         let field = self.dialog_field_row(
                             &format!("poll-option-{idx}"),
-                            &format!("Opsi {}", idx + 1),
+                            &format!("Option {}", idx + 1),
                             &theme,
                             window,
                             cx,
@@ -280,7 +280,7 @@ impl ChatView {
                     .collect();
 
                 let at_max = self.poll_draft.options.len() >= POLL_MAX_OPTIONS;
-                let mut body: Vec<AnyElement> = vec![self.dialog_field_row("poll-question", "Pertanyaan", &theme, window, cx)];
+                let mut body: Vec<AnyElement> = vec![self.dialog_field_row("poll-question", "Question", &theme, window, cx)];
                 body.extend(options);
                 body.push(
                     div()
@@ -294,7 +294,7 @@ impl ChatView {
                         .border_color(dialog_border)
                         .text_xs()
                         .text_color(if at_max { muted_text } else { primary_color })
-                        .child("+ Tambah opsi")
+                        .child("+ Add option")
                         .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
                             this.poll_draft.add_option();
                             cx.notify();
@@ -302,7 +302,7 @@ impl ChatView {
                         .into_any_element(),
                 );
                 body.push(Self::dialog_toggle_row(
-                    "Izinkan jawaban ganda",
+                    "Allow multiple answers",
                     self.poll_draft.multi_select,
                     dialog_border,
                     text_color,
@@ -313,7 +313,7 @@ impl ChatView {
                         cx.notify();
                     }),
                 ));
-                ("Buat poll", None, body, "Kirim")
+                ("Create poll", None, body, "Send")
             }
             ComposeDialog::Location => {
                 let body = vec![
@@ -327,10 +327,10 @@ impl ChatView {
                             div().flex_1().child(self.dialog_field_row("location-longitude", "Longitude", &theme, window, cx)),
                         )
                         .into_any_element(),
-                    self.dialog_field_row("location-name", "Nama tempat (opsional)", &theme, window, cx),
-                    self.dialog_field_row("location-address", "Alamat (opsional)", &theme, window, cx),
+                    self.dialog_field_row("location-name", "Place name (optional)", &theme, window, cx),
+                    self.dialog_field_row("location-address", "Address (optional)", &theme, window, cx),
                     Self::dialog_toggle_row(
-                        "Bagikan lokasi live",
+                        "Share live location",
                         self.location_draft.live,
                         dialog_border,
                         text_color,
@@ -342,14 +342,14 @@ impl ChatView {
                         }),
                     ),
                 ];
-                ("Bagikan lokasi", None, body, "Bagikan")
+                ("Share location", None, body, "Share")
             }
             ComposeDialog::Contact => {
                 let body = vec![
-                    self.dialog_field_row("contact-name", "Nama kontak", &theme, window, cx),
-                    self.dialog_field_row("contact-phone", "Nomor telepon (mis. +62812…)", &theme, window, cx),
+                    self.dialog_field_row("contact-name", "Contact name", &theme, window, cx),
+                    self.dialog_field_row("contact-phone", "Phone number (e.g. +62812…)", &theme, window, cx),
                 ];
-                ("Bagikan kontak", None, body, "Bagikan")
+                ("Share contact", None, body, "Share")
             }
             ComposeDialog::Interactive => {
                 let current_tab = self.interactive_draft.tab;
@@ -471,9 +471,9 @@ impl ChatView {
                     v_flex()
                         .w_full()
                         .gap_2()
-                        .child(section_label("Konten Pesan", None))
-                        .child(self.dialog_field_row("int-body", "Tulis pesan utama (wajib)…", &theme, window, cx))
-                        .child(self.dialog_field_row("int-footer", "Footer (opsional)", &theme, window, cx))
+                        .child(section_label("Message content", None))
+                        .child(self.dialog_field_row("int-body", "Message body (required)…", &theme, window, cx))
+                        .child(self.dialog_field_row("int-footer", "Footer (optional)", &theme, window, cx))
                         .into_any_element(),
                 ];
 
@@ -516,7 +516,7 @@ impl ChatView {
                                         .text_xs()
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(muted_text)
-                                        .child("Tombol Aksi"),
+                                        .child("Action buttons"),
                                 )
                                 .child(
                                     h_flex()
@@ -539,7 +539,7 @@ impl ChatView {
                                 for i in 0..count {
                                     let field = self.dialog_field_row(
                                         &format!("int-qr-{i}"),
-                                        &format!("Teks tombol {}", i + 1),
+                                        &format!("Button {} label", i + 1),
                                         &theme,
                                         window,
                                         cx,
@@ -593,7 +593,7 @@ impl ChatView {
                                 }
                                 if count < 10 {
                                     body.push(add_row_button(
-                                        format!("Tambah tombol ({count}/10)"),
+                                        format!("Add button ({count}/10)"),
                                         Box::new(cx.listener(|this, _, _, cx| {
                                             if this.interactive_draft.quick_replies.len() < 10 {
                                                 this.interactive_draft.quick_replies.push(String::new());
@@ -608,10 +608,10 @@ impl ChatView {
                                 let can_remove = count > 1;
                                 for i in 0..count {
                                     let is_copy = self.interactive_draft.cta_buttons[i].kind == "cta_copy";
-                                    let label_field = self.dialog_field_row(&format!("int-cta-label-{i}"), "Label tombol", &theme, window, cx);
+                                    let label_field = self.dialog_field_row(&format!("int-cta-label-{i}"), "Button label", &theme, window, cx);
                                     let value_field = self.dialog_field_row(
                                         &format!("int-cta-value-{i}"),
-                                        if is_copy { "Kode untuk disalin" } else { "https://…" },
+                                        if is_copy { "Copy code" } else { "https://…" },
                                         &theme,
                                         window,
                                         cx,
@@ -714,7 +714,7 @@ impl ChatView {
                                 }
                                 if count < 3 {
                                     body.push(add_row_button(
-                                        format!("Tambah CTA ({count}/3)"),
+                                        format!("Add CTA ({count}/3)"),
                                         Box::new(cx.listener(|this, _, _, cx| {
                                             if this.interactive_draft.cta_buttons.len() < 3 {
                                                 this.interactive_draft.cta_buttons.push(InteractiveCtaItemDraft::default());
@@ -727,7 +727,7 @@ impl ChatView {
                         }
                     }
                     InteractiveTab::List => {
-                        body.push(section_label("Pengaturan Menu", None));
+                        body.push(section_label("Menu settings", None));
                         body.push(
                             h_flex()
                                 .w_full()
@@ -735,22 +735,22 @@ impl ChatView {
                                 .child(
                                     div()
                                         .flex_1()
-                                        .child(self.dialog_field_row("int-list-title", "Judul header (opsional)", &theme, window, cx)),
+                                        .child(self.dialog_field_row("int-list-title", "Header title (optional)", &theme, window, cx)),
                                 )
                                 .child(
                                     div()
                                         .flex_1()
-                                        .child(self.dialog_field_row("int-list-btn", "Teks tombol menu", &theme, window, cx)),
+                                        .child(self.dialog_field_row("int-list-btn", "Menu button label", &theme, window, cx)),
                                 )
                                 .into_any_element(),
                         );
-                        body.push(self.dialog_field_row("int-list-sec", "Nama section", &theme, window, cx));
+                        body.push(self.dialog_field_row("int-list-sec", "Section title", &theme, window, cx));
                         let row_count = self.interactive_draft.list_rows.len();
                         let can_remove = row_count > 1;
-                        body.push(section_label("Daftar Item", Some(format!("{row_count}/10"))));
+                        body.push(section_label("Items", Some(format!("{row_count}/10"))));
                         for i in 0..row_count {
-                            let title_field = self.dialog_field_row(&format!("int-list-row-title-{i}"), &format!("Judul item {}", i + 1), &theme, window, cx);
-                            let desc_field = self.dialog_field_row(&format!("int-list-row-desc-{i}"), "Deskripsi singkat (opsional)", &theme, window, cx);
+                            let title_field = self.dialog_field_row(&format!("int-list-row-title-{i}"), &format!("Item {} title", i + 1), &theme, window, cx);
+                            let desc_field = self.dialog_field_row(&format!("int-list-row-desc-{i}"), "Short description (optional)", &theme, window, cx);
                             body.push(
                                 v_flex()
                                     .w_full()
@@ -802,7 +802,7 @@ impl ChatView {
                         }
                         if row_count < 10 {
                             body.push(add_row_button(
-                                format!("Tambah item ({row_count}/10)"),
+                                format!("Add item ({row_count}/10)"),
                                 Box::new(cx.listener(|this, _, _, cx| {
                                     if this.interactive_draft.list_rows.len() < 10 {
                                         this.interactive_draft.list_rows.push(InteractiveListRowDraft::default());
@@ -814,7 +814,7 @@ impl ChatView {
                     }
                     InteractiveTab::Carousel => {
                         let card_count = self.interactive_draft.cards.len();
-                        body.push(section_label("Kartu Carousel", Some(format!("{card_count}/10"))));
+                        body.push(section_label("Carousel cards", Some(format!("{card_count}/10"))));
                         for i in 0..card_count {
                             let picked_name = self.interactive_draft.cards[i]
                                 .local_path
@@ -822,11 +822,11 @@ impl ChatView {
                                 .and_then(|p| p.file_name())
                                 .and_then(|n| n.to_str())
                                 .map(|s| s.to_string());
-                            let media_field = self.dialog_field_row(&format!("int-card-media-{i}"), "URL gambar / video", &theme, window, cx);
-                            let title_field = self.dialog_field_row(&format!("int-card-title-{i}"), "Judul kartu", &theme, window, cx);
-                            let body_field = self.dialog_field_row(&format!("int-card-body-{i}"), "Deskripsi kartu", &theme, window, cx);
-                            let btn_text_field = self.dialog_field_row(&format!("int-card-btn-text-{i}"), "Label tombol (opsional)", &theme, window, cx);
-                            let btn_url_field = self.dialog_field_row(&format!("int-card-btn-url-{i}"), "URL (kosong = Quick Reply)", &theme, window, cx);
+                            let media_field = self.dialog_field_row(&format!("int-card-media-{i}"), "Image or video URL", &theme, window, cx);
+                            let title_field = self.dialog_field_row(&format!("int-card-title-{i}"), "Card title", &theme, window, cx);
+                            let body_field = self.dialog_field_row(&format!("int-card-body-{i}"), "Card description", &theme, window, cx);
+                            let btn_text_field = self.dialog_field_row(&format!("int-card-btn-text-{i}"), "Button label (optional)", &theme, window, cx);
+                            let btn_url_field = self.dialog_field_row(&format!("int-card-btn-url-{i}"), "URL (empty = Quick Reply)", &theme, window, cx);
 
                             let mut card = v_flex()
                                 .w_full()
@@ -864,7 +864,7 @@ impl ChatView {
                                                         .text_xs()
                                                         .font_weight(FontWeight::SEMIBOLD)
                                                         .text_color(text_color)
-                                                        .child(format!("Kartu {}", i + 1)),
+                                                        .child(format!("Card {}", i + 1)),
                                                 ),
                                         )
                                         .children(if card_count > 2 {
@@ -979,7 +979,7 @@ impl ChatView {
                         }
                         if card_count < 10 {
                             body.push(add_row_button(
-                                format!("Tambah kartu ({card_count}/10)"),
+                                format!("Add card ({card_count}/10)"),
                                 Box::new(cx.listener(|this, _, _, cx| {
                                     if this.interactive_draft.cards.len() < 10 {
                                         this.interactive_draft.cards.push(InteractiveCarouselCardDraft::default());
@@ -991,7 +991,7 @@ impl ChatView {
                     }
                 }
 
-                ("Pesan Interaktif", Some(tabs_row), body, "Kirim")
+                ("Interactive message", Some(tabs_row), body, "Send")
             }
         };
 
@@ -1059,7 +1059,7 @@ impl ChatView {
                                                         div()
                                                             .text_xs()
                                                             .text_color(muted_text)
-                                                            .child("Tombol cepat, daftar menu, atau kartu geser"),
+                                                            .child("Quick replies, list menu, or carousel cards"),
                                                     )
                                                 } else {
                                                     None
@@ -1124,7 +1124,7 @@ impl ChatView {
                                 .justify_end()
                                 .gap_2()
                                 .child(Self::dialog_button(
-                                    "Batal".to_string(),
+                                    "Cancel".to_string(),
                                     false,
                                     dialog_border,
                                     text_color,
@@ -1135,7 +1135,7 @@ impl ChatView {
                                     cx.listener(|this, _, _, cx| this.close_compose_dialog(cx)),
                                 ))
                                 .child(Self::dialog_button(
-                                    if busy { "Mengirim…".to_string() } else { action_label.to_string() },
+                                    if busy { "Sending…".to_string() } else { action_label.to_string() },
                                     true,
                                     dialog_border,
                                     text_color,

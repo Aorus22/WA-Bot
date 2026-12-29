@@ -100,7 +100,13 @@ impl ChatView {
                             cx,
                             "hm-info",
                             USER_SVG,
-                            if is_group { "Group info" } else { "Contact info" },
+                            if chat.bot.as_deref() == Some("muse") {
+                                "Muse info"
+                            } else if is_group {
+                                "Group info"
+                            } else {
+                                "Contact info"
+                            },
                             muted_text,
                             text_color,
                             hover_bg,
@@ -189,16 +195,18 @@ impl ChatView {
                     }
                 }
 
-                menu = menu.child(
-                    menu_row(window, cx, "hm-disappearing", HOURGLASS_SVG, "Disappearing messages", muted_text, text_color, hover_bg)
-                        .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
-                            cx.stop_propagation();
-                            this.header_menu = None;
-                            if !this.is_info_sheet_open || this.info_sheet_closing {
-                                this.toggle_info_sheet(cx);
-                            }
-                        })),
-                );
+                if chat.bot.is_none() {
+                    menu = menu.child(
+                        menu_row(window, cx, "hm-disappearing", HOURGLASS_SVG, "Disappearing messages", muted_text, text_color, hover_bg)
+                            .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.header_menu = None;
+                                if !this.is_info_sheet_open || this.info_sheet_closing {
+                                    this.toggle_info_sheet(cx);
+                                }
+                            })),
+                    );
+                }
 
                 {
                     let (cid, name) = (chat_id.clone(), chat.name.clone());

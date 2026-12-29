@@ -1,11 +1,11 @@
 import { useState, useEffect, useRef, memo, useMemo } from "react"
 import { Input } from "@/components/ui/input"
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
-import { Archive, ChevronDown, ChevronLeft, Megaphone, Network, Pin, Search, Star, VolumeX } from "lucide-react"
+import { Archive, ChevronDown, ChevronLeft, Megaphone, Network, Pin, Search, Sparkles, Star, VolumeX } from "lucide-react"
 import { api, type Chat } from "@/lib/api"
 import { cn } from "@/lib/utils"
 import { useChatStore } from "@/stores/chatStore"
-import { useTypingStore, typistsOf, typingLabel } from "@/stores/typingStore"
+import { useTypingStore, botStatusOf, typistsOf, typingLabel } from "@/stores/typingStore"
 import { toast } from "sonner"
 import { NewGroupDialog, JoinGroupDialog } from "./GroupPanels"
 import { CommunitySheet, NewCommunityDialog } from "./CommunityPanels"
@@ -36,17 +36,21 @@ interface ChatSidebarProps {
         fromMe?: boolean;
         senderName?: string; 
         chatName?: string; 
-        chatAvatar?: string 
+        chatAvatar?: string;
+        bot?: string;
     } | null
     statusUpdate?: { id: string; status: string } | null
     className?: string
 }
 
-// Get avatar URL - prefer actual avatar, fallback to proxy
+// Get avatar URL - prefer actual avatar, fallback to proxy (except Muse, which uses a neutral glyph).
 const getAvatarUrl = (chat: Chat): string | undefined => {
-	const avatar = chat.avatar || ""
+	const avatar = (chat.avatar || "").trim()
 	if (avatar.length > 0 && !avatar.startsWith("data:")) {
-		return avatar
+		return api.mediaURL(avatar)
+    }
+    if (chat.bot === "muse") {
+        return undefined
     }
     // Use avatar proxy endpoint
     if (chat.id.includes("@") || chat.id.match(/^\d+$/)) {
@@ -88,6 +92,9 @@ export const ChatSidebar = memo(({
     className,
 }: ChatSidebarProps) => {
     const chats = useChatStore(s => s.chats)
+    const bots = useChatStore(s => s.bots)
+    const approvals = useChatStore(s => s.approvals)
+    const setBots = useChatStore(s => s.setBots)
     const chatsLoaded = useChatStore(s => s.chatsLoaded)
     const chatsLoading = useChatStore(s => s.chatsLoading)
     const setChats = useChatStore(s => s.setChats)
@@ -104,6 +111,7 @@ export const ChatSidebar = memo(({
     const [loading, setLoading] = useState(false)
     const [archivedMode, setArchivedMode] = useState(false)
     const typing = useTypingStore(s => s.typing)
+    const botStatus = useTypingStore(s => s.botStatus)
     useTypingStore(s => s.tick)
     const processedUpdateIds = useRef<Set<string>>(new Set())
 
@@ -148,6 +156,7 @@ export const ChatSidebar = memo(({
                     pinnedAt: null,
                     muteMode: "off",
                     mutedUntil: null,
+                    bot: chatUpdate.bot || undefined,
                 }
                 upsertChat(newChat)
             } else {
@@ -157,7 +166,9 @@ export const ChatSidebar = memo(({
                 upsertChat({
                     ...existingChat,
                     name: chatUpdate.chatName || existingChat.name,
-                    avatar: chatUpdate.chatAvatar || existingChat.avatar,
+                    avatar: chatUpdate.chatAvatar !== undefined && (chatUpdate.chatAvatar !== "" || (chatUpdate.bot || existingChat.bot) === "muse")
+                        ? chatUpdate.chatAvatar
+                        : existingChat.avatar,
                     lastMsg: chatUpdate.lastMsg,
                     lastTime: chatUpdate.lastTime,
                     ...(hasMessage ? {
@@ -166,6 +177,7 @@ export const ChatSidebar = memo(({
                         lastMessageFromMe: Boolean(chatUpdate.fromMe),
                     } : {}),
                     unread: newUnread,
+                    bot: chatUpdate.bot || existingChat.bot,
                 })
             }
         }
@@ -188,6 +200,7 @@ export const ChatSidebar = memo(({
         try {
             setChatsLoading(true)
             setLoading(true)
+            api.getBots().then(setBots).catch(() => {})
             const data = await api.getChats()
             // Deduplicate to avoid rendering issues
             const chatMap = new Map<string, Chat>();
@@ -218,7 +231,8 @@ export const ChatSidebar = memo(({
                 query === "" ||
 				(chat.name || "").toLowerCase().includes(query) ||
 				(chat.communityName || "").toLowerCase().includes(query) ||
-				(chat.lastMsg || "").toLowerCase().includes(query)
+				(chat.lastMsg || "").toLowerCase().includes(query) ||
+				(chat.bot === "muse" && "muse".includes(query))
             )
             .sort((a, b) => {
                 if (a.pinnedAt && !b.pinnedAt) return -1
@@ -299,7 +313,11 @@ export const ChatSidebar = memo(({
                     <Avatar className="h-14 w-14 border-2 border-background shadow-sm group-hover:scale-105 transition-transform duration-200">
                         <AvatarImage src={getAvatarUrl(chat)} />
                         <AvatarFallback className="bg-primary/10 text-primary font-bold text-lg">
-	                                            {(chat.name || "?").charAt(0).toUpperCase()}
+                            {chat.bot === "muse" ? (
+                                <Sparkles className="h-6 w-6 text-primary" />
+                            ) : (
+                                (chat.name || "?").charAt(0).toUpperCase()
+                            )}
                         </AvatarFallback>
                     </Avatar>
                 </div>
@@ -325,9 +343,13 @@ export const ChatSidebar = memo(({
                             <span className="inline-flex items-center gap-1 min-w-0">
                                 {chat.muteMode !== "off" && <VolumeX className="h-3.5 w-3.5 shrink-0" />}
                                 {(() => {
-                                    const label = typingLabel(typistsOf(typing, chat.id, jid => chats.find(c => c.id === jid)?.name), chat.isGroup)
+                                    const hasApproval = approvals.some(a => a.chatId === chat.id && a.state === "pending")
+                                    const label = hasApproval
+                                        ? "Approval needed"
+                                        : (botStatusOf(botStatus, chat.id)
+                                            ?? typingLabel(typistsOf(typing, chat.id, jid => chats.find(c => c.id === jid)?.name), chat.isGroup))
                                     return label
-                                        ? <span className="truncate font-medium text-emerald-500">{label}</span>
+                                        ? <span className={cn("truncate font-medium", hasApproval ? "text-[var(--chat-danger-text,var(--destructive))]" : "text-emerald-500")}>{label}</span>
                                         : <>
                                             {chat.lastMessageFromMe && <ChatMessageStatus status={chat.lastMessageStatus} />}
                                             <span className="truncate">{chat.lastMsg || "Tap to chat"}</span>
@@ -448,6 +470,11 @@ export const ChatSidebar = memo(({
             </div>
 
             {/* Chat List */}
+            {(() => {
+                const visibleBots = (bots || []).filter((b) => b.hasChat && b.jid)
+                const listBottomPad = visibleBots.length >= 2 ? "pb-28" : visibleBots.length === 1 ? "pb-20" : "pb-4"
+                return (
+            <div className="relative flex-1 min-h-0 flex flex-col">
             <div data-sidebar-scroll className="flex-1 overflow-y-auto px-2 min-h-0">
             {!archivedMode && !searchQuery && !loading && (
                 <button
@@ -484,7 +511,7 @@ export const ChatSidebar = memo(({
                     </p>
                 </div>
             ) : (
-                <div className="space-y-1 pb-4">
+                <div className={cn("space-y-1", listBottomPad)}>
                     {entries.map((entry) => entry.type === "chat" ? renderChat(entry.chat) : (
                         <div key={entry.jid} data-community>
                             <div className="flex items-center gap-1 px-2 pt-2 pb-1">
@@ -513,6 +540,48 @@ export const ChatSidebar = memo(({
                 </div>
             )}
             </div>
+            {visibleBots.length > 0 && (() => {
+                const hasAnyPendingApproval = approvals.some((a) => a.state === "pending")
+                return (
+                <div className="absolute bottom-3 right-3 flex flex-col items-center gap-2.5 pointer-events-none">
+                    {visibleBots.map((bot) => {
+                        const label = bot.name?.trim() || (bot.kind === "muse" ? "Muse" : "Meta AI")
+                        const avatarSrc = bot.avatar ? api.mediaURL(bot.avatar) : undefined
+                        return (
+                            <button
+                                key={bot.kind}
+                                type="button"
+                                aria-label={label}
+                                title={label}
+                                onClick={() => {
+                                    const target = chats.find((c) => c.id === bot.jid)
+                                    if (target) {
+                                        onChatSelect(target)
+                                    }
+                                }}
+                                className="pointer-events-auto relative flex h-11 w-11 items-center justify-center rounded-full border border-border bg-popover shadow-md transition-transform hover:scale-105 hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                            >
+                                <Avatar className="h-10 w-10 overflow-hidden rounded-full">
+                                    {avatarSrc && <AvatarImage src={avatarSrc} alt={label} />}
+                                    <AvatarFallback className="bg-primary/15 text-primary">
+                                        <Sparkles className="h-5 w-5" />
+                                    </AvatarFallback>
+                                </Avatar>
+                                {bot.kind === "muse" && hasAnyPendingApproval && (
+                                    <span
+                                        aria-label="Approval needed"
+                                        className="absolute right-0.5 top-0.5 h-2.5 w-2.5 rounded-full border border-popover bg-[var(--approval-danger-dot,var(--destructive))]"
+                                    />
+                                )}
+                            </button>
+                        )
+                    })}
+                </div>
+                )
+            })()}
+            </div>
+                )
+            })()}
                     <NewGroupDialog open={newGroupOpen} onOpenChange={setNewGroupOpen} />
             <JoinGroupDialog open={joinGroupOpen} onOpenChange={setJoinGroupOpen} />
             <NewCommunityDialog open={newCommunityOpen} onOpenChange={setNewCommunityOpen} onCreated={setCommunityId} />

@@ -221,8 +221,13 @@ func (ch *ChatHandler) GetHistoricalMedia(w http.ResponseWriter, r *http.Request
 func (ch *ChatHandler) ServeHistoricalMedia(w http.ResponseWriter, r *http.Request, chatID, messageID string) {
 	raw, cachedURL, err := ch.handler.msgRepo.GetRawMessage(messageID)
 	if err != nil {
-		ch.handler.sendError(w, http.StatusGone, "historical media is no longer available")
-		return
+		// Folded album child items live in history_staged_messages instead of messages.
+		raw, err = ch.handler.msgRepo.GetStagedRawMessage(chatID, messageID)
+		cachedURL = ""
+		if err != nil {
+			ch.handler.sendError(w, http.StatusGone, "historical media is no longer available")
+			return
+		}
 	}
 	if cachedURL != "" && !strings.Contains(cachedURL, "/messages/") {
 		// Range requests work here, which a video player needs to seek.
@@ -276,6 +281,7 @@ func (ch *ChatHandler) ServeHistoricalMedia(w http.ResponseWriter, r *http.Reque
 	}
 	mediaURL := "/media/" + cacheName
 	_ = ch.handler.msgRepo.UpdateHistoricalMediaURL(messageID, mediaURL)
+	_ = ch.handler.msgRepo.UpdateAlbumItemMediaURL(messageID, mediaURL)
 	if fileName != "" {
 		w.Header().Set("Content-Disposition", fmt.Sprintf("inline; filename=%q", filepath.Base(fileName)))
 	}

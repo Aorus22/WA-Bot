@@ -54,6 +54,15 @@ impl ChatView {
         self.load_info_media(cx);
         self.load_info_docs(cx);
         self.load_info_links(cx);
+        if self.selected_chat_id.as_ref().is_some_and(|cid| {
+            cx.has_global::<ChatStore>()
+                && ChatStore::global(cx)
+                    .chats
+                    .iter()
+                    .any(|c| c.id == *cid && crate::conversation::muse_header::is_muse_chat(c))
+        }) {
+            self.load_muse_custom_identity(cx);
+        }
         if let Some(chat_id) = self.selected_chat_id.clone().filter(|id| id.ends_with("@g.us")) {
             self.load_group_info(&chat_id, cx);
         }
@@ -252,10 +261,15 @@ impl ChatView {
                         .items_center()
                         .child(
                             div()
+                                .flex_shrink_1()
+                                .min_w_0()
+                                .truncate()
                                 .text_base()
                                 .font_weight(FontWeight::BOLD)
                                 .text_color(text_color)
-                                .child(if media_page {
+                                .child(if crate::conversation::muse_header::is_muse_chat(chat) {
+                                    if media_page { "Library" } else { "Muse info" }
+                                } else if media_page {
                                     "Media, links and docs"
                                 } else if chat.is_group {
                                     "Group info"
@@ -267,6 +281,7 @@ impl ChatView {
                         .child(
                             div()
                                 .id("btn-close-info-sheet")
+                                .flex_shrink_0()
                                 .cursor_pointer()
                                 .p_1()
                                 .when(shape.styled, |s| {

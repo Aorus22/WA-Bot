@@ -8,6 +8,7 @@ import (
 	waProto "go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/types/events"
 
+	chatmodel "wa-bot/internal/modules/chat/model"
 	chatrepo "wa-bot/internal/modules/chat/repository"
 )
 
@@ -278,7 +279,11 @@ func (h *WhatsAppEventHandler) broadcastChatEvent(eventType, chatID string, fiel
 	if h.httpServer == nil {
 		return
 	}
-	payload := map[string]interface{}{"chatId": h.msgStore.ResolveChatID(chatID)}
+	resolved := h.msgStore.ResolveChatID(chatID)
+	payload := map[string]interface{}{"chatId": resolved}
+	if bot := chatmodel.BotKind(resolved); bot != "" {
+		payload["bot"] = bot
+	}
 	for k, v := range fields {
 		payload[k] = v
 	}
@@ -291,6 +296,9 @@ func (h *WhatsAppEventHandler) persistAndBroadcastChatState(state chatrepo.ChatS
 		return
 	}
 	if h.httpServer != nil {
+		if state.Bot == "" {
+			state.Bot = chatmodel.BotKind(state.ChatID)
+		}
 		h.httpServer.BroadcastMessage("chat_state", state)
 	}
 }

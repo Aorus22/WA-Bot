@@ -572,7 +572,7 @@ export function InteractiveDialog({ open, onOpenChange, chatId }: {
 
 					{tab === "list" && (
 						<div className="flex flex-col gap-2">
-							<Input placeholder="Menu button label (e.g. Pilih Menu)" value={listButtonText} onChange={(e) => setListButtonText(e.target.value)} />
+							<Input placeholder="Menu button label (e.g. View menu)" value={listButtonText} onChange={(e) => setListButtonText(e.target.value)} />
 							{sections.map((sec, si) => (
 								<div key={si} className="p-2.5 rounded-lg border border-border flex flex-col gap-2">
 									<Input

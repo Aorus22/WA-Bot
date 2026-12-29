@@ -16,6 +16,7 @@ import (
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/appstate"
 	waBinary "go.mau.fi/whatsmeow/binary"
+	waAICommon "go.mau.fi/whatsmeow/proto/waAICommon"
 	waCommon "go.mau.fi/whatsmeow/proto/waCommon"
 	waProto "go.mau.fi/whatsmeow/proto/waE2E"
 	waStore "go.mau.fi/whatsmeow/store"
@@ -42,6 +43,12 @@ type MentionMessageLogger interface {
 // to an outgoing text so our own side renders it too.
 type LinkPreviewMessageLogger interface {
 	LogSentMessageWithPreview(msgID, chatID, from, to, content, msgType, mediaURL string, isAutomatic bool, replyToID string, mentions []string, preview *LinkPreview)
+}
+
+// RawProtoMessageLogger persists the serialized outgoing waE2E.Message so sent
+// messages can be forwarded natively later.
+type RawProtoMessageLogger interface {
+	SaveSentRawProto(msgID string, raw []byte)
 }
 
 // DisappearingLookup reports a chat's disappearing-messages timer in seconds
@@ -152,17 +159,34 @@ func (w *WhatsAppClient) logWithMentions(msgID, to, content, msgType, mediaURL s
 	w.log(msgID, to, content, msgType, mediaURL, isAutomatic, replyToID)
 }
 
+func (w *WhatsAppClient) saveRawProto(msgID string, msg *waProto.Message) {
+	if msg == nil || msgID == "" {
+		return
+	}
+	logger, ok := w.logger.(RawProtoMessageLogger)
+	if !ok {
+		return
+	}
+	raw, err := proto.Marshal(msg)
+	if err != nil || len(raw) == 0 {
+		return
+	}
+	logger.SaveSentRawProto(msgID, raw)
+}
+
 func (w *WhatsAppClient) SendMessage(ctx context.Context, to string, text string, isAutomatic bool) (string, error) {
 	targetJID, err := waTypes.ParseJID(to)
 	if err != nil {
 		targetJID = waTypes.NewJID(to, waTypes.DefaultUserServer)
 	}
 
-	resp, err := w.sendMessage(ctx, targetJID, &waProto.Message{
+	msg := &waProto.Message{
 		Conversation: proto.String(text),
-	})
+	}
+	resp, err := w.sendMessage(ctx, targetJID, msg)
 	if err == nil {
 		w.log(resp.ID, targetJID.String(), text, "text", "", isAutomatic, "")
+		w.saveRawProto(resp.ID, msg)
 		return resp.ID, nil
 	}
 	return "", err
@@ -181,23 +205,25 @@ func (w *WhatsAppClient) SendMessageWithPreviewAndMentions(ctx context.Context, 
 	return w.SendText(ctx, to, text, isAutomatic, mentions, false)
 }
 
-// SendText sends text with optional mentions. Unless noPreview is set, the
-// first URL in the text is scraped and attached as a link preview card;
-// scraping failures fall back to plain text.
+// SendText sends text with optional mentions. Unless noPreview is set (or the
+// message targets a bot DM / invokes an inline bot in a group), the first URL
+// in the text is scraped and attached as a link preview card; scraping failures
+// fall back to plain text.
 func (w *WhatsAppClient) SendText(ctx context.Context, to, text string, isAutomatic bool, mentions []string, noPreview bool) (string, error) {
-	mentions = normalizeMentionJIDs(mentions)
-	var preview *LinkPreview
-	if rawURL := FirstURLInText(text); rawURL != "" && !noPreview {
-		preview = ScrapeLinkPreview(ctx, rawURL)
-	}
-	if preview == nil && len(mentions) == 0 {
-		return w.SendMessage(ctx, to, text, isAutomatic)
-	}
-
 	targetJID, err := waTypes.ParseJID(to)
 	if err != nil {
 		targetJID = waTypes.NewJID(to, waTypes.DefaultUserServer)
 	}
+	mentions = normalizeMentionJIDs(mentions)
+	botJID := InlineBotJID(targetJID, mentions)
+	var preview *LinkPreview
+	if rawURL := FirstURLInText(text); rawURL != "" && !ShouldSkipLinkPreview(targetJID, botJID, noPreview) {
+		preview = ScrapeLinkPreview(ctx, rawURL)
+	}
+	if preview == nil && len(mentions) == 0 && botJID.IsEmpty() {
+		return w.SendMessage(ctx, to, text, isAutomatic)
+	}
+
 	et := &waProto.ExtendedTextMessage{
 		Text: proto.String(text),
 	}
@@ -212,7 +238,14 @@ func (w *WhatsAppClient) SendText(ctx context.Context, to, text string, isAutoma
 	if preview != nil && len(preview.JPEGThumbnail) > 0 {
 		et.JPEGThumbnail = preview.JPEGThumbnail
 	}
-	resp, err := w.sendMessage(ctx, targetJID, &waProto.Message{ExtendedTextMessage: et})
+	// whatsmeow's inline bot mode only copies ExtendedTextMessage into
+	// BotInvokeMessage, so always keep ExtendedTextMessage when botJID is set.
+	var extras []whatsmeow.SendRequestExtra
+	if !botJID.IsEmpty() {
+		extras = append(extras, whatsmeow.SendRequestExtra{InlineBotJID: botJID})
+	}
+	msg := &waProto.Message{ExtendedTextMessage: et}
+	resp, err := w.sendMessage(ctx, targetJID, msg, extras...)
 	if err != nil {
 		return "", err
 	}
@@ -221,7 +254,47 @@ func (w *WhatsAppClient) SendText(ctx context.Context, to, text string, isAutoma
 	} else {
 		w.logWithMentions(resp.ID, targetJID.String(), text, "text", "", isAutomatic, "", mentions)
 	}
+	w.saveRawProto(resp.ID, msg)
 	return resp.ID, nil
+}
+
+// InlineBotJID returns waTypes.NewMetaAIJID when sending to a group and
+// mentions include Meta AI (current @bot JID or legacy phone JID).
+func InlineBotJID(target waTypes.JID, mentions []string) waTypes.JID {
+	if target.Server != waTypes.GroupServer {
+		return waTypes.EmptyJID
+	}
+	for _, raw := range mentions {
+		jid, err := waTypes.ParseJID(strings.TrimSpace(raw))
+		if err != nil {
+			continue
+		}
+		switch jid.ToNonAD() {
+		case waTypes.NewMetaAIJID, waTypes.MetaAIJID:
+			return waTypes.NewMetaAIJID
+		}
+	}
+	return waTypes.EmptyJID
+}
+
+// ShouldSkipExpiration reports whether disappearing-message expiration must not
+// be stamped onto a send (bot DMs and inline bot invocations in groups).
+func ShouldSkipExpiration(target waTypes.JID, extras []whatsmeow.SendRequestExtra) bool {
+	if target.ToNonAD().IsBot() {
+		return true
+	}
+	for _, ex := range extras {
+		if !ex.InlineBotJID.IsEmpty() {
+			return true
+		}
+	}
+	return false
+}
+
+// ShouldSkipLinkPreview reports whether URL scraping should be skipped for a
+// text send (explicit noPreview, bot DM, or inline bot invocation in a group).
+func ShouldSkipLinkPreview(target, botJID waTypes.JID, noPreview bool) bool {
+	return noPreview || !botJID.IsEmpty() || target.ToNonAD().IsBot()
 }
 
 // sendMessage is whatsmeow's SendMessage plus the chat's disappearing timer
@@ -229,9 +302,11 @@ func (w *WhatsAppClient) SendText(ctx context.Context, to, text string, isAutoma
 // announcement group.
 func (w *WhatsAppClient) sendMessage(ctx context.Context, to waTypes.JID, msg *waProto.Message, extra ...whatsmeow.SendRequestExtra) (whatsmeow.SendResponse, error) {
 	to = w.postTarget(to)
-	if lookup, ok := w.logger.(DisappearingLookup); ok {
-		if secs := lookup.ChatDisappearingSecs(to.ToNonAD().String()); secs > 0 {
-			stampExpiration(msg, secs)
+	if !ShouldSkipExpiration(to, extra) {
+		if lookup, ok := w.logger.(DisappearingLookup); ok {
+			if secs := lookup.ChatDisappearingSecs(to.ToNonAD().String()); secs > 0 {
+				stampExpiration(msg, secs)
+			}
 		}
 	}
 	if w.groupKind(to).IsAnnouncement {
@@ -312,17 +387,23 @@ func normalizeMentionJIDs(values []string) []string {
 }
 
 func (w *WhatsAppClient) SendMessageToJID(ctx context.Context, to waTypes.JID, text string, isAutomatic bool) (string, error) {
-	resp, sendErr := w.sendMessage(ctx, to, &waProto.Message{
+	msg := &waProto.Message{
 		Conversation: proto.String(text),
-	})
+	}
+	resp, sendErr := w.sendMessage(ctx, to, msg)
 	if sendErr == nil {
 		w.log(resp.ID, to.String(), text, "text", "", isAutomatic, "")
+		w.saveRawProto(resp.ID, msg)
 		return resp.ID, nil
 	}
 	return "", sendErr
 }
 
 func (w *WhatsAppClient) SendImage(ctx context.Context, to string, data []byte, caption string, mediaURL string, isAutomatic bool) (string, error) {
+	return w.SendImageWithMentions(ctx, to, data, caption, mediaURL, isAutomatic, nil)
+}
+
+func (w *WhatsAppClient) SendImageWithMentions(ctx context.Context, to string, data []byte, caption string, mediaURL string, isAutomatic bool, mentions []string) (string, error) {
 	uploaded, err := w.client.Upload(ctx, data, whatsmeow.MediaImage)
 	if err != nil {
 		return "", err
@@ -332,27 +413,38 @@ func (w *WhatsAppClient) SendImage(ctx context.Context, to string, data []byte, 
 	if targetJID.IsEmpty() {
 		targetJID = waTypes.NewJID(to, waTypes.DefaultUserServer)
 	}
+	mentions = normalizeMentionJIDs(mentions)
+	imgMsg := &waProto.ImageMessage{
+		Caption:       proto.String(caption),
+		Mimetype:      proto.String("image/jpeg"),
+		URL:           proto.String(uploaded.URL),
+		DirectPath:    proto.String(uploaded.DirectPath),
+		MediaKey:      uploaded.MediaKey,
+		FileEncSHA256: uploaded.FileEncSHA256,
+		FileSHA256:    uploaded.FileSHA256,
+		FileLength:    proto.Uint64(uploaded.FileLength),
+	}
+	if len(mentions) > 0 {
+		imgMsg.ContextInfo = &waProto.ContextInfo{MentionedJID: mentions}
+	}
 
-	resp, err := w.sendMessage(ctx, targetJID, &waProto.Message{
-		ImageMessage: &waProto.ImageMessage{
-			Caption:       proto.String(caption),
-			Mimetype:      proto.String("image/jpeg"),
-			URL:           proto.String(uploaded.URL),
-			DirectPath:    proto.String(uploaded.DirectPath),
-			MediaKey:      uploaded.MediaKey,
-			FileEncSHA256: uploaded.FileEncSHA256,
-			FileSHA256:    uploaded.FileSHA256,
-			FileLength:    proto.Uint64(uploaded.FileLength),
-		},
-	})
+	msg := &waProto.Message{
+		ImageMessage: imgMsg,
+	}
+	resp, err := w.sendMessage(ctx, targetJID, msg)
 	if err == nil {
-		w.log(resp.ID, targetJID.String(), caption, "image", mediaURL, isAutomatic, "")
+		w.logWithMentions(resp.ID, targetJID.String(), caption, "image", mediaURL, isAutomatic, "", mentions)
+		w.saveRawProto(resp.ID, msg)
 		return resp.ID, nil
 	}
 	return "", err
 }
 
 func (w *WhatsAppClient) SendVideo(ctx context.Context, to string, data []byte, caption string, mediaURL string, isAutomatic bool) (string, error) {
+	return w.SendVideoWithMentions(ctx, to, data, caption, mediaURL, isAutomatic, nil)
+}
+
+func (w *WhatsAppClient) SendVideoWithMentions(ctx context.Context, to string, data []byte, caption string, mediaURL string, isAutomatic bool, mentions []string) (string, error) {
 	uploaded, err := w.client.Upload(ctx, data, whatsmeow.MediaVideo)
 	if err != nil {
 		return "", err
@@ -362,21 +454,28 @@ func (w *WhatsAppClient) SendVideo(ctx context.Context, to string, data []byte, 
 	if targetJID.IsEmpty() {
 		targetJID = waTypes.NewJID(to, waTypes.DefaultUserServer)
 	}
+	mentions = normalizeMentionJIDs(mentions)
+	vidMsg := &waProto.VideoMessage{
+		Caption:       proto.String(caption),
+		Mimetype:      proto.String("video/mp4"),
+		URL:           proto.String(uploaded.URL),
+		DirectPath:    proto.String(uploaded.DirectPath),
+		MediaKey:      uploaded.MediaKey,
+		FileEncSHA256: uploaded.FileEncSHA256,
+		FileSHA256:    uploaded.FileSHA256,
+		FileLength:    proto.Uint64(uploaded.FileLength),
+	}
+	if len(mentions) > 0 {
+		vidMsg.ContextInfo = &waProto.ContextInfo{MentionedJID: mentions}
+	}
 
-	resp, err := w.sendMessage(ctx, targetJID, &waProto.Message{
-		VideoMessage: &waProto.VideoMessage{
-			Caption:       proto.String(caption),
-			Mimetype:      proto.String("video/mp4"),
-			URL:           proto.String(uploaded.URL),
-			DirectPath:    proto.String(uploaded.DirectPath),
-			MediaKey:      uploaded.MediaKey,
-			FileEncSHA256: uploaded.FileEncSHA256,
-			FileSHA256:    uploaded.FileSHA256,
-			FileLength:    proto.Uint64(uploaded.FileLength),
-		},
-	})
+	msg := &waProto.Message{
+		VideoMessage: vidMsg,
+	}
+	resp, err := w.sendMessage(ctx, targetJID, msg)
 	if err == nil {
-		w.log(resp.ID, targetJID.String(), caption, "video", mediaURL, isAutomatic, "")
+		w.logWithMentions(resp.ID, targetJID.String(), caption, "video", mediaURL, isAutomatic, "", mentions)
+		w.saveRawProto(resp.ID, msg)
 		return resp.ID, nil
 	}
 	return "", err
@@ -395,7 +494,7 @@ func (w *WhatsAppClient) SendDocument(ctx context.Context, to string, data []byt
 
 	mimetype := http.DetectContentType(data)
 
-	resp, err := w.sendMessage(ctx, targetJID, &waProto.Message{
+	msg := &waProto.Message{
 		DocumentMessage: &waProto.DocumentMessage{
 			Title:         proto.String(title),
 			Mimetype:      proto.String(mimetype),
@@ -407,9 +506,11 @@ func (w *WhatsAppClient) SendDocument(ctx context.Context, to string, data []byt
 			FileLength:    proto.Uint64(uploaded.FileLength),
 			FileName:      proto.String(title),
 		},
-	})
+	}
+	resp, err := w.sendMessage(ctx, targetJID, msg)
 	if err == nil {
 		w.log(resp.ID, targetJID.String(), title, "document", mediaURL, isAutomatic, "")
+		w.saveRawProto(resp.ID, msg)
 		return resp.ID, nil
 	}
 	return "", err
@@ -426,7 +527,7 @@ func (w *WhatsAppClient) SendSticker(ctx context.Context, to string, data []byte
 		targetJID = waTypes.NewJID(to, waTypes.DefaultUserServer)
 	}
 
-	resp, err := w.sendMessage(ctx, targetJID, &waProto.Message{
+	msg := &waProto.Message{
 		StickerMessage: &waProto.StickerMessage{
 			Mimetype:      proto.String("image/webp"),
 			URL:           proto.String(uploaded.URL),
@@ -437,9 +538,11 @@ func (w *WhatsAppClient) SendSticker(ctx context.Context, to string, data []byte
 			FileLength:    proto.Uint64(uploaded.FileLength),
 			IsAnimated:    proto.Bool(isAnimated),
 		},
-	})
+	}
+	resp, err := w.sendMessage(ctx, targetJID, msg)
 	if err == nil {
 		w.log(resp.ID, targetJID.String(), "[Sticker]", "sticker", mediaURL, isAutomatic, "")
+		w.saveRawProto(resp.ID, msg)
 		return resp.ID, nil
 	}
 	return "", err
@@ -489,15 +592,17 @@ func (w *WhatsAppClient) SendAudioSticker(ctx context.Context, to string, sticke
 		},
 	}
 
-	resp, err := w.sendMessage(ctx, targetJID, &waProto.Message{
+	msg := &waProto.Message{
 		AudioStickerMessage: &waProto.FutureProofMessage{
 			Message: &waProto.Message{
 				StickerMessage: stickerMsg,
 			},
 		},
-	})
+	}
+	resp, err := w.sendMessage(ctx, targetJID, msg)
 	if err == nil {
 		w.log(resp.ID, targetJID.String(), "[Sticker]", "sticker", mediaURL, isAutomatic, "")
+		w.saveRawProto(resp.ID, msg)
 		return resp.ID, nil
 	}
 	return "", err
@@ -524,7 +629,7 @@ func (w *WhatsAppClient) SendDocumentToJID(ctx context.Context, to waTypes.JID, 
 
 	mimetype := http.DetectContentType(data)
 
-	resp, err := w.sendMessage(ctx, to, &waProto.Message{
+	msg := &waProto.Message{
 		DocumentMessage: &waProto.DocumentMessage{
 			Title:         proto.String(title),
 			Mimetype:      proto.String(mimetype),
@@ -536,9 +641,11 @@ func (w *WhatsAppClient) SendDocumentToJID(ctx context.Context, to waTypes.JID, 
 			FileLength:    proto.Uint64(uploaded.FileLength),
 			FileName:      proto.String(title),
 		},
-	})
+	}
+	resp, err := w.sendMessage(ctx, to, msg)
 	if err == nil {
 		w.log(resp.ID, to.String(), title, "document", mediaURL, isAutomatic, "")
+		w.saveRawProto(resp.ID, msg)
 		return resp.ID, nil
 	}
 	return "", err
@@ -559,7 +666,7 @@ func (w *WhatsAppClient) SendAudio(ctx context.Context, to string, data []byte, 
 }
 
 func (w *WhatsAppClient) SendAudioToJID(ctx context.Context, to waTypes.JID, data []byte, uploaded whatsmeow.UploadResponse, mimetype string, ptt bool, seconds uint32, waveform []byte, mediaURL string) (string, error) {
-	resp, err := w.sendMessage(ctx, to, &waProto.Message{
+	msg := &waProto.Message{
 		AudioMessage: &waProto.AudioMessage{
 			Mimetype:      proto.String(mimetype),
 			URL:           proto.String(uploaded.URL),
@@ -572,7 +679,8 @@ func (w *WhatsAppClient) SendAudioToJID(ctx context.Context, to waTypes.JID, dat
 			PTT:           proto.Bool(ptt),
 			Waveform:      waveform,
 		},
-	})
+	}
+	resp, err := w.sendMessage(ctx, to, msg)
 	if err == nil {
 		msgType := "audio"
 		if ptt {
@@ -583,6 +691,7 @@ func (w *WhatsAppClient) SendAudioToJID(ctx context.Context, to waTypes.JID, dat
 			content = "[Voice Message]"
 		}
 		w.log(resp.ID, to.String(), content, msgType, mediaURL, false, "")
+		w.saveRawProto(resp.ID, msg)
 		return resp.ID, nil
 	}
 	return "", err
@@ -594,7 +703,7 @@ func (w *WhatsAppClient) SendStickerToJID(ctx context.Context, to waTypes.JID, d
 		return "", err
 	}
 
-	resp, err := w.sendMessage(ctx, to, &waProto.Message{
+	msg := &waProto.Message{
 		StickerMessage: &waProto.StickerMessage{
 			Mimetype:      proto.String("image/webp"),
 			URL:           proto.String(uploaded.URL),
@@ -605,9 +714,11 @@ func (w *WhatsAppClient) SendStickerToJID(ctx context.Context, to waTypes.JID, d
 			FileLength:    proto.Uint64(uploaded.FileLength),
 			IsAnimated:    proto.Bool(isAnimated),
 		},
-	})
+	}
+	resp, err := w.sendMessage(ctx, to, msg)
 	if err == nil {
 		w.log(resp.ID, to.String(), "[Sticker]", "sticker", mediaURL, isAutomatic, "")
+		w.saveRawProto(resp.ID, msg)
 		return resp.ID, nil
 	}
 	return "", err
@@ -668,14 +779,21 @@ func (w *WhatsAppClient) ReplyMessageWithMentions(ctx context.Context, to, msgID
 			contextInfo.Participant = proto.String(parsed.ToNonAD().String())
 		}
 	}
-	resp, err := w.sendMessage(ctx, targetJID, &waProto.Message{
+	botJID := InlineBotJID(targetJID, mentions)
+	var extras []whatsmeow.SendRequestExtra
+	if !botJID.IsEmpty() {
+		extras = append(extras, whatsmeow.SendRequestExtra{InlineBotJID: botJID})
+	}
+	msg := &waProto.Message{
 		ExtendedTextMessage: &waProto.ExtendedTextMessage{
 			Text:        proto.String(text),
 			ContextInfo: contextInfo,
 		},
-	})
+	}
+	resp, err := w.sendMessage(ctx, targetJID, msg, extras...)
 	if err == nil {
 		w.logWithMentions(resp.ID, targetJID.String(), text, "text", "", false, msgID, mentions)
+		w.saveRawProto(resp.ID, msg)
 	}
 	return err
 }
@@ -1784,9 +1902,14 @@ func (w *WhatsAppClient) SendCarousel(ctx context.Context, to, body, footer stri
 // the AlbumMessage parent and then each child media linked via
 // MessageAssociation (MEDIA_ALBUM). Falls back to SendImage/SendVideo for 1 item.
 func (w *WhatsAppClient) SendAlbum(ctx context.Context, to string, items []AlbumMediaInput, caption string, isAutomatic bool) (string, []AlbumItemResult, error) {
+	return w.SendAlbumWithMentions(ctx, to, items, caption, isAutomatic, nil)
+}
+
+func (w *WhatsAppClient) SendAlbumWithMentions(ctx context.Context, to string, items []AlbumMediaInput, caption string, isAutomatic bool, mentions []string) (string, []AlbumItemResult, error) {
 	if len(items) == 0 {
 		return "", nil, errors.New("at least one media item is required")
 	}
+	mentions = normalizeMentionJIDs(mentions)
 	if len(items) == 1 {
 		item := items[0]
 		capText := item.Caption
@@ -1796,9 +1919,9 @@ func (w *WhatsAppClient) SendAlbum(ctx context.Context, to string, items []Album
 		var id string
 		var err error
 		if item.MediaType == "video" {
-			id, err = w.SendVideo(ctx, to, item.Data, capText, item.MediaURL, isAutomatic)
+			id, err = w.SendVideoWithMentions(ctx, to, item.Data, capText, item.MediaURL, isAutomatic, mentions)
 		} else {
-			id, err = w.SendImage(ctx, to, item.Data, capText, item.MediaURL, isAutomatic)
+			id, err = w.SendImageWithMentions(ctx, to, item.Data, capText, item.MediaURL, isAutomatic, mentions)
 		}
 		if err != nil {
 			return "", nil, err
@@ -1859,6 +1982,10 @@ func (w *WhatsAppClient) SendAlbum(ctx context.Context, to string, items []Album
 
 		var childMsg *waProto.Message
 		mediaType := item.MediaType
+		var mentionCtx *waProto.ContextInfo
+		if i == 0 && itemCap != "" && len(mentions) > 0 {
+			mentionCtx = &waProto.ContextInfo{MentionedJID: mentions}
+		}
 		if mediaType == "video" {
 			uploaded, uErr := w.client.Upload(ctx, item.Data, whatsmeow.MediaVideo)
 			if uErr != nil {
@@ -1874,6 +2001,7 @@ func (w *WhatsAppClient) SendAlbum(ctx context.Context, to string, items []Album
 					FileEncSHA256: uploaded.FileEncSHA256,
 					FileSHA256:    uploaded.FileSHA256,
 					FileLength:    proto.Uint64(uploaded.FileLength),
+					ContextInfo:   mentionCtx,
 				},
 				MessageContextInfo: assoc,
 			}
@@ -1893,6 +2021,7 @@ func (w *WhatsAppClient) SendAlbum(ctx context.Context, to string, items []Album
 					FileEncSHA256: uploaded.FileEncSHA256,
 					FileSHA256:    uploaded.FileSHA256,
 					FileLength:    proto.Uint64(uploaded.FileLength),
+					ContextInfo:   mentionCtx,
 				},
 				MessageContextInfo: assoc,
 			}
@@ -2084,64 +2213,271 @@ func (w *WhatsAppClient) SendViewOnceMedia(ctx context.Context, to, kind string,
 // MP4 videos with gifPlayback + attribution). Caller must transcode source
 // GIF bytes to MP4 first.
 func (w *WhatsAppClient) SendGIF(ctx context.Context, to string, data []byte, caption string, mediaURL string) (string, error) {
+	return w.SendGIFWithMentions(ctx, to, data, caption, mediaURL, nil)
+}
+
+func (w *WhatsAppClient) SendGIFWithMentions(ctx context.Context, to string, data []byte, caption string, mediaURL string, mentions []string) (string, error) {
 	uploaded, err := w.client.Upload(ctx, data, whatsmeow.MediaVideo)
 	if err != nil {
 		return "", err
 	}
 	targetJID := parseTargetJID(to)
-	resp, err := w.sendMessage(ctx, targetJID, &waProto.Message{
-		VideoMessage: &waProto.VideoMessage{
-			Mimetype:       proto.String("video/mp4"),
-			URL:            proto.String(uploaded.URL),
-			DirectPath:     proto.String(uploaded.DirectPath),
-			MediaKey:       uploaded.MediaKey,
-			FileEncSHA256:  uploaded.FileEncSHA256,
-			FileSHA256:     uploaded.FileSHA256,
-			FileLength:     proto.Uint64(uploaded.FileLength),
-			GifPlayback:    proto.Bool(true),
-			GifAttribution: waProto.VideoMessage_GIPHY.Enum(),
-		},
-	})
+	mentions = normalizeMentionJIDs(mentions)
+	vidMsg := &waProto.VideoMessage{
+		Mimetype:       proto.String("video/mp4"),
+		URL:            proto.String(uploaded.URL),
+		DirectPath:     proto.String(uploaded.DirectPath),
+		MediaKey:       uploaded.MediaKey,
+		FileEncSHA256:  uploaded.FileEncSHA256,
+		FileSHA256:     uploaded.FileSHA256,
+		FileLength:     proto.Uint64(uploaded.FileLength),
+		GifPlayback:    proto.Bool(true),
+		GifAttribution: waProto.VideoMessage_GIPHY.Enum(),
+	}
+	if caption != "" {
+		vidMsg.Caption = proto.String(caption)
+	}
+	if len(mentions) > 0 {
+		vidMsg.ContextInfo = &waProto.ContextInfo{MentionedJID: mentions}
+	}
+	msg := &waProto.Message{
+		VideoMessage: vidMsg,
+	}
+	resp, err := w.sendMessage(ctx, targetJID, msg)
 	if err != nil {
 		return "", err
 	}
-	w.log(resp.ID, targetJID.String(), caption, "gif", mediaURL, false, "")
+	w.logWithMentions(resp.ID, targetJID.String(), caption, "gif", mediaURL, false, "", mentions)
+	w.saveRawProto(resp.ID, msg)
 	return resp.ID, nil
 }
 
 // ForwardMessage re-sends a stored raw message proto to another chat with the
 // forwarded flag set, mirroring WhatsApp's native forward.
 func (w *WhatsAppClient) ForwardMessage(ctx context.Context, to string, rawProto []byte) (string, error) {
+	id, _, err := w.ForwardMessageWithProto(ctx, to, rawProto)
+	return id, err
+}
+
+// ForwardMessageWithProto re-sends a stored raw message proto with the
+// forwarded flag set and returns both the new message ID and the marked proto.
+func (w *WhatsAppClient) ForwardMessageWithProto(ctx context.Context, to string, rawProto []byte) (string, []byte, error) {
 	var orig waProto.Message
 	if err := proto.Unmarshal(rawProto, &orig); err != nil {
-		return "", fmt.Errorf("failed to decode stored message: %w", err)
+		return "", nil, fmt.Errorf("failed to decode stored message: %w", err)
 	}
 	clone := proto.Clone(&orig).(*waProto.Message)
-	markForwarded(clone)
+	clone = MarkForwarded(clone)
+	markedRaw, err := proto.Marshal(clone)
+	if err != nil {
+		return "", nil, fmt.Errorf("failed to encode forwarded message: %w", err)
+	}
 	targetJID := parseTargetJID(to)
 	resp, err := w.sendMessage(ctx, targetJID, clone)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
-	return resp.ID, nil
+	return resp.ID, markedRaw, nil
 }
 
-// markForwarded sets the forwarded flag on whichever submessage carries a
-// ContextInfo, converting plain conversations to ExtendedTextMessage so the
-// flag survives.
-func markForwarded(msg *waProto.Message) {
-	if msg.GetConversation() != "" {
-		msg.ExtendedTextMessage = &waProto.ExtendedTextMessage{
-			Text: proto.String(msg.GetConversation()),
-			ContextInfo: &waProto.ContextInfo{
-				IsForwarded:     proto.Bool(true),
-				ForwardingScore: proto.Uint32(1),
+// ForwardStoredFallback reconstructs and sends a forwarded message for older
+// rows that have neither fwd_proto nor raw_message stored in SQLite.
+func (w *WhatsAppClient) ForwardStoredFallback(ctx context.Context, to, msgType, content string, mediaData []byte, mimeType, fileName string) (string, []byte, error) {
+	var msg *waProto.Message
+	switch msgType {
+	case "image":
+		if len(mediaData) == 0 {
+			return "", nil, errors.New("image media is unavailable for forwarding")
+		}
+		uploaded, err := w.client.Upload(ctx, mediaData, whatsmeow.MediaImage)
+		if err != nil {
+			return "", nil, err
+		}
+		if mimeType == "" {
+			mimeType = http.DetectContentType(mediaData)
+		}
+		imgMsg := &waProto.ImageMessage{
+			Mimetype:      proto.String(mimeType),
+			URL:           proto.String(uploaded.URL),
+			DirectPath:    proto.String(uploaded.DirectPath),
+			MediaKey:      uploaded.MediaKey,
+			FileEncSHA256: uploaded.FileEncSHA256,
+			FileSHA256:    uploaded.FileSHA256,
+			FileLength:    proto.Uint64(uploaded.FileLength),
+		}
+		if content != "" && content != "[Image]" && content != "[Gambar]" {
+			imgMsg.Caption = proto.String(content)
+		}
+		msg = &waProto.Message{ImageMessage: imgMsg}
+	case "video", "gif":
+		if len(mediaData) == 0 {
+			return "", nil, errors.New("video media is unavailable for forwarding")
+		}
+		uploaded, err := w.client.Upload(ctx, mediaData, whatsmeow.MediaVideo)
+		if err != nil {
+			return "", nil, err
+		}
+		if mimeType == "" {
+			mimeType = "video/mp4"
+		}
+		vidMsg := &waProto.VideoMessage{
+			Mimetype:      proto.String(mimeType),
+			URL:           proto.String(uploaded.URL),
+			DirectPath:    proto.String(uploaded.DirectPath),
+			MediaKey:      uploaded.MediaKey,
+			FileEncSHA256: uploaded.FileEncSHA256,
+			FileSHA256:    uploaded.FileSHA256,
+			FileLength:    proto.Uint64(uploaded.FileLength),
+		}
+		if msgType == "gif" {
+			vidMsg.GifPlayback = proto.Bool(true)
+			vidMsg.GifAttribution = waProto.VideoMessage_GIPHY.Enum()
+		}
+		if content != "" && content != "[Video]" && content != "[GIF]" {
+			vidMsg.Caption = proto.String(content)
+		}
+		msg = &waProto.Message{VideoMessage: vidMsg}
+	case "document":
+		if len(mediaData) == 0 {
+			return "", nil, errors.New("document media is unavailable for forwarding")
+		}
+		uploaded, err := w.client.Upload(ctx, mediaData, whatsmeow.MediaDocument)
+		if err != nil {
+			return "", nil, err
+		}
+		if mimeType == "" {
+			mimeType = http.DetectContentType(mediaData)
+		}
+		if fileName == "" {
+			fileName = content
+		}
+		msg = &waProto.Message{
+			DocumentMessage: &waProto.DocumentMessage{
+				Title:         proto.String(fileName),
+				FileName:      proto.String(fileName),
+				Mimetype:      proto.String(mimeType),
+				URL:           proto.String(uploaded.URL),
+				DirectPath:    proto.String(uploaded.DirectPath),
+				MediaKey:      uploaded.MediaKey,
+				FileEncSHA256: uploaded.FileEncSHA256,
+				FileSHA256:    uploaded.FileSHA256,
+				FileLength:    proto.Uint64(uploaded.FileLength),
 			},
 		}
-		msg.Conversation = nil
-		return
+	case "sticker":
+		if len(mediaData) == 0 {
+			return "", nil, errors.New("sticker media is unavailable for forwarding")
+		}
+		uploaded, err := w.client.Upload(ctx, mediaData, whatsmeow.MediaImage)
+		if err != nil {
+			return "", nil, err
+		}
+		msg = &waProto.Message{
+			StickerMessage: &waProto.StickerMessage{
+				Mimetype:      proto.String("image/webp"),
+				URL:           proto.String(uploaded.URL),
+				DirectPath:    proto.String(uploaded.DirectPath),
+				MediaKey:      uploaded.MediaKey,
+				FileEncSHA256: uploaded.FileEncSHA256,
+				FileSHA256:    uploaded.FileSHA256,
+				FileLength:    proto.Uint64(uploaded.FileLength),
+			},
+		}
+	case "audio", "ptt":
+		if len(mediaData) == 0 {
+			return "", nil, errors.New("audio media is unavailable for forwarding")
+		}
+		uploaded, err := w.client.Upload(ctx, mediaData, whatsmeow.MediaAudio)
+		if err != nil {
+			return "", nil, err
+		}
+		if mimeType == "" {
+			if msgType == "ptt" {
+				mimeType = "audio/ogg; codecs=opus"
+			} else {
+				mimeType = http.DetectContentType(mediaData)
+			}
+		}
+		msg = &waProto.Message{
+			AudioMessage: &waProto.AudioMessage{
+				Mimetype:      proto.String(mimeType),
+				PTT:           proto.Bool(msgType == "ptt"),
+				URL:           proto.String(uploaded.URL),
+				DirectPath:    proto.String(uploaded.DirectPath),
+				MediaKey:      uploaded.MediaKey,
+				FileEncSHA256: uploaded.FileEncSHA256,
+				FileSHA256:    uploaded.FileSHA256,
+				FileLength:    proto.Uint64(uploaded.FileLength),
+			},
+		}
+	default:
+		if strings.TrimSpace(content) == "" {
+			return "", nil, errors.New("message proto not available")
+		}
+		msg = &waProto.Message{
+			Conversation: proto.String(content),
+		}
+	}
+
+	msg = MarkForwarded(msg)
+	markedRaw, err := proto.Marshal(msg)
+	if err != nil {
+		return "", nil, err
+	}
+	targetJID := parseTargetJID(to)
+	resp, err := w.sendMessage(ctx, targetJID, msg)
+	if err != nil {
+		return "", nil, err
+	}
+	return resp.ID, markedRaw, nil
+}
+
+// MarkForwarded unwraps transient/container envelopes (ephemeral,
+// device-sent, view-once, document-with-caption), clears source-chat quote and
+// expiration metadata, and sets the forwarded flag + incremented score on the
+// inner ContextInfo. Plain Conversation messages are converted to
+// ExtendedTextMessage so the flag survives on WhatsApp.
+func MarkForwarded(msg *waProto.Message) *waProto.Message {
+	if msg == nil {
+		return nil
+	}
+	for {
+		switch {
+		case msg.GetEphemeralMessage().GetMessage() != nil:
+			msg = msg.GetEphemeralMessage().GetMessage()
+		case msg.GetDeviceSentMessage().GetMessage() != nil:
+			msg = msg.GetDeviceSentMessage().GetMessage()
+		case msg.GetDocumentWithCaptionMessage().GetMessage() != nil:
+			msg = msg.GetDocumentWithCaptionMessage().GetMessage()
+		case msg.GetViewOnceMessage().GetMessage() != nil:
+			msg = msg.GetViewOnceMessage().GetMessage()
+		case msg.GetViewOnceMessageV2().GetMessage() != nil:
+			msg = msg.GetViewOnceMessageV2().GetMessage()
+		case msg.GetViewOnceMessageV2Extension().GetMessage() != nil:
+			msg = msg.GetViewOnceMessageV2Extension().GetMessage()
+		default:
+			goto unwrapped
+		}
+	}
+unwrapped:
+	if msg.GetConversation() != "" {
+		return &waProto.Message{
+			ExtendedTextMessage: &waProto.ExtendedTextMessage{
+				Text: proto.String(msg.GetConversation()),
+				ContextInfo: &waProto.ContextInfo{
+					IsForwarded:     proto.Bool(true),
+					ForwardingScore: proto.Uint32(1),
+				},
+			},
+		}
 	}
 	if ci := getContextInfoForForward(msg); ci != nil {
+		ci.StanzaID = nil
+		ci.Participant = nil
+		ci.QuotedMessage = nil
+		ci.RemoteJID = nil
+		ci.Expiration = nil
+		ci.EphemeralSettingTimestamp = nil
 		ci.IsForwarded = proto.Bool(true)
 		if ci.GetForwardingScore() == 0 {
 			ci.ForwardingScore = proto.Uint32(1)
@@ -2149,6 +2485,7 @@ func markForwarded(msg *waProto.Message) {
 			ci.ForwardingScore = proto.Uint32(ci.GetForwardingScore() + 1)
 		}
 	}
+	return msg
 }
 
 func getContextInfoForForward(msg *waProto.Message) *waProto.ContextInfo {
@@ -2188,11 +2525,41 @@ func getContextInfoForForward(msg *waProto.Message) *waProto.ContextInfo {
 			msg.GetLocationMessage().ContextInfo = &waProto.ContextInfo{}
 		}
 		return msg.GetLocationMessage().ContextInfo
+	case msg.GetLiveLocationMessage() != nil:
+		if msg.GetLiveLocationMessage().ContextInfo == nil {
+			msg.GetLiveLocationMessage().ContextInfo = &waProto.ContextInfo{}
+		}
+		return msg.GetLiveLocationMessage().ContextInfo
 	case msg.GetContactMessage() != nil:
 		if msg.GetContactMessage().ContextInfo == nil {
 			msg.GetContactMessage().ContextInfo = &waProto.ContextInfo{}
 		}
 		return msg.GetContactMessage().ContextInfo
+	case msg.GetContactsArrayMessage() != nil:
+		if msg.GetContactsArrayMessage().ContextInfo == nil {
+			msg.GetContactsArrayMessage().ContextInfo = &waProto.ContextInfo{}
+		}
+		return msg.GetContactsArrayMessage().ContextInfo
+	case msg.GetButtonsMessage() != nil:
+		if msg.GetButtonsMessage().ContextInfo == nil {
+			msg.GetButtonsMessage().ContextInfo = &waProto.ContextInfo{}
+		}
+		return msg.GetButtonsMessage().ContextInfo
+	case msg.GetListMessage() != nil:
+		if msg.GetListMessage().ContextInfo == nil {
+			msg.GetListMessage().ContextInfo = &waProto.ContextInfo{}
+		}
+		return msg.GetListMessage().ContextInfo
+	case msg.GetInteractiveMessage() != nil:
+		if msg.GetInteractiveMessage().ContextInfo == nil {
+			msg.GetInteractiveMessage().ContextInfo = &waProto.ContextInfo{}
+		}
+		return msg.GetInteractiveMessage().ContextInfo
+	case msg.GetTemplateMessage() != nil:
+		if msg.GetTemplateMessage().ContextInfo == nil {
+			msg.GetTemplateMessage().ContextInfo = &waProto.ContextInfo{}
+		}
+		return msg.GetTemplateMessage().ContextInfo
 	}
 	return nil
 }
@@ -2203,4 +2570,89 @@ func parseTargetJID(to string) waTypes.JID {
 		targetJID = waTypes.NewJID(to, waTypes.DefaultUserServer)
 	}
 	return targetJID
+}
+
+// SendAIMetadataOperation sends a hidden ProtocolMessage_AI_METADATA_OPERATION
+// (such as channel.bootstrap) to a bot JID with a fresh 32-byte messageSecret.
+// It deliberately bypasses message logging so it never appears as a chat
+// message, preview, history row, or typing trigger.
+var (
+	// ErrNotLoggedIn indicates the WhatsApp client is not logged in, so nothing was written to the socket.
+	ErrNotLoggedIn = errors.New("whatsapp client is not logged in")
+	// ErrNotConnected indicates the WhatsApp client is disconnected, so nothing was written to the socket.
+	ErrNotConnected = errors.New("whatsapp client is not connected")
+)
+
+func (w *WhatsAppClient) SendAIMetadataOperation(
+	ctx context.Context,
+	to waTypes.JID,
+	data []byte,
+	requestID string,
+	timestampMS int64,
+) (string, error) {
+	cli := w.client
+	if cli == nil || !cli.IsLoggedIn() {
+		return "", ErrNotLoggedIn
+	}
+	if !cli.IsConnected() {
+		return "", ErrNotConnected
+	}
+	secret := make([]byte, 32)
+	if _, err := rand.Read(secret); err != nil {
+		return "", fmt.Errorf("generate message secret: %w", err)
+	}
+	msg := &waProto.Message{
+		ProtocolMessage: &waProto.ProtocolMessage{
+			Type: waProto.ProtocolMessage_AI_METADATA_OPERATION.Enum(),
+			AiMetadataOperation: &waAICommon.AIMetadataOperation{
+				HatchMetadataSync: &waAICommon.HatchMetadataSync{
+					Data:        data,
+					RequestID:   proto.String(requestID),
+					TimestampMS: proto.Int64(timestampMS),
+				},
+			},
+		},
+		MessageContextInfo: &waProto.MessageContextInfo{
+			MessageSecret: secret,
+		},
+	}
+	resp, err := cli.SendMessage(ctx, to.ToNonAD(), msg)
+	if err != nil {
+		return "", err
+	}
+	return string(resp.ID), nil
+}
+
+// DownloadEncryptedImage downloads and decrypts standard WhatsApp IMAGE media
+// (used for Muse avatar.secure_image payloads).
+func (w *WhatsAppClient) DownloadEncryptedImage(
+	ctx context.Context,
+	directPath string,
+	encHash, fileHash, mediaKey []byte,
+) ([]byte, error) {
+	cli := w.client
+	if cli == nil || !cli.IsLoggedIn() {
+		return nil, errors.New("whatsapp client is not logged in")
+	}
+	return cli.DownloadMediaWithPath(ctx, directPath, encHash, fileHash, mediaKey, whatsmeow.MediaImage, "", false)
+}
+
+// FetchABPropsNode queries WhatsApp A/B props (<iq type="get" xmlns="abt"
+// to="s.whatsapp.net"><props protocol="1"/></iq>) via whatsmeow internals.
+func (w *WhatsAppClient) FetchABPropsNode(ctx context.Context) (*waBinary.Node, error) {
+	cli := w.client
+	if cli == nil || !cli.IsLoggedIn() {
+		return nil, errors.New("whatsapp client is not logged in")
+	}
+	return cli.DangerousInternals().SendIQ(ctx, whatsmeow.DangerousInfoQuery{
+		Namespace: "abt",
+		Type:      whatsmeow.DangerousInfoQueryType("get"),
+		To:        waTypes.ServerJID,
+		Content: []waBinary.Node{
+			{
+				Tag:   "props",
+				Attrs: waBinary.Attrs{"protocol": "1"},
+			},
+		},
+	})
 }

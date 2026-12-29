@@ -22,8 +22,15 @@ Re-check them when updating `gpui-component`.
   enabled; dialog radius comes from the host-synced `Theme::radius_lg`.
 - `src/tooltip.rs`: use the Adwaita tooltip surface and compact padding only while the
   flag is enabled.
-- `src/notification.rs`: use the GTK-style pill toast surface, radius, and compact
-  padding only while the flag is enabled; placement is unchanged.
+- `src/theme/mod.rs`: add the non-serialized optional `Theme::toast_style` (`ToastStyle`)
+  so the host supplies toast fill (solid or top-lit gradient), border, foreground, radius,
+  shadow toggle, padding, close-button highlight radius/colors, and contrast-checked icon
+  colors. Defaults to `None`.
+- `src/notification.rs`: read `Theme::toast_style` instead of hard-coding per-design
+  colors, gate drop shadows on `ToastStyle::shadow` both at rest and during enter/exit
+  animations, place the icon and a reserved 24px close button in the flex row (visible on
+  hover and keyboard focus, styled from toast foreground with no text overlap or layout
+  jump), and drop the action button's old right-margin workaround.
 - `src/theme/mod.rs`: use the host scrollbar width and strengthen the active thumb
   tint only while Adwaita is enabled.
 - `src/button/button.rs`: the WinUI flag uses 32px controls, semibold labels, subtle
@@ -32,3 +39,12 @@ Re-check them when updating `gpui-component`.
   the host's Fluent radii and accent while retaining component-specific dimensions.
 - The non-serialized `Theme::winui` flag selects WinUI control styling and the same
   host-provided dialog and scrollbar tokens without enabling Adwaita styling.
+- `src/theme/mod.rs`: add the non-serialized optional `Theme::inline_code_accent`
+  override (defaults to `None`, falling back to `theme.primary`).
+- `src/text/mod.rs`: style markdown inline code with `accent.opacity(0.10)` background,
+  `1px` `accent.opacity(0.20)` border, `4px` corner radius, `4px` horizontal padding
+  (no vertical padding so line heights stay compact), and inherited text color instead
+  of `theme.accent`.
+- `src/text/compat.rs`: when a legacy `TextViewStyle` sets a transparent inline-code
+  background (`a == 0.0`), clear the inline-code border and padding so callers such as
+  the documentation view keep their borderless transparent look.

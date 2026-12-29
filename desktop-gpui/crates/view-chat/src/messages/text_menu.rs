@@ -37,7 +37,7 @@ impl ChatView {
                         .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
                             cx.write_to_clipboard(ClipboardItem::new_string(url.clone()));
-                            toast::success("Disalin ke clipboard", cx);
+                            toast::success("Copied to clipboard", cx);
                             this.text_menu = None;
                             cx.notify();
                         })),
@@ -49,7 +49,7 @@ impl ChatView {
                     .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
                         cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
-                        toast::success("Disalin ke clipboard", cx);
+                        toast::success("Copied to clipboard", cx);
                         this.text_menu = None;
                         cx.notify();
                     })),

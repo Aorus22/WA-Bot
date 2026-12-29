@@ -84,7 +84,7 @@ export default function StatusPage() {
 				</div>
 
 				<div className="flex-1 overflow-y-auto px-3 pb-6">
-					{loading && <p className="text-xs text-muted-foreground text-center pb-2 opacity-60">Memuat…</p>}
+					{loading && <p className="text-xs text-muted-foreground text-center pb-2 opacity-60">Loading…</p>}
 					{/* My status row */}
 					<button
 						onClick={() => openGroup(own || { sender: OWN_MARKER, allViewed: true, statuses: [], latestTime: 0 })}
@@ -103,9 +103,9 @@ export default function StatusPage() {
 							)}
 						</div>
 						<div className="flex-1 min-w-0">
-							<p className="text-sm font-bold">Status Saya</p>
+							<p className="text-sm font-bold">My status</p>
 							<p className="text-xs text-muted-foreground truncate">
-								{own ? formatStatusTime(own.latestTime) : "Klik untuk tambah status"}
+								{own ? formatStatusTime(own.latestTime) : "Click to add status"}
 							</p>
 						</div>
 					</button>
@@ -166,9 +166,9 @@ export default function StatusPage() {
 				) : (
 					<div className="flex-1 flex flex-col items-center justify-center gap-4 opacity-60">
 						<CircleDashed className="h-16 w-16 text-muted-foreground animate-spin [animation-duration:3s]" />
-						<h2 className="text-3xl font-bold tracking-tight">Bagikan status</h2>
+						<h2 className="text-3xl font-bold tracking-tight">Share status</h2>
 						<p className="text-muted-foreground text-sm">
-							Bagikan foto, video, dan teks yang hilang setelah 24 jam.
+							Share photos, videos, and text that disappear after 24 hours.
 						</p>
 					</div>
 				)}
@@ -339,7 +339,7 @@ function StatusViewerPane({ state, onClose, onNavigate }: {
 					<div className="flex-1" />
 				)}
 				<Button variant="ghost" size="sm" className="text-white/70 hover:text-white hover:bg-white/10 shrink-0" onClick={onClose}>
-					Tutup
+					Close
 				</Button>
 			</div>
 		</div>

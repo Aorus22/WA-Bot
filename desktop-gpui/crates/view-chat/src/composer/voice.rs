@@ -38,7 +38,7 @@ impl ChatView {
                             }
                             Err(_) if current => {
                                 this.voice = None;
-                                toast::error("Perekaman gagal dimulai", cx);
+                                toast::error("Failed to start recording", cx);
                             }
                             _ => {}
                         }
@@ -93,16 +93,16 @@ impl ChatView {
             let cx_handle = cx.clone();
             async move {
                 let Ok(recording) = wabot_core::runtime::spawn_blocking(move || recorder.finish()).await else {
-                    let _ = cx_handle.update(|cx: &mut App| toast::error("Perekaman gagal disimpan", cx));
+                    let _ = cx_handle.update(|cx: &mut App| toast::error("Failed to save recording", cx));
                     return;
                 };
                 if recording.seconds < MIN_SECONDS {
-                    let _ = cx_handle.update(|cx: &mut App| toast::info("Rekaman terlalu pendek", cx));
+                    let _ = cx_handle.update(|cx: &mut App| toast::info("Recording is too short", cx));
                     return;
                 }
                 if recording.peak == 0 {
                     let _ = cx_handle.update(|cx: &mut App| {
-                        toast::error("Mikrofon tidak menangkap suara. Periksa perangkat dan izin mikrofon.", cx)
+                        toast::error("Microphone did not capture any sound. Check your device and microphone permissions.", cx)
                     });
                     return;
                 }
@@ -114,7 +114,17 @@ impl ChatView {
                     let view = this.upgrade()?;
                     view.update(cx, |this, cx| {
                         (this.selected_chat_id.as_deref() == Some(target.as_str()))
-                            .then(|| this.push_optimistic_attachment(cx, &target, "[Audio]".to_string(), "ptt", None))
+                            .then(|| {
+                                this.push_optimistic_attachment(
+                                    cx,
+                                    &target,
+                                    "[Audio]".to_string(),
+                                    "[Audio]".to_string(),
+                                    "ptt",
+                                    None,
+                                    Vec::new(),
+                                )
+                            })
                     })
                 });
 
@@ -137,7 +147,7 @@ impl ChatView {
                             this.finish_optimistic_attachment(cx, &chat_id, temp_id, sent);
                         }
                         if failed {
-                            toast::error("Gagal mengirim pesan suara", cx);
+                            toast::error("Failed to send voice message", cx);
                         }
                         cx.notify();
                     });

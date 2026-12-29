@@ -18,7 +18,9 @@ import (
 	"go.mau.fi/whatsmeow/types/events"
 	"google.golang.org/protobuf/proto"
 
+	chatmodel "wa-bot/internal/modules/chat/model"
 	chatrepo "wa-bot/internal/modules/chat/repository"
+	chatsvc "wa-bot/internal/modules/chat/service"
 	whatsappInfra "wa-bot/internal/platform/whatsapp"
 	"wa-bot/internal/platform/ws"
 )
@@ -499,6 +501,7 @@ func (s *HistorySyncService) syncChat(ctx context.Context, target chatrepo.Histo
 
 	added, exhausted, timedOut := 0, false, false
 	lastAnchor := ""
+	failedIDs := map[string]bool{}
 	for round := 0; round < historyMaxRounds && ctx.Err() == nil; round++ {
 		if opts.PerChat > 0 && added >= opts.PerChat {
 			break
@@ -507,7 +510,7 @@ func (s *HistorySyncService) syncChat(ctx context.Context, target chatrepo.Histo
 		if opts.PerChat > 0 && opts.PerChat-added < batch {
 			batch = opts.PerChat - added
 		}
-		n, consumed, reachedSince, err := s.importPending(chatID, batch, opts.SinceMs)
+		n, consumed, reachedSince, err := s.importPending(chatID, batch, opts.SinceMs, failedIDs)
 		if err != nil {
 			s.addError(chatID, err.Error())
 			break
@@ -596,14 +599,18 @@ func (s *HistorySyncService) waitForHistoryResponse(ctx context.Context, chatID 
 
 // importPending imports up to limit staged messages of chatID. Messages older
 // than sinceMs are left staged and reachedSince reports that the time limit was
-// hit. consumed is how many staged rows were used up (some may already exist).
-func (s *HistorySyncService) importPending(chatID string, limit int, sinceMs int64) (added, consumed int, reachedSince bool, err error) {
+// hit. Rows whose projection returned an error are NOT marked imported and are
+// recorded in failedIDs/import_attempts so they cannot cause an infinite loop.
+func (s *HistorySyncService) importPending(chatID string, limit int, sinceMs int64, failedIDs map[string]bool) (added, consumed int, reachedSince bool, err error) {
 	staged, err := s.store.PendingHistory(chatID, limit)
 	if err != nil || len(staged) == 0 {
 		return 0, 0, false, err
 	}
 	eligible := staged[:0:0]
 	for _, item := range staged {
+		if failedIDs != nil && failedIDs[item.MessageID] {
+			continue
+		}
 		if sinceMs > 0 && item.Timestamp < sinceMs {
 			reachedSince = true
 			continue
@@ -614,27 +621,44 @@ func (s *HistorySyncService) importPending(chatID string, limit int, sinceMs int
 		return 0, 0, reachedSince, nil
 	}
 	imports := make([]chatrepo.HistoryImportMessage, 0, len(eligible))
+	consumedRows := make([]chatrepo.StagedHistoryMessage, 0, len(eligible))
 	for _, item := range eligible {
-		msg, projectErr := s.project(item)
+		projected, projectErr := s.project(item)
 		if projectErr != nil {
+			if failedIDs != nil {
+				failedIDs[item.MessageID] = true
+			}
+			_ = s.store.RecordHistoryImportFailure(chatID, item.MessageID, projectErr.Error())
 			s.addError(chatID, fmt.Sprintf("message %s: %v", item.MessageID, projectErr))
 			continue
 		}
-		if msg != nil {
-			if msg.Timestamp <= 0 {
-				msg.Timestamp = item.Timestamp
+		consumedRows = append(consumedRows, item)
+		if projected != nil {
+			if projected.AlbumChild != nil {
+				if projected.AlbumChild.Timestamp <= 0 {
+					projected.AlbumChild.Timestamp = item.Timestamp
+				}
+				imports = append(imports, *projected)
+				continue
 			}
-			imports = append(imports, chatrepo.HistoryImportMessage{Message: *msg, Raw: item.Raw})
+			if projected.Message.Timestamp <= 0 {
+				projected.Message.Timestamp = item.Timestamp
+			}
+			projected.Raw = item.Raw
+			imports = append(imports, *projected)
 		}
 	}
-	added, err = s.store.ImportHistoryBatch(chatID, eligible, imports)
+	if len(consumedRows) == 0 {
+		return 0, 0, reachedSince, nil
+	}
+	added, err = s.store.ImportHistoryBatch(chatID, consumedRows, imports)
 	if err != nil {
 		return 0, 0, reachedSince, err
 	}
-	return added, len(eligible), reachedSince, nil
+	return added, len(consumedRows), reachedSince, nil
 }
 
-func (s *HistorySyncService) project(item chatrepo.StagedHistoryMessage) (*chatrepo.Message, error) {
+func (s *HistorySyncService) project(item chatrepo.StagedHistoryMessage) (*chatrepo.HistoryImportMessage, error) {
 	var webMsg waWeb.WebMessageInfo
 	if err := proto.Unmarshal(item.Raw, &webMsg); err != nil {
 		return nil, fmt.Errorf("decode web message: %w", err)
@@ -647,22 +671,148 @@ func (s *HistorySyncService) project(item chatrepo.StagedHistoryMessage) (*chatr
 	if err != nil {
 		return nil, fmt.Errorf("parse web message: %w", err)
 	}
-	return projectHistoricalEvent(evt, item.ChatID), nil
+	return projectHistoricalItem(evt, item.ChatID), nil
 }
 
 func projectHistoricalEvent(evt *events.Message, chatID string) *chatrepo.Message {
-	if evt == nil || evt.Message == nil || evt.Info.ID == "" {
+	item := projectHistoricalItem(evt, chatID)
+	if item == nil || item.AlbumChild != nil {
 		return nil
 	}
-	content, msgType, media := historicalContent(evt.Message)
-	if content == "" && !media {
+	msg := item.Message
+	return &msg
+}
+
+func projectHistoricalItem(evt *events.Message, chatID string) *chatrepo.HistoryImportMessage {
+	if evt == nil || evt.Message == nil {
 		return nil
 	}
+
 	from, to, status := evt.Info.Sender.ToNonAD().String(), "me", "received"
 	if evt.Info.IsFromMe {
 		from, to, status = "me", chatID, "sent"
 	}
-	msg := &chatrepo.Message{
+
+	// Handle rich AI responses (direct, MESSAGE_EDIT, BotForwardedMessage, etc.).
+	if extraction := chatsvc.ExtractRichResponse(evt.Message); extraction != nil {
+		msgID := extraction.TargetID
+		if msgID == "" {
+			msgID = string(evt.Info.MsgBotInfo.EditTargetID)
+		}
+		if msgID == "" {
+			msgID = evt.Info.ID
+		}
+		if msgID == "" {
+			return nil
+		}
+		versionTS := extraction.EditedAtMs
+		if versionTS <= 0 {
+			versionTS = evt.Info.Timestamp.UnixMilli()
+		}
+		chatJID, _ := waTypes.ParseJID(chatID)
+		assistant := chatmodel.BotKindFromJIDs(evt.Info.Sender, chatJID)
+		parsed := chatsvc.ParseRichResponse(extraction.Response, chatsvc.ParseRichResponseOptions{
+			Assistant:     assistant,
+			VersionTS:     versionTS,
+			ForceComplete: true,
+		})
+		replyToID := ""
+		forwarded := evt.IsBotForwarded || evt.Message.GetBotForwardedMessage() != nil
+		if ci := extraction.Response.GetContextInfo(); ci != nil {
+			replyToID = ci.GetStanzaID()
+			if ci.GetIsForwarded() {
+				forwarded = true
+			}
+		}
+		senderName := evt.Info.PushName
+		if botName := chatmodel.BotDisplayName(from); botName != "" {
+			senderName = botName
+		}
+		return &chatrepo.HistoryImportMessage{
+			Message: chatrepo.Message{
+				ID:         msgID,
+				ChatID:     chatID,
+				From:       from,
+				To:         to,
+				Content:    parsed.Content,
+				Timestamp:  evt.Info.Timestamp.UnixMilli(),
+				Status:     status,
+				Type:       "text",
+				SenderName: senderName,
+				ReplyToID:  replyToID,
+				Forwarded:  forwarded,
+				Extra:      &chatrepo.MessageExtra{AI: parsed.Meta},
+			},
+		}
+	}
+
+	if evt.Info.ID == "" {
+		return nil
+	}
+	payload := chatsvc.UnwrapBotMessage(evt.Message)
+
+	// Fold MEDIA_ALBUM child images/videos into their parent album message.
+	if parentID := chatsvc.AlbumChildParentID(payload); parentID != "" {
+		if img := payload.GetImageMessage(); img != nil {
+			return &chatrepo.HistoryImportMessage{
+				AlbumChild: &chatrepo.HistoryImportAlbumChild{
+					ParentID: parentID,
+					Item: chatrepo.AlbumItemMeta{
+						MsgID:     evt.Info.ID,
+						MediaURL:  OnDemandMediaURL(chatID, evt.Info.ID),
+						MediaType: "image",
+						Caption:   img.GetCaption(),
+					},
+					From:       from,
+					To:         to,
+					Status:     status,
+					Timestamp:  evt.Info.Timestamp.UnixMilli(),
+					SenderName: evt.Info.PushName,
+				},
+			}
+		}
+		if vid := payload.GetVideoMessage(); vid != nil {
+			return &chatrepo.HistoryImportMessage{
+				AlbumChild: &chatrepo.HistoryImportAlbumChild{
+					ParentID: parentID,
+					Item: chatrepo.AlbumItemMeta{
+						MsgID:     evt.Info.ID,
+						MediaURL:  OnDemandMediaURL(chatID, evt.Info.ID),
+						MediaType: "video",
+						Caption:   vid.GetCaption(),
+					},
+					From:       from,
+					To:         to,
+					Status:     status,
+					Timestamp:  evt.Info.Timestamp.UnixMilli(),
+					SenderName: evt.Info.PushName,
+				},
+			}
+		}
+	}
+
+	if payload.GetAlbumMessage() != nil {
+		msg := chatrepo.Message{
+			ID:         evt.Info.ID,
+			ChatID:     chatID,
+			From:       from,
+			To:         to,
+			Content:    "[Album]",
+			Timestamp:  evt.Info.Timestamp.UnixMilli(),
+			Status:     status,
+			Type:       "album",
+			SenderName: evt.Info.PushName,
+			Forwarded:  evt.IsBotForwarded,
+			Extra:      &chatrepo.MessageExtra{Album: &chatrepo.AlbumMeta{Items: []chatrepo.AlbumItemMeta{}}},
+		}
+		return &chatrepo.HistoryImportMessage{Message: msg}
+	}
+
+	content, msgType, media := historicalContent(payload)
+	if content == "" && !media {
+		return nil
+	}
+	msg := chatrepo.Message{
 		ID:         evt.Info.ID,
 		ChatID:     chatID,
 		From:       from,
@@ -672,12 +822,13 @@ func projectHistoricalEvent(evt *events.Message, chatID string) *chatrepo.Messag
 		Status:     status,
 		Type:       msgType,
 		SenderName: evt.Info.PushName,
+		Forwarded:  evt.IsBotForwarded,
 	}
 	if media {
 		msg.MediaURL = OnDemandMediaURL(chatID, evt.Info.ID)
 	}
 	if msgType == "sticker" {
-		inner := evt.Message
+		inner := payload
 		if unwrapped := inner.GetAudioStickerMessage().GetMessage(); unwrapped != nil {
 			inner = unwrapped
 		}
@@ -688,13 +839,17 @@ func projectHistoricalEvent(evt *events.Message, chatID string) *chatrepo.Messag
 			}
 		}
 	}
-	if contextInfo := whatsappInfra.GetContextInfo(evt.Message); contextInfo != nil {
+	if contextInfo := whatsappInfra.GetContextInfo(payload); contextInfo != nil {
 		msg.ReplyToID = contextInfo.GetStanzaID()
+		if contextInfo.GetIsForwarded() {
+			msg.Forwarded = true
+		}
 	}
-	return msg
+	return &chatrepo.HistoryImportMessage{Message: msg}
 }
 
 func historicalContent(msg *waE2E.Message) (string, string, bool) {
+	msg = chatsvc.UnwrapBotMessage(msg)
 	if inner := msg.GetAudioStickerMessage().GetMessage(); inner != nil {
 		msg = inner
 	}
@@ -834,4 +989,10 @@ func (s *HistorySyncService) Stop() { s.cancelRun() }
 // ProjectHistoricalEvent converts a parsed historical WhatsApp event into a Message.
 func ProjectHistoricalEvent(evt *events.Message, chatID string) *chatrepo.Message {
 	return projectHistoricalEvent(evt, chatID)
+}
+
+// ProjectHistoricalItem converts a parsed historical WhatsApp event into either
+// a standalone message or a MEDIA_ALBUM child folded into its parent album.
+func ProjectHistoricalItem(evt *events.Message, chatID string) (*chatrepo.HistoryImportMessage, error) {
+	return projectHistoricalItem(evt, chatID), nil
 }

@@ -20,6 +20,7 @@ pub struct SendMediaBuilder {
     file_bytes: Vec<u8>,
     file_name: String,
     mime_type: Option<String>,
+    mentions: Vec<String>,
     options: SendMediaOptions,
 }
 
@@ -37,6 +38,7 @@ impl SendMediaBuilder {
             file_bytes,
             file_name: file_name.into(),
             mime_type: None,
+            mentions: Vec::new(),
             options: SendMediaOptions::default(),
         }
     }
@@ -48,6 +50,11 @@ impl SendMediaBuilder {
 
     pub fn mime_type(mut self, mime: impl Into<String>) -> Self {
         self.mime_type = Some(mime.into());
+        self
+    }
+
+    pub fn mentions(mut self, mentions: Vec<String>) -> Self {
+        self.mentions = mentions;
         self
     }
 
@@ -99,6 +106,11 @@ impl SendMediaBuilder {
             .text("type", self.media_type)
             .part("file", part);
 
+        if !self.mentions.is_empty() {
+            if let Ok(json) = serde_json::to_string(&self.mentions) {
+                form = form.text("mentions", json);
+            }
+        }
         if let Some(ptt) = self.options.ptt {
             form = form.text("ptt", ptt.to_string());
         }
@@ -211,11 +223,17 @@ impl HttpClient {
         chat_id: &str,
         files: Vec<(String, Vec<u8>, Option<String>)>,
         caption: Option<&str>,
+        mentions: &[String],
     ) -> Result<OptIdResult> {
         let url = format!("{}/chats/{}/album", self.base_url(), urlencoding(chat_id));
         let mut form = Form::new();
         if let Some(c) = caption.filter(|s| !s.trim().is_empty()) {
             form = form.text("caption", c.to_string());
+        }
+        if !mentions.is_empty() {
+            if let Ok(json) = serde_json::to_string(mentions) {
+                form = form.text("mentions", json);
+            }
         }
         for (file_name, bytes, mime_type) in files {
             let part = Part::bytes(bytes).file_name(file_name);

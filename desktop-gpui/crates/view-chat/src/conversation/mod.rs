@@ -1,3 +1,6 @@
+pub(crate) mod ai_bubble;
+pub(crate) mod approval_card;
+pub(crate) mod muse_header;
 mod chat_header;
 mod header_menu;
 mod selection_bar;

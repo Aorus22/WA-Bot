@@ -83,6 +83,7 @@ func (mh *MessageHandler) SendMedia(w http.ResponseWriter, r *http.Request) {
 	target := r.FormValue("target")
 	message := r.FormValue("message")
 	mediaType := strings.ToLower(strings.TrimSpace(r.FormValue("type")))
+	mentions := ParseFormMentions(r)
 
 	if !mh.validateSecret(secret) {
 		mh.handler.sendError(w, http.StatusUnauthorized, "Unauthorized")
@@ -242,9 +243,9 @@ func (mh *MessageHandler) SendMedia(w http.ResponseWriter, r *http.Request) {
 			})
 		}
 	case mediaType == "image":
-		id, sendErr = mh.handler.client.SendImage(ctx, target, data, message, mediaURL, false)
+		id, sendErr = mh.handler.client.SendImageWithMentions(ctx, target, data, message, mediaURL, false, mentions)
 	case mediaType == "video":
-		id, sendErr = mh.handler.client.SendVideo(ctx, target, data, message, mediaURL, false)
+		id, sendErr = mh.handler.client.SendVideoWithMentions(ctx, target, data, message, mediaURL, false, mentions)
 	case mediaType == "gif":
 		// WhatsApp renders GIFs as silent MP4 videos with the gifPlayback
 		// flag; transcode when the source is still an animated GIF.
@@ -257,7 +258,7 @@ func (mh *MessageHandler) SendMedia(w http.ResponseWriter, r *http.Request) {
 			}
 			data = mp4Data
 		}
-		id, sendErr = mh.handler.client.SendGIF(ctx, target, data, message, mediaURL)
+		id, sendErr = mh.handler.client.SendGIFWithMentions(ctx, target, data, message, mediaURL, mentions)
 	case mediaType == "audio" || mediaType == "ptt" || mediaType == "voice" || mediaType == "audio-ptt":
 		ptt := pttEarly
 		var seconds uint32
@@ -304,6 +305,38 @@ func (mh *MessageHandler) SendMedia(w http.ResponseWriter, r *http.Request) {
 		"status": "success",
 		"id":     id,
 	})
+}
+
+// ParseFormMentions reads mention JIDs from a multipart form, accepting either
+// repeated "mentions" fields or a single JSON array string.
+func ParseFormMentions(r *http.Request) []string {
+	rawValues := r.Form["mentions"]
+	if len(rawValues) == 0 && r.MultipartForm != nil {
+		rawValues = r.MultipartForm.Value["mentions"]
+	}
+	if len(rawValues) == 0 {
+		return nil
+	}
+	var out []string
+	for _, raw := range rawValues {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			continue
+		}
+		if strings.HasPrefix(trimmed, "[") {
+			var decoded []string
+			if err := json.Unmarshal([]byte(trimmed), &decoded); err == nil {
+				for _, item := range decoded {
+					if v := strings.TrimSpace(item); v != "" {
+						out = append(out, v)
+					}
+				}
+				continue
+			}
+		}
+		out = append(out, trimmed)
+	}
+	return out
 }
 
 func (mh *MessageHandler) SendSticker(w http.ResponseWriter, r *http.Request) {

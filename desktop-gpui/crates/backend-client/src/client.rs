@@ -178,6 +178,33 @@ impl HttpClient {
         Ok(chats.into_iter().filter(|c| !c.id.is_empty()).collect())
     }
 
+    pub async fn get_bots(&self) -> Result<Vec<BotShortcut>> {
+        let resp = self.client.get(format!("{}/bots", self.base_url)).send().await?;
+        let bots: Vec<BotShortcut> = Self::handle_response(resp).await?;
+        Ok(bots.into_iter().filter(|b| !b.jid.is_empty()).collect())
+    }
+
+    pub async fn get_approvals(&self) -> Result<Vec<BotApproval>> {
+        let resp = self.client.get(format!("{}/approvals", self.base_url)).send().await?;
+        let approvals: Vec<BotApproval> = Self::handle_response(resp).await?;
+        Ok(approvals.into_iter().filter(|a| !a.approval_id.is_empty()).collect())
+    }
+
+    pub async fn decide_approval(
+        &self,
+        approval_id: &str,
+        req: &ApprovalDecisionRequest,
+    ) -> Result<()> {
+        let resp = self
+            .client
+            .post(format!("{}/approvals/{}/decide", self.base_url, urlencoding(approval_id)))
+            .json(req)
+            .send()
+            .await?;
+        let _: serde_json::Value = Self::handle_response(resp).await?;
+        Ok(())
+    }
+
     /// The chat was opened or is being read. With read receipts off the backend
     /// leaves the unread state alone; see `mark_as_read_explicit`.
     pub async fn mark_as_read(&self, chat_id: &str) -> Result<StatusResult> {
@@ -1707,4 +1734,45 @@ fn urlencoding(s: &str) -> String {
         }
     }
     encoded
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    #[test]
+    fn decide_approval_ignores_stale_post_response_body() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 1024];
+            let _ = stream.read(&mut buf);
+            let body = r#"{"approvalId":"ap-1","state":"sending"}"#;
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            stream.write_all(resp.as_bytes()).unwrap();
+        });
+
+        let client = HttpClient::new(format!("http://{addr}/api"));
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let res = rt.block_on(client.decide_approval(
+            "ap-1",
+            &ApprovalDecisionRequest {
+                decision: "deny".into(),
+                always_scope: String::new(),
+                message_revision: None,
+            },
+        ));
+        handle.join().unwrap();
+        assert_eq!(res.unwrap(), ());
+    }
 }

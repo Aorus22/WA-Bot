@@ -74,7 +74,7 @@ impl ChatView {
                                     this.starred_messages = page;
                                 }
                             }
-                            _ => toast::error("Gagal memuat pesan berbintang", cx),
+                            _ => toast::error("Failed to load starred messages", cx),
                         }
                         cx.notify();
                     });
@@ -149,11 +149,16 @@ impl ChatView {
                     .items_center()
                     .child(
                         h_flex()
+                            .flex_shrink_1()
+                            .min_w_0()
+                            .overflow_hidden()
                             .items_center()
                             .gap_2()
-                            .child(svg().data(STAR_SVG).size(px(18.0)).text_color(primary_color))
+                            .child(svg().data(STAR_SVG).size(px(18.0)).flex_shrink_0().text_color(primary_color))
                             .child(
                                 div()
+                                    .min_w_0()
+                                    .truncate()
                                     .text_base()
                                     .font_weight(FontWeight::BOLD)
                                     .text_color(text_color)
@@ -164,6 +169,7 @@ impl ChatView {
                     .child(
                         div()
                             .id("btn-close-starred-sheet")
+                            .flex_shrink_0()
                             .cursor_pointer()
                             .p_1()
                             .when(shape.styled, |s| {

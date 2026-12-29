@@ -64,7 +64,7 @@ impl ChatView {
                             original.starred = !starred;
                             this.apply_star(&original, !starred, cx);
                             toast::error(
-                                if starred { "Gagal memberi bintang" } else { "Gagal melepas bintang" },
+                                if starred { "Failed to star message" } else { "Failed to unstar message" },
                                 cx,
                             );
                         });
@@ -135,7 +135,7 @@ impl ChatView {
                     view.update(cx, |this, cx| {
                         match res {
                             Ok(Ok(_)) => toast::success(
-                                if pinned { "Pesan disematkan" } else { "Sematan dilepas" },
+                                if pinned { "Message pinned" } else { "Message unpinned" },
                                 cx,
                             ),
                             Ok(Err(error)) => {
@@ -144,11 +144,11 @@ impl ChatView {
                                     other => other.to_string(),
                                 };
                                 toast::error(
-                                    format!("{}: {reason}", if pinned { "Gagal menyematkan pesan" } else { "Gagal melepas sematan" }),
+                                    format!("{}: {reason}", if pinned { "Failed to pin message" } else { "Failed to unpin message" }),
                                     cx,
                                 );
                             }
-                            Err(_) => toast::error("Permintaan terputus", cx),
+                            Err(_) => toast::error("Request interrupted", cx),
                         }
                         // The server is the authority on what is pinned (it caps
                         // the number of pins), so settle on its answer either way.

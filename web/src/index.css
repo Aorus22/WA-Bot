@@ -1763,6 +1763,12 @@ div[class*="language-"] {
   border-radius: var(--shape-bubble);
 }
 
+:root[data-style="winui"] [data-sonner-toast][data-styled="true"] {
+  border-color: var(--winui-flyout-stroke);
+  border-radius: var(--shape-popover);
+  box-shadow: var(--winui-shadow-flyout);
+}
+
 /* Focus, scrollbars --------------------------------------------------------- */
 
 :root[data-style="winui"] :focus-visible {

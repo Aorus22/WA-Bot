@@ -1,5 +1,5 @@
 use std::collections::{HashMap, HashSet, VecDeque};
-use wabot_backend_client::dto::{Chat, ChatState, Message};
+use wabot_backend_client::dto::{BotApproval, BotShortcut, Chat, ChatState, Message};
 
 /// Maximum number of chats kept in `ChatStore::messages_by_chat` at once.
 pub const MAX_CACHED_CHATS: usize = 6;
@@ -86,6 +86,14 @@ pub fn merge_by_id(existing: Vec<Message>, incoming: Vec<Message>) -> Vec<Messag
 
 /// How long a typing indicator lasts without being renewed.
 pub const TYPING_TTL: std::time::Duration = std::time::Duration::from_secs(6);
+/// How long Muse's live `agent.status` text lasts without an update.
+pub const BOT_STATUS_TTL: std::time::Duration = std::time::Duration::from_secs(5 * 60);
+
+#[derive(Debug, Clone)]
+pub struct BotStatusEntry {
+    pub text: String,
+    pub at: wabot_core::runtime::Instant,
+}
 
 #[derive(Debug, Clone)]
 pub struct TypingEntry {
@@ -97,6 +105,11 @@ pub struct TypingEntry {
 #[derive(Debug, Clone, Default)]
 pub struct ChatStore {
     pub chats: Vec<Chat>,
+    pub bots: Vec<BotShortcut>,
+    pub bots_stale: bool,
+    pub approvals: Vec<BotApproval>,
+    pub approvals_stale: bool,
+    pub notified_approvals: HashSet<String>,
     pub chats_loaded: bool,
     pub chats_loading: bool,
     /// Set by the backend's `chats_changed`; the chat view reloads the list
@@ -116,6 +129,8 @@ pub struct ChatStore {
     /// Who is typing where: chat id → sender → entry. Entries go stale after
     /// [`TYPING_TTL`] unless renewed (WhatsApp repeats "composing" every few seconds).
     pub typing: HashMap<String, HashMap<String, TypingEntry>>,
+    /// Live bot `agent.status` labels keyed by chat id (independent of typing dots).
+    pub bot_status: HashMap<String, BotStatusEntry>,
     pub peer_presence: HashMap<String, String>, // chat_id -> presence string (e.g. "available", "composing")
     /// Bumped on every message mutation (status, reaction, new/deleted/edited
     /// message) so views can rebuild their render caches even when the chat
@@ -157,6 +172,46 @@ impl ChatStore {
         self.chats_version = self.chats_version.wrapping_add(1);
     }
 
+    pub fn set_bots(&mut self, bots: Vec<BotShortcut>) {
+        self.bots = bots;
+        self.bots_stale = false;
+        self.chats_version = self.chats_version.wrapping_add(1);
+    }
+
+    pub fn set_approvals(&mut self, approvals: Vec<BotApproval>) {
+        self.approvals = approvals;
+        self.approvals_stale = false;
+        self.chats_version = self.chats_version.wrapping_add(1);
+    }
+
+    pub fn upsert_approval(&mut self, approval: BotApproval, removed: bool) {
+        if removed {
+            self.approvals.retain(|a| a.approval_id != approval.approval_id);
+        } else if let Some(existing) = self.approvals.iter_mut().find(|a| a.approval_id == approval.approval_id) {
+            *existing = approval;
+        } else {
+            self.approvals.push(approval);
+        }
+        self.chats_version = self.chats_version.wrapping_add(1);
+    }
+
+    pub fn approvals_for_chat(&self, chat_id: &str) -> Vec<&BotApproval> {
+        self.approvals
+            .iter()
+            .filter(|a| a.chat_id == chat_id)
+            .collect()
+    }
+
+    pub fn has_pending_approval_for_chat(&self, chat_id: &str) -> bool {
+        self.approvals
+            .iter()
+            .any(|a| a.chat_id == chat_id && a.state == "pending")
+    }
+
+    pub fn has_any_pending_approval(&self) -> bool {
+        self.approvals.iter().any(|a| a.state == "pending")
+    }
+
     pub fn upsert_chat(&mut self, chat: Chat) {
         self.chats_version = self.chats_version.wrapping_add(1);
         if let Some(pos) = self.chats.iter().position(|c| c.id == chat.id) {
@@ -191,6 +246,7 @@ impl ChatStore {
                 community_name: if knows_community { chat.community_name } else { existing.community_name.clone() },
                 is_announcement: if knows_community { chat.is_announcement } else { existing.is_announcement },
                 read_only: if knows_community { chat.read_only } else { existing.read_only },
+                bot: chat.bot.or_else(|| existing.bot.clone()),
             };
 
             if last_changed {
@@ -211,6 +267,9 @@ impl ChatStore {
             chat.pinned_at = state.pinned_at;
             chat.mute_mode = state.mute_mode.clone();
             chat.muted_until = state.muted_until;
+            if state.bot.is_some() {
+                chat.bot = state.bot.clone();
+            }
         }
     }
 
@@ -462,6 +521,45 @@ impl ChatStore {
         })
     }
 
+    pub fn set_bot_status(&mut self, chat_id: &str, text: String, active: bool) {
+        let trimmed = text.trim();
+        if !active || trimmed.is_empty() {
+            self.bot_status.remove(chat_id);
+        } else {
+            self.bot_status.insert(
+                chat_id.to_string(),
+                BotStatusEntry {
+                    text: trimmed.to_string(),
+                    at: wabot_core::runtime::Instant::now(),
+                },
+            );
+        }
+    }
+
+    /// Returns Muse's live `agent.status` text if still within [`BOT_STATUS_TTL`].
+    pub fn bot_status_label(&self, chat_id: &str) -> Option<String> {
+        let entry = self.bot_status.get(chat_id)?;
+        if entry.at.elapsed() >= BOT_STATUS_TTL || entry.text.trim().is_empty() {
+            return None;
+        }
+        Some(entry.text.clone())
+    }
+
+    /// Display line for the chat list and header: real bot status takes
+    /// priority over synthetic `"typing…"` without flickering on renewals.
+    pub fn status_label(&self, chat_id: &str, is_group: bool) -> Option<String> {
+        self.header_status(chat_id, is_group).map(|(text, _)| text)
+    }
+
+    /// Returns `(text, is_bot_status)` for the conversation header so live bot
+    /// status uses green while ordinary typing matches web's primary color.
+    pub fn header_status(&self, chat_id: &str, is_group: bool) -> Option<(String, bool)> {
+        if let Some(status) = self.bot_status_label(chat_id) {
+            return Some((status, true));
+        }
+        self.typing_label(chat_id, is_group).map(|text| (text, false))
+    }
+
     pub fn get_presence(&self, chat_id: &str) -> Option<&String> {
         self.peer_presence.get(chat_id)
     }
@@ -620,6 +718,9 @@ impl ChatStore {
                         existing.unread += 1;
                         existing.has_unread_mention |= mentions_me;
                     }
+                    if msg.bot.is_some() {
+                        existing.bot = msg.bot.clone();
+                    }
                     self.chats.insert(0, existing);
                 } else {
                     let new_chat = Chat {
@@ -644,6 +745,7 @@ impl ChatStore {
                         community_name: String::new(),
                         is_announcement: false,
                         read_only: false,
+                        bot: msg.bot.clone(),
                     };
                     self.chats.insert(0, new_chat);
                 }
@@ -654,9 +756,19 @@ impl ChatStore {
                 self.patch_chat_state(state);
                 true
             }
-            WsEvent::ChatNameUpdate { chat_id, name } => {
+            WsEvent::ChatNameUpdate { chat_id, name, avatar, bot } => {
                 if let Some(chat) = self.chats.iter_mut().find(|c| c.id == *chat_id) {
-                    chat.name = name.clone();
+                    if !name.is_empty() {
+                        chat.name = name.clone();
+                    }
+                    if let Some(av) = avatar {
+                        if !av.is_empty() || bot.as_deref() == Some("muse") || chat.bot.as_deref() == Some("muse") {
+                            chat.avatar = av.clone();
+                        }
+                    }
+                    if bot.is_some() {
+                        chat.bot = bot.clone();
+                    }
                     self.chats_version = self.chats_version.wrapping_add(1);
                     true
                 } else {
@@ -667,11 +779,19 @@ impl ChatStore {
                 self.set_typing(chat_id, sender, sender_name.clone(), *composing, *audio);
                 true
             }
+            WsEvent::BotStatus { chat_id, status_text, active, .. } => {
+                self.set_bot_status(chat_id, status_text.clone(), *active);
+                true
+            }
+            WsEvent::BotApproval { approval, removed } => {
+                self.upsert_approval((**approval).clone(), *removed);
+                true
+            }
             WsEvent::ChatPresence { chat_id, presence } => {
                 self.set_presence(chat_id, presence);
                 true
             }
-            WsEvent::ChatUpdate { chat_id, unread, last_msg, disappearing_secs } => {
+            WsEvent::ChatUpdate { chat_id, unread, last_msg, disappearing_secs, bot } => {
                 if let Some(chat) = self.chats.iter_mut().find(|c| c.id == *chat_id) {
                     if let Some(unread) = unread {
                         chat.unread = *unread;
@@ -682,6 +802,9 @@ impl ChatStore {
                     }
                     if let Some(secs) = disappearing_secs {
                         chat.disappearing_secs = *secs;
+                    }
+                    if bot.is_some() {
+                        chat.bot = bot.clone();
                     }
                     self.chats_version = self.chats_version.wrapping_add(1);
                     true
@@ -723,6 +846,7 @@ impl ChatStore {
             WsEvent::ChatsChanged { reason } => {
                 self.chats_loaded = false;
                 self.chats_stale = true;
+                self.bots_stale = true;
                 if reason == "names" || reason == "history_sync" {
                     // Cached messages carry sender names from before the
                     // change; the open chat is refetched in place, the rest reload.
@@ -731,6 +855,11 @@ impl ChatStore {
                     self.messages_by_chat.retain(|id, _| Some(id) == active.as_ref());
                     self.messages_version = self.messages_version.wrapping_add(1);
                 }
+                true
+            }
+            WsEvent::BotsChanged { .. } => {
+                self.bots_stale = true;
+                self.chats_stale = true;
                 true
             }
             _ => false,
@@ -857,6 +986,7 @@ mod tests {
             community_name: String::new(),
             is_announcement: false,
             read_only: false,
+            bot: None,
         };
         store.set_chats(vec![chat.clone()]);
 
@@ -1001,6 +1131,7 @@ mod tests {
             community_name: String::new(),
             is_announcement: false,
             read_only: false,
+            bot: None,
         };
         let c2 = Chat {
             id: "chat-2".to_string(),
@@ -1024,6 +1155,7 @@ mod tests {
             community_name: String::new(),
             is_announcement: false,
             read_only: false,
+            bot: None,
         };
         store.set_chats(vec![c2, c1]);
         assert_eq!(store.chats[0].id, "chat-2");
@@ -1052,6 +1184,7 @@ mod tests {
             community_name: String::new(),
             is_announcement: false,
             read_only: false,
+            bot: None,
         };
         store.upsert_chat(c1_updated);
         assert_eq!(store.chats[0].id, "chat-1");
@@ -1101,7 +1234,7 @@ mod tests {
         store.handle_ws_event(&mention_message("plain-after-read", false));
         assert!(!store.chats[0].has_unread_mention);
         store.handle_ws_event(&mention_message("new-mention", true));
-        store.handle_ws_event(&WsEvent::ChatUpdate { chat_id: "group@g.us".into(), unread: Some(0), last_msg: None, disappearing_secs: None });
+        store.handle_ws_event(&WsEvent::ChatUpdate { chat_id: "group@g.us".into(), unread: Some(0), last_msg: None, disappearing_secs: None, bot: None });
         assert!(!store.chats[0].has_unread_mention);
     }
 
@@ -1143,6 +1276,7 @@ mod tests {
             unread: Some(0),
             last_msg: None,
             disappearing_secs: None,
+            bot: None,
         });
         assert_eq!(store.chats[0].unread, 0);
         assert_eq!(store.chats[0].last_msg, "hi");
@@ -1152,6 +1286,7 @@ mod tests {
             unread: None,
             last_msg: Some("bye".into()),
             disappearing_secs: None,
+            bot: None,
         });
         assert_eq!(store.chats[0].unread, 0);
         assert_eq!(store.chats[0].last_msg, "bye");
@@ -1234,6 +1369,7 @@ mod tests {
             unread: None,
             last_msg: None,
             disappearing_secs: Some(86_400),
+            bot: None,
         });
         assert_eq!(store.chats[0].disappearing_secs, 86_400);
         // Other updates leave it alone.
@@ -1242,6 +1378,7 @@ mod tests {
             unread: Some(2),
             last_msg: None,
             disappearing_secs: None,
+            bot: None,
         });
         assert_eq!(store.chats[0].disappearing_secs, 86_400);
         store.set_disappearing("a@s.whatsapp.net", 0);
@@ -1278,5 +1415,97 @@ mod tests {
             INACTIVE_CHAT_KEEP_MESSAGES
         );
         assert!(store.messages_by_chat[&prev_id].has_more);
+    }
+
+    #[test]
+    fn bot_field_survives_ws_events_and_upsert() {
+        let mut store = ChatStore::new();
+        let mut msg = make_test_msg("b1", 10, "hi", "received");
+        msg.chat_id = "assistant@bot".into();
+        msg.bot = Some("muse".into());
+        store.handle_ws_event(&WsEvent::NewMessage(Box::new(msg)));
+        assert_eq!(store.chats[0].bot.as_deref(), Some("muse"));
+
+        // An update without bot must preserve it.
+        store.handle_ws_event(&WsEvent::ChatNameUpdate {
+            chat_id: "assistant@bot".into(),
+            name: "Muse".into(),
+            avatar: None,
+            bot: None,
+        });
+        assert_eq!(store.chats[0].name, "Muse");
+        assert_eq!(store.chats[0].bot.as_deref(), Some("muse"));
+
+        store.handle_ws_event(&WsEvent::ChatUpdate {
+            chat_id: "assistant@bot".into(),
+            unread: Some(0),
+            last_msg: None,
+            disappearing_secs: None,
+            bot: None,
+        });
+        assert_eq!(store.chats[0].bot.as_deref(), Some("muse"));
+    }
+
+    #[test]
+    fn bot_status_overrides_typing_label_and_clears_independently() {
+        let mut store = ChatStore::new();
+        let chat = "muse@bot";
+        store.handle_ws_event(&WsEvent::Typing {
+            chat_id: chat.into(),
+            sender: chat.into(),
+            sender_name: Some("Muse".into()),
+            composing: true,
+            audio: false,
+        });
+        assert_eq!(store.status_label(chat, false).as_deref(), Some("typing…"));
+
+        store.handle_ws_event(&WsEvent::BotStatus {
+            chat_id: chat.into(),
+            sender: chat.into(),
+            status_text: "🔍 Searching".into(),
+            active: true,
+        });
+        assert_eq!(store.status_label(chat, false).as_deref(), Some("🔍 Searching"));
+        assert_eq!(store.header_status(chat, false), Some(("🔍 Searching".to_string(), true)));
+        // Typing dots remain active while waiting for first content.
+        assert_eq!(store.typers(chat).len(), 1);
+
+        // Renewing synthetic typing must not overwrite the real status label.
+        store.handle_ws_event(&WsEvent::Typing {
+            chat_id: chat.into(),
+            sender: chat.into(),
+            sender_name: Some("Muse".into()),
+            composing: true,
+            audio: false,
+        });
+        assert_eq!(store.status_label(chat, false).as_deref(), Some("🔍 Searching"));
+
+        // Clearing status falls back to typing if dots are still active, or None once stopped.
+        store.handle_ws_event(&WsEvent::BotStatus {
+            chat_id: chat.into(),
+            sender: chat.into(),
+            status_text: String::new(),
+            active: false,
+        });
+        assert_eq!(store.status_label(chat, false).as_deref(), Some("typing…"));
+        assert_eq!(store.header_status(chat, false), Some(("typing…".to_string(), false)));
+        store.handle_ws_event(&WsEvent::Typing {
+            chat_id: chat.into(),
+            sender: chat.into(),
+            sender_name: Some("Muse".into()),
+            composing: false,
+            audio: false,
+        });
+        assert_eq!(store.status_label(chat, false), None);
+
+        // Working without a user send shows status with no dots.
+        store.handle_ws_event(&WsEvent::BotStatus {
+            chat_id: chat.into(),
+            sender: chat.into(),
+            status_text: "Working".into(),
+            active: true,
+        });
+        assert_eq!(store.status_label(chat, false).as_deref(), Some("Working"));
+        assert!(store.typers(chat).is_empty());
     }
 }

@@ -6,6 +6,7 @@ import (
 	"go.mau.fi/whatsmeow/types"
 
 	"sync"
+	"time"
 
 	"go.mau.fi/whatsmeow/types/events"
 
@@ -13,6 +14,7 @@ import (
 	automationrepo "wa-bot/internal/modules/automation/repository"
 	chatmodel "wa-bot/internal/modules/chat/model"
 	chatrepo "wa-bot/internal/modules/chat/repository"
+	chatsvc "wa-bot/internal/modules/chat/service"
 	comrepo "wa-bot/internal/modules/community/repository"
 	grouprepo "wa-bot/internal/modules/group/repository"
 	histservice "wa-bot/internal/modules/history/service"
@@ -35,22 +37,36 @@ type AccountEvents interface {
 }
 
 type WhatsAppEventHandler struct {
-	accounts       AccountEvents
-	stateRepo      automationrepo.UserStateRepository
-	waClient       *whatsapp.WhatsAppClient
-	msgStore       *chatrepo.MessageStore
-	groupStore     *grouprepo.Store
-	communityStore *comrepo.Store
-	statusStore    *statusrepo.Store
-	httpServer     HTTPServer
-	storage        storage.StorageRepository
-	luaService     LuaService
-	aiClient       *aiservice.AIClient
-	historySync    *histservice.HistorySyncService
-	mediaRetries   *histservice.MediaRetryHub
-	settingsRepo   settingsrepo.Repository
-	statusRepair   sync.Once
-	groupSync      groupSync
+	accounts                AccountEvents
+	stateRepo               automationrepo.UserStateRepository
+	waClient                *whatsapp.WhatsAppClient
+	msgStore                *chatrepo.MessageStore
+	groupStore              *grouprepo.Store
+	communityStore          *comrepo.Store
+	statusStore             *statusrepo.Store
+	httpServer              HTTPServer
+	storage                 storage.StorageRepository
+	luaService              LuaService
+	aiClient                *aiservice.AIClient
+	historySync             *histservice.HistorySyncService
+	mediaRetries            *histservice.MediaRetryHub
+	settingsRepo            settingsrepo.Repository
+	statusRepair            sync.Once
+	groupSync               groupSync
+	botIdentity             *chatsvc.BotIdentityService
+	botTypingMu             sync.Mutex
+	botTyping               *BotTypingTracker
+	museMetaMu              sync.Mutex
+	museMeta                *MuseMetadataController
+	museStatus              *MuseStatusTracker
+	museApprovals           *MuseApprovalManager
+	museEpoch               uint64
+	museEpochCtx            context.Context
+	museEpochCancel         context.CancelFunc
+	museJobQueue            []museMediaJob
+	museWorkerRunning       bool
+	museWorkerDone          chan struct{}
+	museEncryptedDownloader func(ctx context.Context, directPath string, encHash, fileHash, mediaKey []byte) ([]byte, error)
 }
 
 type LuaService interface {
@@ -102,6 +118,10 @@ func (h *WhatsAppEventHandler) SetSettingsRepo(repo settingsrepo.Repository) {
 	h.settingsRepo = repo
 }
 
+func (h *WhatsAppEventHandler) SetBotIdentityService(svc *chatsvc.BotIdentityService) {
+	h.botIdentity = svc
+}
+
 func (h *WhatsAppEventHandler) SetAccountEvents(a AccountEvents) {
 	h.accounts = a
 }
@@ -135,7 +155,12 @@ func (h *WhatsAppEventHandler) HandleEvent(evt interface{}) {
 			h.accounts.HandlePaired(v.ID.User)
 		}
 		h.groupSync.reset()
+	case *events.Disconnected:
+		h.StopBotTyping()
+		h.ClearMuseTransient()
 	case *events.LoggedOut:
+		h.StopBotTyping()
+		h.ResetMuseAccount()
 		// Unlinked from the phone. Reset off the receive loop: it disconnects.
 		if h.accounts != nil {
 			go h.accounts.HandleLoggedOut()
@@ -181,6 +206,12 @@ func (h *WhatsAppEventHandler) HandleEvent(evt interface{}) {
 			return
 		}
 
+		// Decode AI_METADATA_OPERATION off the message path before any logging or contact/DB work.
+		if isAIMetadataOperation(v.Message) {
+			h.handleAIMetadataEvent(v)
+			return
+		}
+
 		fmt.Printf("\n[MSG_IN] ID: %s | From: %s | Alt: %s | Group: %v\n", v.Info.ID, v.Info.Sender.String(), v.Info.SenderAlt.String(), v.Info.IsGroup)
 
 		// Save LID mapping for all messages (both private and group)
@@ -210,6 +241,12 @@ func (h *WhatsAppEventHandler) HandleEvent(evt interface{}) {
 		// Ticks written before per-member receipts existed can be too far
 		// ahead; fix them once per run.
 		h.statusRepair.Do(func() { go h.repairGroupStatuses() })
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			h.museController().MaybeFetchABProfile(ctx)
+			h.museController().MaybeBootstrap(ctx)
+		}()
 	case *events.Receipt:
 		h.handleReceipt(v)
 	case *events.Contact:

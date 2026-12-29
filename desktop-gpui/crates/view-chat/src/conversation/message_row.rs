@@ -8,6 +8,8 @@ impl ChatView {
         index: usize,
         window: &mut Window,
         cx: &mut Context<ChatView>,
+        list_top_inset: f32,
+        list_width: f32,
     ) -> AnyElement {
         let theme = *cx.app_theme();
         let muted_text = theme.muted_foreground;
@@ -46,6 +48,7 @@ impl ChatView {
                 .w_full()
                 .justify_center()
                 .py_3()
+                .when(list_top_inset > 0.0, |el| el.pt(px(list_top_inset + 12.0)))
                 .child(Self::day_pill(
                     first_label,
                     theme.muted.opacity(0.4),
@@ -54,7 +57,7 @@ impl ChatView {
                 ))
                 .into_any_element()
         } else {
-            Self::render_message_bubble(this, index, window, cx, is_group_chat)
+            Self::render_message_bubble(this, index, window, cx, is_group_chat, list_width)
         };
 
         // Day separator: shown above the first message of

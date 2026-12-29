@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -27,10 +28,11 @@ type avatarCacheEntry struct {
 type Handler struct {
 	client *whatsapp.WhatsAppClient
 
-	hasMessages bool
-	hasTriggers bool
-	avatarMu    sync.RWMutex
-	avatarCache map[string]avatarCacheEntry
+	hasMessages       bool
+	hasTriggers       bool
+	botAvatarResolver func(ctx context.Context, jid string) (localURL string, handled bool)
+	avatarMu          sync.RWMutex
+	avatarCache       map[string]avatarCacheEntry
 }
 
 func NewHandler(client *whatsapp.WhatsAppClient, hasMessages, hasTriggers bool) *Handler {
@@ -43,9 +45,44 @@ func NewHandler(client *whatsapp.WhatsAppClient, hasMessages, hasTriggers bool) 
 	}
 }
 
+// SetBotAvatarResolver overrides WhatsApp profile picture lookup for managed
+// bot JIDs (such as Muse) so identity changes and setting toggles take effect
+// immediately without hitting the in-memory avatar cache.
+func (sh *Handler) SetBotAvatarResolver(fn func(ctx context.Context, jid string) (localURL string, handled bool)) {
+	sh.avatarMu.Lock()
+	sh.botAvatarResolver = fn
+	sh.avatarMu.Unlock()
+}
+
+// InvalidateAvatar removes any cached avatar lookup for jid.
+func (sh *Handler) InvalidateAvatar(jid string) {
+	sh.avatarMu.Lock()
+	delete(sh.avatarCache, jid)
+	sh.avatarMu.Unlock()
+}
+
 func (sh *Handler) AvatarProxy(w http.ResponseWriter, r *http.Request) {
 	jid := httpx.PathVar(r, "jid")
 	now := time.Now()
+
+	sh.avatarMu.RLock()
+	resolver := sh.botAvatarResolver
+	sh.avatarMu.RUnlock()
+	if resolver != nil {
+		if localURL, handled := resolver(r.Context(), jid); handled {
+			w.Header().Set("Cache-Control", "no-store")
+			if localURL == "" {
+				http.Error(w, "Avatar not found", http.StatusNotFound)
+				return
+			}
+			target := localURL
+			if strings.HasPrefix(target, "/media/") {
+				target = "/api" + target
+			}
+			http.Redirect(w, r, target, http.StatusFound)
+			return
+		}
+	}
 
 	sh.avatarMu.RLock()
 	entry, cached := sh.avatarCache[jid]

@@ -3,6 +3,8 @@ import { subscribeWS } from "@/lib/ws-bus"
 
 /** How long a typing indicator lasts unless renewed (WhatsApp repeats "composing" every few seconds). */
 const TYPING_TTL_MS = 6000
+/** How long Muse's live `agent.status` text lasts without an update. */
+const BOT_STATUS_TTL_MS = 5 * 60 * 1000
 
 export interface Typist {
 	sender: string
@@ -11,17 +13,22 @@ export interface Typist {
 }
 
 type Entry = { name?: string; audio: boolean; at: number }
+type BotStatusEntry = { text: string; at: number }
 
 interface TypingStore {
 	/** chat id → sender → entry */
 	typing: Record<string, Record<string, Entry>>
+	/** Live bot `agent.status` text keyed by chat id (independent of typing dots). */
+	botStatus: Record<string, BotStatusEntry>
 	/** Bumped when entries may have gone stale, so subscribers re-read the clock. */
 	tick: number
 	report: (chatId: string, sender: string, name: string | undefined, composing: boolean, audio: boolean) => void
+	reportBotStatus: (chatId: string, text: string, active: boolean) => void
 }
 
 export const useTypingStore = create<TypingStore>((set) => ({
 	typing: {},
+	botStatus: {},
 	tick: 0,
 	report: (chatId, sender, name, composing, audio) => {
 		const who = sender || chatId
@@ -35,14 +42,40 @@ export const useTypingStore = create<TypingStore>((set) => ({
 			setTimeout(() => set((state) => ({ tick: state.tick + 1 })), TYPING_TTL_MS + 300)
 		}
 	},
+	reportBotStatus: (chatId, text, active) => {
+		const trimmed = text.trim()
+		set((state) => {
+			const next = { ...state.botStatus }
+			if (!active || !trimmed) delete next[chatId]
+			else next[chatId] = { text: trimmed, at: Date.now() }
+			return { botStatus: next }
+		})
+		if (active && trimmed) {
+			setTimeout(() => set((state) => ({ tick: state.tick + 1 })), BOT_STATUS_TTL_MS + 300)
+		}
+	},
 }))
 
 // Fed by the WebSocket bus for the whole app, wherever a chat is shown.
 subscribeWS((msg) => {
-	if (msg.type !== "chat_presence" || !msg.payload?.chatId) return
-	const p = msg.payload
-	useTypingStore.getState().report(p.chatId, p.sender || "", p.senderName || undefined, p.state === "composing", p.media === "audio")
+	if (msg.type === "chat_presence" && msg.payload?.chatId) {
+		const p = msg.payload
+		useTypingStore.getState().report(p.chatId, p.sender || "", p.senderName || undefined, p.state === "composing", p.media === "audio")
+		return
+	}
+	if (msg.type === "bot_status" && msg.payload?.chatId) {
+		const p = msg.payload
+		useTypingStore.getState().reportBotStatus(p.chatId, String(p.statusText || ""), Boolean(p.active))
+	}
 })
+
+/** Returns Muse's live `agent.status` text if still within BOT_STATUS_TTL_MS. */
+export function botStatusOf(botStatus: TypingStore["botStatus"], chatId: string): string | null {
+	const entry = botStatus[chatId]
+	if (!entry || !entry.text.trim()) return null
+	if (Date.now() - entry.at >= BOT_STATUS_TTL_MS) return null
+	return entry.text
+}
 
 /** Who is typing in a chat right now, oldest first. `names` resolves a sender JID to a chat name. */
 export function typistsOf(

@@ -19,6 +19,7 @@ import (
 type Module struct {
 	Store       *repository.MessageStore
 	Names       *service.NameService
+	BotIdentity *service.BotIdentityService
 	Handler     *handler.Handler
 	ChatHandler *handler.ChatHandler
 	MsgHandler  *handler.MessageHandler
@@ -41,11 +42,15 @@ func NewModule(
 	if err != nil {
 		return nil, err
 	}
+	botIdentity := service.NewBotIdentityService(client, store, settingsRepo)
 	names := service.NewNameService(client, store, groupRepo, settingsRepo)
+	names.SetBotIdentityService(botIdentity)
 	h := handler.NewHandler(client, cfg, storage, store, groupRepo, settingsRepo, names, hub)
+	h.SetBotIdentityService(botIdentity)
 	return &Module{
 		Store:       store,
 		Names:       names,
+		BotIdentity: botIdentity,
 		Handler:     h,
 		ChatHandler: handler.NewChatHandler(h),
 		MsgHandler:  handler.NewMessageHandler(h),
@@ -68,6 +73,9 @@ func (m *Module) RegisterRoutes(api *mux.Router) {
 	api.HandleFunc("/send-bulk-different-messages", m.MsgHandler.BulkSendDifferent).Methods("POST", "OPTIONS")
 
 	api.HandleFunc("/chats", m.ChatHandler.GetChats).Methods("GET")
+	api.HandleFunc("/bots", m.ChatHandler.GetBots).Methods("GET")
+	api.HandleFunc("/approvals", m.ChatHandler.GetApprovals).Methods("GET")
+	api.HandleFunc("/approvals/{id}/decide", m.ChatHandler.DecideApproval).Methods("POST", "OPTIONS")
 	api.HandleFunc("/chats/{id}/messages", m.ChatHandler.GetMessages).Methods("GET")
 	api.HandleFunc("/chats/{id}/search", m.ChatHandler.SearchMessages).Methods("GET")
 	api.HandleFunc("/chats/{id}/messages/{msgId}/context", m.ChatHandler.GetMessageContext).Methods("GET")

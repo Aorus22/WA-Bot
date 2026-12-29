@@ -190,11 +190,8 @@ impl ChatView {
                                                                 cx.notify();
                                                             }),
                                                         )
-                                                        .child(render_avatar(
-                                                            &chat.id,
-                                                            &name,
-                                                            &chat.avatar,
-                                                            chat.is_group,
+                                                        .child(crate::helpers::render_chat_avatar(
+                                                            &chat,
                                                             40.0,
                                                             &base_url,
                                                             &theme,

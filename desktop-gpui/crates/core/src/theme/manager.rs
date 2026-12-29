@@ -8,11 +8,141 @@ use wabot_settings::{
     ThemeMode as SettingsThemeMode,
 };
 
-use super::color::parse_hex_hsla;
+use super::color::{ensure_min_contrast, parse_hex_hsla};
+use super::design_system::DesignSystem;
 use super::gtk::{self, GTK_PRESET_NAME};
 use super::preset::{default_preset, find_preset, ThemePreset};
 use super::shape::{AppearanceStyle, ShapeTokens};
 use super::surface::SurfaceTokens;
+
+/// Top offset for the in-app toast stack so it always clears the chat header
+/// by 8px in every design (floating panels add an 8px top margin to their 46px bar).
+pub fn toast_top_margin(shape: &ShapeTokens, floating_panels: bool) -> gpui::Pixels {
+    let header_bottom = if floating_panels {
+        8.0 + 46.0
+    } else {
+        shape.header_height
+    };
+    gpui::px(header_bottom + 8.0)
+}
+
+/// Build the host `ToastStyle` for the active design system and palette.
+/// Pure helper so every design and light/dark mode can be unit-tested directly.
+#[allow(clippy::too_many_arguments)]
+pub fn build_toast_style(
+    style: AppearanceStyle,
+    surface: SurfaceTokens,
+    theme_popover: Hsla,
+    theme_border: Hsla,
+    theme_popover_fg: Hsla,
+    theme_radius: gpui::Pixels,
+    theme_radius_lg: gpui::Pixels,
+    info: Hsla,
+    success: Hsla,
+    warning: Hsla,
+    danger: Hsla,
+) -> gpui_component::theme::ToastStyle {
+    let (fill, fill_top, border, foreground, radius, shadow, close_radius, close_hover, close_active, padding_left, padding_right, padding_y) = match style {
+        AppearanceStyle::Tahoe => {
+            // Same opaque glass family as the menus and sticky date pill:
+            // opaque `window_fill` tinted with the ink, then top-lit like `surface.glass`.
+            let base = Hsla { a: 1.0, ..surface.window_fill };
+            let ink = Hsla { a: 1.0, ..theme_popover_fg };
+            let fill = base.mix_oklab(ink, if base.l < 0.5 { 0.92 } else { 0.96 });
+            let white = Hsla::from(gpui::rgb(0xffffff));
+            let top = Hsla { a: 1.0, ..fill.mix_oklab(white, 0.93) };
+            (
+                fill,
+                Some(top),
+                surface.card_stroke,
+                ink,
+                gpui::px(20.0),
+                true,
+                gpui::px(12.0),
+                ink.opacity(0.12),
+                ink.opacity(0.18),
+                gpui::px(12.0),
+                gpui::px(6.0),
+                gpui::px(6.0),
+            )
+        }
+        AppearanceStyle::Adwaita => {
+            let fg = Hsla::from(gpui::rgb(0xffffff));
+            (
+                Hsla::from(gpui::rgb(0x505053)),
+                None,
+                fg.opacity(0.10),
+                fg,
+                gpui::px(20.0),
+                false,
+                gpui::px(12.0),
+                fg.opacity(0.14),
+                fg.opacity(0.22),
+                gpui::px(12.0),
+                gpui::px(6.0),
+                gpui::px(6.0),
+            )
+        }
+        AppearanceStyle::WinUi => {
+            let fg = surface.text_primary;
+            (
+                Hsla { a: 1.0, ..surface.popover },
+                None,
+                surface.menu_border,
+                fg,
+                gpui::px(8.0),
+                true,
+                gpui::px(4.0),
+                fg.opacity(0.08),
+                fg.opacity(0.14),
+                gpui::px(14.0),
+                gpui::px(8.0),
+                gpui::px(8.0),
+            )
+        }
+        AppearanceStyle::Default => {
+            let fg = theme_popover_fg;
+            (
+                Hsla { a: 1.0, ..theme_popover },
+                None,
+                theme_border,
+                fg,
+                theme_radius_lg,
+                true,
+                theme_radius,
+                fg.opacity(0.08),
+                fg.opacity(0.14),
+                gpui::px(14.0),
+                gpui::px(10.0),
+                gpui::px(10.0),
+            )
+        }
+    };
+
+    gpui_component::theme::ToastStyle {
+        fill,
+        fill_top,
+        border,
+        foreground,
+        radius,
+        shadow,
+        close_radius,
+        close_hover,
+        close_active,
+        padding_left,
+        padding_right,
+        padding_y,
+        info: ensure_min_contrast(info, fill, 3.0),
+        success: ensure_min_contrast(success, fill, 3.0),
+        warning: ensure_min_contrast(warning, fill, 3.0),
+        danger: ensure_min_contrast(danger, fill, 3.0),
+    }
+}
+
+/// Bundled monospace font family registered in `crates/app/src/main.rs`.
+/// Used explicitly so inline code metrics (cap height) do not depend on
+/// system fonts such as DejaVu Sans Mono (OS/2 v1, missing sCapHeight).
+pub const MONO_FONT_FAMILY: &str = "JetBrains Mono";
 
 /// Strongly typed token values for direct GPUI styling.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -307,6 +437,9 @@ impl ThemeManager {
         self.tokens = effective_tokens(self.palette_tokens, self.surface, styled);
         let active_tokens = self.tokens;
         let surface = self.surface;
+        let appearance = self.appearance_style();
+        let shape = self.shape;
+        let floating_panels = DesignSystem::for_style(appearance).chrome.floating_panels;
 
         Theme::update(cx, |theme| {
             theme.adwaita = gtk_style;
@@ -326,6 +459,8 @@ impl ThemeManager {
                 control_stroke_bottom: surface.control_stroke_bottom,
             };
             theme.font_size = font_size;
+            theme.mono_font_family = gpui::SharedString::from(MONO_FONT_FAMILY);
+            theme.inline_code_accent = Some(active_tokens.primary);
             // The shape tokens also drive the stock widgets, which read these.
             theme.radius = radius;
             theme.radius_lg = radius_lg;
@@ -375,6 +510,20 @@ impl ThemeManager {
             if let Some(font_family) = font_family {
                 theme.font_family = font_family;
             }
+            theme.toast_style = Some(build_toast_style(
+                appearance,
+                surface,
+                theme.popover,
+                theme.border,
+                theme.popover_foreground,
+                theme.radius,
+                theme.radius_lg,
+                theme.info,
+                theme.success,
+                theme.warning,
+                theme.danger,
+            ));
+            theme.notification.margins.top = toast_top_margin(&shape, floating_panels);
         });
         let reduce_motion = gtk_style
             && !preferences
@@ -674,6 +823,7 @@ impl AppThemeExt for App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::super::color::{blend_over, contrast_ratio};
 
     #[test]
     fn adwaita_effective_tokens_replace_only_surface_roles() {
@@ -702,5 +852,161 @@ mod tests {
         assert_eq!(manager.active_preset.name, "ocean-light");
         assert_eq!(manager.mode, SettingsThemeMode::Light);
         assert!(!manager.is_dark());
+    }
+
+    #[test]
+    fn inline_code_inherited_foreground_stays_readable_across_presets() {
+        for preset in super::super::preset::all_presets() {
+            let tokens = ActiveTokens::from_preset(preset);
+            let chip = blend_over(tokens.primary, tokens.background, 0.10);
+            let ratio = contrast_ratio(tokens.foreground, chip);
+            // Solarized's own body foreground is intentionally low-contrast on its background.
+            let min_ratio = if matches!(preset.name.as_str(), "solarized-dark" | "solarized-light") {
+                3.5
+            } else {
+                4.5
+            };
+            assert!(
+                ratio >= min_ratio,
+                "preset {} foreground contrast on primary/10 = {:.2} (< {:.2})",
+                preset.name,
+                ratio,
+                min_ratio
+            );
+            if let Some(chat) = tokens.chat {
+                let chip_in = blend_over(tokens.primary, chat.bubble_in, 0.10);
+                let chip_out = blend_over(tokens.primary, chat.bubble_out, 0.10);
+                assert!(contrast_ratio(chat.bubble_in_text, chip_in) >= 4.5, "{} in", preset.name);
+                assert!(contrast_ratio(chat.bubble_out_text, chip_out) >= 4.5, "{} out", preset.name);
+            }
+        }
+    }
+
+    #[test]
+    fn toast_style_matches_each_design_in_light_and_dark() {
+        let cases = [
+            ("default-light", false),
+            ("default-dark", true),
+        ];
+        // Approximate default-theme.json semantic icon colors for light and dark.
+        let light_icons = (
+            parse_hex_hsla("#06b6d4"),
+            parse_hex_hsla("#22c55e"),
+            parse_hex_hsla("#eab308"),
+            parse_hex_hsla("#ef4444"),
+        );
+        let dark_icons = (
+            parse_hex_hsla("#22d3ee"),
+            parse_hex_hsla("#4ade80"),
+            parse_hex_hsla("#facc15"),
+            parse_hex_hsla("#f87171"),
+        );
+
+        for (preset_name, is_dark) in cases {
+            let palette = ActiveTokens::from_preset(find_preset(preset_name).unwrap());
+            let (info, success, warning, danger) = if is_dark { dark_icons } else { light_icons };
+            for style in [
+                AppearanceStyle::Default,
+                AppearanceStyle::Adwaita,
+                AppearanceStyle::WinUi,
+                AppearanceStyle::Tahoe,
+            ] {
+                let surface = SurfaceTokens::for_style(&palette, is_dark, None, style, 25);
+                let shape = ShapeTokens::for_style(style);
+                let popover_fg = if style == AppearanceStyle::WinUi {
+                    surface.text_primary
+                } else {
+                    palette.foreground
+                };
+                let toast = build_toast_style(
+                    style,
+                    surface,
+                    palette.card,
+                    palette.border,
+                    popover_fg,
+                    gpui::px(shape.widget_radius),
+                    gpui::px(shape.widget_radius_lg),
+                    info,
+                    success,
+                    warning,
+                    danger,
+                );
+
+                assert!(toast.fill.a >= 0.99, "{style:?} {preset_name} fill must be opaque");
+                assert!(
+                    contrast_ratio(toast.foreground, toast.fill) >= 4.5,
+                    "{style:?} {preset_name} foreground contrast"
+                );
+                for (name, icon) in [
+                    ("info", toast.info),
+                    ("success", toast.success),
+                    ("warning", toast.warning),
+                    ("danger", toast.danger),
+                ] {
+                    assert!(
+                        contrast_ratio(icon, toast.fill) >= 3.0,
+                        "{style:?} {preset_name} {name} icon contrast = {:.2}",
+                        contrast_ratio(icon, toast.fill)
+                    );
+                }
+
+                match style {
+                    AppearanceStyle::Tahoe => {
+                        assert!(toast.fill_top.is_some_and(|top| top.a >= 0.99));
+                        assert_eq!(toast.border, surface.card_stroke);
+                        assert_eq!(toast.radius, gpui::px(20.0));
+                        assert!(toast.shadow);
+                        assert_eq!(toast.close_radius, gpui::px(12.0));
+                        assert_eq!(toast.padding_right, toast.padding_y);
+                    }
+                    AppearanceStyle::Adwaita => {
+                        assert_eq!(toast.fill, Hsla::from(gpui::rgb(0x505053)));
+                        assert_eq!(toast.foreground, Hsla::from(gpui::rgb(0xffffff)));
+                        assert_eq!(toast.border, Hsla::from(gpui::rgb(0xffffff)).opacity(0.10));
+                        assert_eq!(toast.radius, gpui::px(20.0));
+                        assert!(!toast.shadow);
+                        assert_eq!(toast.close_radius, gpui::px(12.0));
+                        assert_eq!(toast.padding_right, toast.padding_y);
+                    }
+                    AppearanceStyle::WinUi => {
+                        assert_eq!(toast.fill, Hsla { a: 1.0, ..surface.popover });
+                        assert_eq!(toast.border, surface.menu_border);
+                        assert_eq!(toast.foreground, surface.text_primary);
+                        assert_eq!(toast.radius, gpui::px(8.0));
+                        assert!(toast.shadow);
+                        assert_eq!(toast.close_radius, gpui::px(4.0));
+                        assert_eq!(toast.padding_right, toast.padding_y);
+                    }
+                    AppearanceStyle::Default => {
+                        assert_eq!(toast.fill, Hsla { a: 1.0, ..palette.card });
+                        assert_eq!(toast.border, palette.border);
+                        assert_eq!(toast.foreground, popover_fg);
+                        assert_eq!(toast.radius, gpui::px(shape.widget_radius_lg));
+                        assert!(toast.shadow);
+                        assert_eq!(toast.close_radius, gpui::px(shape.widget_radius));
+                        assert_eq!(toast.padding_right, toast.padding_y);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn toast_top_margin_clears_chat_header_in_every_design() {
+        let cases = [
+            (AppearanceStyle::Default, 60.0),
+            (AppearanceStyle::Adwaita, 54.0),
+            (AppearanceStyle::WinUi, 56.0),
+            (AppearanceStyle::Tahoe, 62.0),
+        ];
+        for (style, expected) in cases {
+            let shape = ShapeTokens::for_style(style);
+            let floating = DesignSystem::for_style(style).chrome.floating_panels;
+            assert_eq!(
+                toast_top_margin(&shape, floating),
+                gpui::px(expected),
+                "{style:?} toast top margin"
+            );
+        }
     }
 }

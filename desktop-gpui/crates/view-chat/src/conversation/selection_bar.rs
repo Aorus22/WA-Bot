@@ -53,12 +53,21 @@ impl ChatView {
                     .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.exit_select_mode(cx))),
             )
             .child(
-                div()
+                h_flex()
                     .flex_1()
-                    .text_base()
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(text_color)
-                    .child(format!("{count} selected")),
+                    .min_w_0()
+                    .h_full()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .text_base()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(text_color)
+                            .child(format!("{count} selected")),
+                    )
+                    .child(wabot_ui::components::titlebar::drag_area()),
             )
             .child(
                 action("btn-select-star", STAR_SVG, "Star", count > 0, muted_text)

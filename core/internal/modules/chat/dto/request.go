@@ -157,9 +157,10 @@ type AlbumItemDTO struct {
 }
 
 type SendAlbumRequest struct {
-	Secret  string         `json:"secret"`
-	Caption string         `json:"caption"`
-	Items   []AlbumItemDTO `json:"items" validate:"required,min=1"`
+	Secret   string         `json:"secret"`
+	Caption  string         `json:"caption"`
+	Items    []AlbumItemDTO `json:"items" validate:"required,min=1"`
+	Mentions []string       `json:"mentions,omitempty"`
 }
 
 type PollVoteRequest struct {

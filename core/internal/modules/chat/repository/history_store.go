@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"wa-bot/internal/modules/chat/model"
 )
 
 // HistoryConversation is metadata kept outside the visible chat table until a
@@ -29,8 +31,9 @@ type StagedHistoryMessage struct {
 
 // HistoryImportMessage is the additive projection written into messages.
 type HistoryImportMessage struct {
-	Message Message
-	Raw     []byte
+	Message    Message
+	Raw        []byte
+	AlbumChild *HistoryImportAlbumChild
 }
 
 type HistoryTarget struct {
@@ -129,6 +132,7 @@ type ChatState struct {
 	PinnedAt   *int64 `json:"pinnedAt"`
 	MuteMode   string `json:"muteMode"`
 	MutedUntil *int64 `json:"mutedUntil"`
+	Bot        string `json:"bot,omitempty"`
 }
 
 func (s *MessageStore) HasHistoryNotification(id string) bool {
@@ -192,10 +196,10 @@ func (s *MessageStore) HistoryTargets() ([]HistoryTarget, error) {
 	rows, err := s.db.Query(`WITH targets AS (
 		SELECT id AS chat_id FROM chats
 		UNION
-		SELECT DISTINCT chat_id FROM history_staged_messages WHERE imported = 0
+		SELECT DISTINCT chat_id FROM history_staged_messages WHERE imported = 0 AND COALESCE(import_attempts, 0) < 3
 	)
 	SELECT t.chat_id, COALESCE((SELECT COUNT(*) FROM history_staged_messages h
-		WHERE h.chat_id = t.chat_id AND h.imported = 0), 0) AS pending,
+		WHERE h.chat_id = t.chat_id AND h.imported = 0 AND COALESCE(h.import_attempts, 0) < 3), 0) AS pending,
 		EXISTS(SELECT 1 FROM history_chat_progress p WHERE p.chat_id = t.chat_id AND p.exhausted_at IS NOT NULL) AS exhausted
 	FROM targets t
 	WHERE t.chat_id != 'status@broadcast'
@@ -228,7 +232,7 @@ func (s *MessageStore) FinishedChatCount() int {
 		WHERE p.exhausted_at IS NOT NULL AND p.chat_id != 'status@broadcast'
 		AND (p.chat_id IN (SELECT id FROM chats)
 			OR p.chat_id IN (SELECT DISTINCT chat_id FROM history_staged_messages))
-		AND NOT EXISTS (SELECT 1 FROM history_staged_messages h WHERE h.chat_id = p.chat_id AND h.imported = 0)`).Scan(&n)
+		AND NOT EXISTS (SELECT 1 FROM history_staged_messages h WHERE h.chat_id = p.chat_id AND h.imported = 0 AND COALESCE(h.import_attempts, 0) < 3)`).Scan(&n)
 	return n
 }
 
@@ -272,7 +276,7 @@ func (s *MessageStore) PendingHistory(chatID string, limit int) ([]StagedHistory
 	s.ms.RLock()
 	defer s.ms.RUnlock()
 	rows, err := s.db.Query(`SELECT chat_id, message_id, timestamp, raw_message
-		FROM history_staged_messages WHERE chat_id = ? AND imported = 0
+		FROM history_staged_messages WHERE chat_id = ? AND imported = 0 AND COALESCE(import_attempts, 0) < 3
 		ORDER BY timestamp DESC LIMIT ?`, chatID, limit)
 	if err != nil {
 		return nil, err
@@ -297,9 +301,22 @@ func (s *MessageStore) HistoryConversationUpdatedAt(chatID string) int64 {
 	return updatedAt
 }
 
-// ImportHistoryBatch only inserts missing messages and marks every staged row
-// as consumed. Existing message and chat content is never overwritten.
-func (s *MessageStore) ImportHistoryBatch(chatID string, staged []StagedHistoryMessage, imports []HistoryImportMessage) (int, error) {
+// RecordHistoryImportFailure records a projection error without marking the
+// staged row imported, capping retries so corrupt rows cannot loop forever.
+func (s *MessageStore) RecordHistoryImportFailure(chatID, messageID, errMsg string) error {
+	s.ms.Lock()
+	defer s.ms.Unlock()
+	_, err := s.db.Exec(`UPDATE history_staged_messages
+		SET import_attempts = COALESCE(import_attempts, 0) + 1,
+		    import_error = ?
+		WHERE chat_id = ? AND message_id = ?`, errMsg, chatID, messageID)
+	return err
+}
+
+// ImportHistoryBatch only inserts missing messages and marks consumed staged
+// rows (those that projected without error) as imported. Existing message and
+// chat content is never overwritten except when updating AI or album metadata.
+func (s *MessageStore) ImportHistoryBatch(chatID string, consumed []StagedHistoryMessage, imports []HistoryImportMessage) (int, error) {
 	s.ms.Lock()
 	defer s.ms.Unlock()
 
@@ -329,7 +346,10 @@ func (s *MessageStore) ImportHistoryBatch(chatID string, staged []StagedHistoryM
 		return 0, err
 	}
 	if !exists {
-		name := strings.TrimSpace(meta.Name)
+		name := model.BotDisplayName(chatID)
+		if name == "" {
+			name = strings.TrimSpace(meta.Name)
+		}
 		if name == "" {
 			name = chatID
 		}
@@ -353,21 +373,59 @@ func (s *MessageStore) ImportHistoryBatch(chatID string, staged []StagedHistoryM
 
 	added := 0
 	for _, item := range imports {
+		if item.AlbumChild != nil {
+			ac := item.AlbumChild
+			created, _, aErr := attachAlbumItemTx(tx, ac.ParentID, ac.Item, chatID, ac.From, ac.To, ac.Status, ac.SenderName, "", ac.Timestamp, 0)
+			if aErr != nil {
+				return 0, aErr
+			}
+			if created {
+				added++
+			}
+			continue
+		}
 		msg := item.Message
+		var extraJSON any
+		if msg.Extra != nil {
+			b, mErr := json.Marshal(msg.Extra)
+			if mErr != nil {
+				return 0, mErr
+			}
+			extraJSON = string(b)
+		}
 		result, err := tx.Exec(`INSERT OR IGNORE INTO messages
 			(id, chat_id, sender_id, receiver_id, content, timestamp, status, msg_type,
-			 media_url, is_automatic, sender_name, metadata, raw_message)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			 media_url, is_automatic, sender_name, metadata, forwarded, extra_meta, raw_message)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			msg.ID, msg.ChatID, msg.From, msg.To, msg.Content, msg.Timestamp, msg.Status,
-			msg.Type, msg.MediaURL, boolInt(msg.IsAutomatic), msg.SenderName, msg.ReplyToID, item.Raw)
+			msg.Type, msg.MediaURL, boolInt(msg.IsAutomatic), msg.SenderName, msg.ReplyToID,
+			boolInt(msg.Forwarded), extraJSON, item.Raw)
 		if err != nil {
 			return 0, err
 		}
 		if n, _ := result.RowsAffected(); n > 0 {
 			added += int(n)
+		} else if msg.Extra != nil && msg.Extra.AI != nil {
+			var prevChatID, prevSenderID, prevExtra sql.NullString
+			if tx.QueryRow(`SELECT chat_id, sender_id, extra_meta FROM messages WHERE id = ?`, msg.ID).
+				Scan(&prevChatID, &prevSenderID, &prevExtra) == nil &&
+				sameChatAndSenderTx(tx, prevChatID.String, prevSenderID.String, msg.ChatID, msg.From) {
+				var ex MessageExtra
+				if prevExtra.Valid && prevExtra.String != "" {
+					_ = json.Unmarshal([]byte(prevExtra.String), &ex)
+				}
+				if ex.AI != nil && shouldApplyAIUpdate(ex.AI, msg.Extra.AI) {
+					mergeLocalAIImages(ex.AI, msg.Extra.AI)
+					ex.AI = msg.Extra.AI
+					if b, mErr := json.Marshal(&ex); mErr == nil {
+						_, _ = tx.Exec(`UPDATE messages SET content = ?, extra_meta = ? WHERE id = ?`,
+							msg.Content, string(b), msg.ID)
+					}
+				}
+			}
 		}
 	}
-	for _, item := range staged {
+	for _, item := range consumed {
 		if _, err := tx.Exec(`UPDATE history_staged_messages SET imported = 1
 			WHERE chat_id = ? AND message_id = ?`, chatID, item.MessageID); err != nil {
 			return 0, err
@@ -461,7 +519,7 @@ func (s *MessageStore) PendingHistoryCounts() (int, int, error) {
 	defer s.ms.RUnlock()
 	var chats, messages int
 	err := s.db.QueryRow(`SELECT COUNT(DISTINCT chat_id), COUNT(*)
-		FROM history_staged_messages WHERE imported = 0`).Scan(&chats, &messages)
+		FROM history_staged_messages WHERE imported = 0 AND COALESCE(import_attempts, 0) < 3`).Scan(&chats, &messages)
 	return chats, messages, err
 }
 
@@ -639,6 +697,7 @@ func (s *MessageStore) GetChatState(chatID string) (ChatState, error) {
 	} else if state.MuteMode == "until" {
 		state.MuteMode = "off"
 	}
+	state.Bot = model.BotKind(state.ChatID)
 	return state, nil
 }
 

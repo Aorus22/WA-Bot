@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { themes } from '@/data/themes';
+import { blendOverHex, ensureMinContrastAcrossBgs } from '@/lib/colorContrast';
 
 interface AppThemeProviderProps {
 	children: React.ReactNode;
@@ -136,7 +137,37 @@ export const AppThemeProvider: React.FC<AppThemeProviderProps> = ({ children }) 
 		set('--sidebar-border', 'var(--adw-sidebar-border, var(--winui-sidebar-border, var(--palette-sidebar-border)))');
 		set('--sidebar-ring', c.ring);
 
-		root.classList.toggle('dark', getLuminance(c.background) < 0.5);
+		const isDark = getLuminance(c.background) < 0.5;
+		const popoverBgs = isDark ? [c.card, '#2c2c2c'] : [c.card, '#fcfcfc'];
+		const sidebarBgs = isDark ? [c.background, c.muted, '#282828'] : [c.background, c.muted, '#f9f9f9'];
+		const dangerCardText = ensureMinContrastAcrossBgs(c.destructive, popoverBgs, 4.5);
+		const dangerAttentionText = ensureMinContrastAcrossBgs(
+			c.destructive,
+			popoverBgs.map((bg) => blendOverHex(c.destructive, bg, 0.12)),
+			4.5,
+		);
+		const dangerBtnText = ensureMinContrastAcrossBgs(
+			c.destructive,
+			popoverBgs.flatMap((bg) => [blendOverHex(c.destructive, bg, 0.15), blendOverHex(c.destructive, bg, 0.22)]),
+			4.5,
+		);
+		const primaryBtnText = ensureMinContrastAcrossBgs(
+			c.primary,
+			popoverBgs.flatMap((bg) => [blendOverHex(c.primary, bg, 0.15), blendOverHex(c.primary, bg, 0.22)]),
+			4.5,
+		);
+		const primaryIconColor = ensureMinContrastAcrossBgs(c.primary, popoverBgs, 3.0);
+		const chatDangerText = ensureMinContrastAcrossBgs(c.destructive, sidebarBgs, 4.5);
+		const approvalDotColor = ensureMinContrastAcrossBgs(c.destructive, [...popoverBgs, ...sidebarBgs], 3.0);
+		set('--approval-danger-text', dangerCardText);
+		set('--approval-danger-attention', dangerAttentionText);
+		set('--approval-danger-btn', dangerBtnText);
+		set('--approval-primary-btn', primaryBtnText);
+		set('--approval-primary-icon', primaryIconColor);
+		set('--approval-danger-dot', approvalDotColor);
+		set('--chat-danger-text', chatDangerText);
+
+		root.classList.toggle('dark', isDark);
 	}, [activeTheme]);
 
 	return <>{children}</>;

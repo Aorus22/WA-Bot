@@ -287,6 +287,7 @@ impl ChatView {
                     .child(
                         div()
                             .id("btn-close-message-info")
+                            .flex_shrink_0()
                             .cursor_pointer()
                             .p_1()
                             .rounded(px(cx.shape().radius_button))

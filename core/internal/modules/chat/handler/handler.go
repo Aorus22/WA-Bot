@@ -12,6 +12,7 @@ import (
 	"time"
 
 	appconfig "wa-bot/internal/config"
+	chatmodel "wa-bot/internal/modules/chat/model"
 	chatrepo "wa-bot/internal/modules/chat/repository"
 	chatsvc "wa-bot/internal/modules/chat/service"
 	groupmodel "wa-bot/internal/modules/group/model"
@@ -34,7 +35,12 @@ type Handler struct {
 	groupRepo      *grouprepo.Store
 	settingsRepo   settingsrepo.Repository
 	names          *chatsvc.NameService
+	botIdentity    *chatsvc.BotIdentityService
 	hub            ws.UserBroadcaster
+	onOutgoing     func(*chatrepo.Message)
+	onChatOpened   func(chatID string)
+	listApprovals  func() []chatmodel.BotApproval
+	decideApproval func(ctx context.Context, approvalID string, req chatmodel.ApprovalDecisionRequest) (chatmodel.BotApproval, error)
 }
 
 func NewHandler(
@@ -62,13 +68,24 @@ func NewHandler(
 	}
 }
 
-func (h *Handler) SetHub(hub ws.UserBroadcaster)                { h.hub = hub }
-func (h *Handler) SetMessageRepo(repo *chatrepo.MessageStore)   { h.msgRepo = repo }
-func (h *Handler) SetGroupRepo(repo *grouprepo.Store)           { h.groupRepo = repo }
-func (h *Handler) SetSettingsRepo(repo settingsrepo.Repository) { h.settingsRepo = repo }
-func (h *Handler) SetNameService(names *chatsvc.NameService)    { h.names = names }
-func (h *Handler) MessageRepo() *chatrepo.MessageStore          { return h.msgRepo }
-func (h *Handler) NameService() *chatsvc.NameService            { return h.names }
+func (h *Handler) SetHub(hub ws.UserBroadcaster)                         { h.hub = hub }
+func (h *Handler) SetMessageRepo(repo *chatrepo.MessageStore)            { h.msgRepo = repo }
+func (h *Handler) SetGroupRepo(repo *grouprepo.Store)                    { h.groupRepo = repo }
+func (h *Handler) SetSettingsRepo(repo settingsrepo.Repository)          { h.settingsRepo = repo }
+func (h *Handler) SetNameService(names *chatsvc.NameService)             { h.names = names }
+func (h *Handler) SetBotIdentityService(svc *chatsvc.BotIdentityService) { h.botIdentity = svc }
+func (h *Handler) SetOnOutgoingSaved(fn func(*chatrepo.Message))         { h.onOutgoing = fn }
+func (h *Handler) SetOnChatOpened(fn func(chatID string))                { h.onChatOpened = fn }
+func (h *Handler) SetApprovalHandlers(
+	list func() []chatmodel.BotApproval,
+	decide func(ctx context.Context, approvalID string, req chatmodel.ApprovalDecisionRequest) (chatmodel.BotApproval, error),
+) {
+	h.listApprovals = list
+	h.decideApproval = decide
+}
+func (h *Handler) MessageRepo() *chatrepo.MessageStore             { return h.msgRepo }
+func (h *Handler) NameService() *chatsvc.NameService               { return h.names }
+func (h *Handler) BotIdentityService() *chatsvc.BotIdentityService { return h.botIdentity }
 
 func (h *Handler) sendJSON(w http.ResponseWriter, data interface{}) { httpx.WriteJSON(w, data) }
 func (h *Handler) sendJSONWithStatus(w http.ResponseWriter, status int, data interface{}) {
@@ -196,6 +213,17 @@ func (h *Handler) LogSentMessageWithPreview(msgID, chatID, from, to, content, ms
 	h.SaveAndBroadcastMessage(msg)
 }
 
+// SaveSentRawProto stores the serialized outgoing waE2E.Message protobuf so
+// sent messages (including media) can be forwarded natively later.
+func (h *Handler) SaveSentRawProto(msgID string, raw []byte) {
+	if h.msgRepo == nil || msgID == "" || len(raw) == 0 {
+		return
+	}
+	if err := h.msgRepo.UpdateMessageRawProto(msgID, raw); err != nil {
+		fmt.Printf("Failed to save sent raw proto for %s: %v\n", msgID, err)
+	}
+}
+
 func (h *Handler) ChatDisappearingSecs(chatID string) uint32 {
 	if h.msgRepo == nil {
 		return 0
@@ -245,50 +273,65 @@ func (h *Handler) SaveAndBroadcastMessage(msg *chatrepo.Message) {
 	fmt.Printf("[DB] Saved message to database (auto=%v)\n", msg.IsAutomatic)
 
 	if h.hub != nil {
-		resolvedChatID := h.msgRepo.ResolveChatID(msg.ChatID)
-		notificationSuppressed, err := h.msgRepo.ChatNotificationsSuppressed(resolvedChatID)
-		if err != nil {
-			fmt.Printf("Failed to read chat notification policy: %v\n", err)
-			notificationSuppressed = true
-		}
-		senderName, chatName := msg.SenderName, msg.ChatName
-		if msg.From != "me" {
-			resolver := h.names.Resolver(false)
-			senderName = resolver.Resolve(msg.From, senderName)
-			if !strings.HasSuffix(resolvedChatID, "@g.us") {
-				chatName = resolver.Resolve(resolvedChatID, chatName)
-			}
-		}
-		payload := map[string]interface{}{
-			"id":                     msg.ID,
-			"chatId":                 resolvedChatID,
-			"from":                   msg.From,
-			"to":                     msg.To,
-			"content":                msg.Content,
-			"timestamp":              msg.Timestamp,
-			"status":                 msg.Status,
-			"type":                   msg.Type,
-			"mediaUrl":               msg.MediaURL,
-			"isAutomatic":            msg.IsAutomatic,
-			"senderName":             senderName,
-			"chatName":               chatName,
-			"notificationSuppressed": notificationSuppressed,
-		}
-		if msg.ReplyToID != "" {
-			payload["replyToId"] = msg.ReplyToID
-		}
-		if msg.Forwarded {
-			payload["forwarded"] = true
-		}
-		if msg.Reactions != nil {
-			payload["reactions"] = msg.Reactions
-		}
-		if msg.Extra != nil {
-			payload["extra"] = msg.Extra
-		}
-		fmt.Printf("[WS] Broadcasted message via WebSocket (chatId=%s, resolved=%s, id=%s)\n", msg.ChatID, resolvedChatID, msg.ID)
-		h.hub.BroadcastMessage("new_message", payload)
+		h.BroadcastSavedMessage(msg)
 	}
+	if msg.From == "me" && h.onOutgoing != nil {
+		h.onOutgoing(msg)
+	}
+}
+
+// BroadcastSavedMessage publishes an already-persisted message as new_message
+// with notification policy and display-name resolution applied.
+func (h *Handler) BroadcastSavedMessage(msg *chatrepo.Message) {
+	if h.hub == nil || h.msgRepo == nil || msg == nil {
+		return
+	}
+	resolvedChatID := h.msgRepo.ResolveChatID(msg.ChatID)
+	notificationSuppressed, err := h.msgRepo.ChatNotificationsSuppressed(resolvedChatID)
+	if err != nil {
+		fmt.Printf("Failed to read chat notification policy: %v\n", err)
+		notificationSuppressed = true
+	}
+	senderName, chatName := msg.SenderName, msg.ChatName
+	if msg.From != "me" {
+		resolver := h.names.Resolver(false)
+		senderName = resolver.Resolve(msg.From, senderName)
+		if !strings.HasSuffix(resolvedChatID, "@g.us") {
+			chatName = resolver.Resolve(resolvedChatID, chatName)
+		}
+	}
+	payload := map[string]interface{}{
+		"id":                     msg.ID,
+		"chatId":                 resolvedChatID,
+		"from":                   msg.From,
+		"to":                     msg.To,
+		"content":                msg.Content,
+		"timestamp":              msg.Timestamp,
+		"status":                 msg.Status,
+		"type":                   msg.Type,
+		"mediaUrl":               msg.MediaURL,
+		"isAutomatic":            msg.IsAutomatic,
+		"senderName":             senderName,
+		"chatName":               chatName,
+		"notificationSuppressed": notificationSuppressed,
+	}
+	if msg.ReplyToID != "" {
+		payload["replyToId"] = msg.ReplyToID
+	}
+	if msg.Forwarded {
+		payload["forwarded"] = true
+	}
+	if msg.Reactions != nil {
+		payload["reactions"] = msg.Reactions
+	}
+	if msg.Extra != nil {
+		payload["extra"] = msg.Extra
+	}
+	if bot := chatmodel.BotKind(resolvedChatID); bot != "" {
+		payload["bot"] = bot
+	}
+	fmt.Printf("[WS] Broadcasted message via WebSocket (chatId=%s, resolved=%s, id=%s)\n", msg.ChatID, resolvedChatID, msg.ID)
+	h.hub.BroadcastMessage("new_message", payload)
 }
 
 func (h *Handler) stampDisappearing(msg *chatrepo.Message) {

@@ -34,6 +34,7 @@ pub mod multipart {
         }
         pub fn caption(self, _caption: impl Into<String>) -> Self { self }
         pub fn mime_type(self, _mime: impl Into<String>) -> Self { self }
+        pub fn mentions(self, _mentions: Vec<String>) -> Self { self }
         pub fn options(self, _options: SendMediaOptions) -> Self { self }
         pub fn ptt(self, _ptt: bool) -> Self { self }
         pub fn seconds(self, _seconds: f64) -> Self { self }
@@ -78,6 +79,7 @@ pub mod multipart {
             _chat_id: &str,
             _files: Vec<(String, Vec<u8>, Option<String>)>,
             _caption: Option<&str>,
+            _mentions: &[String],
         ) -> Result<OptIdResult> {
             Err(ClientError::Custom("Album upload is not yet enabled in the WASM build".into()))
         }

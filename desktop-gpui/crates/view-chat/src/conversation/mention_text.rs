@@ -254,52 +254,157 @@ pub fn emoji_ranges(text: &str) -> Vec<Range<usize>> {
     out
 }
 
-/// Byte ranges of the web addresses in `text`: `http(s)://…` and `www.…`,
-/// ending at whitespace, without the punctuation that usually follows a link.
+/// Common web TLDs accepted for bare domains without a scheme or `www.` prefix,
+/// avoiding false positives on filenames (`main.rs`, `script.sh`, `README.md`)
+/// or version numbers (`v1.2.3`).
+const BARE_LINK_TLDS: &[&str] = &[
+    "ac", "ai", "app", "au", "be", "biz", "blog", "br", "ca", "cc", "cloud",
+    "club", "co", "com", "de", "design", "dev", "edu", "eu", "fm", "fr", "fun",
+    "gg", "gl", "gov", "id", "im", "in", "info", "ink", "io", "is", "it", "jp",
+    "kr", "link", "live", "lol", "ly", "me", "my", "net", "news", "nl", "online",
+    "org", "page", "ph", "pro", "sg", "shop", "site", "so", "social", "space",
+    "store", "studio", "team", "tech", "th", "to", "tv", "uk", "us", "vc", "vn",
+    "work", "world", "wtf", "xyz",
+];
+
+/// Trims sentence/wrapper punctuation from the end of a URL token while
+/// preserving balanced parentheses or brackets inside the URL.
+fn trim_trailing_link_punct(text: &str, start: usize, mut end: usize) -> usize {
+    while let Some(last) = text[start..end].chars().next_back() {
+        let unbalanced_close = match last {
+            ')' => text[start..end].matches('(').count() < text[start..end].matches(')').count(),
+            ']' => text[start..end].matches('[').count() < text[start..end].matches(']').count(),
+            _ => false,
+        };
+        if matches!(last, '.' | ',' | ';' | ':' | '!' | '?' | '\'' | '"' | '>' | '}') || unbalanced_close {
+            end -= last.len_utf8();
+        } else {
+            break;
+        }
+    }
+    end
+}
+
+fn is_valid_bare_domain_token(body: &str) -> bool {
+    if body.contains('@') {
+        return false;
+    }
+    let host_end = body.find(['/', '?', '#']).unwrap_or(body.len());
+    let authority = &body[..host_end];
+    let (host, port) = match authority.rsplit_once(':') {
+        Some((h, p)) if !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()) => (h, Some(p)),
+        Some(_) => return false,
+        None => (authority, None),
+    };
+    if let Some(p) = port {
+        if p.parse::<u16>().map_or(true, |n| n == 0) {
+            return false;
+        }
+    }
+    if host.len() < 4 || !host.contains('.') {
+        return false;
+    }
+    let labels: Vec<&str> = host.split('.').collect();
+    if labels.len() < 2 {
+        return false;
+    }
+    for label in &labels {
+        if label.is_empty()
+            || label.starts_with('-')
+            || label.ends_with('-')
+            || !label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+        {
+            return false;
+        }
+    }
+    let tld = labels[labels.len() - 1].to_ascii_lowercase();
+    BARE_LINK_TLDS.binary_search(&tld.as_str()).is_ok()
+}
+
+/// Byte ranges of the web addresses in `text`: `http(s)://…`, `www.…`, and
+/// bare domain names with common web TLDs (e.g. `gitools.neonteam.dev`), ending
+/// at whitespace without trailing sentence punctuation.
 pub fn find_links(text: &str) -> Vec<Range<usize>> {
     let mut links = Vec::new();
-    let mut from = 0;
-    while from < text.len() {
-        let rest = &text[from..];
-        let Some(offset) = ["https://", "http://", "www."]
-            .iter()
-            .filter_map(|scheme| rest.find(scheme))
-            .min()
-        else {
+    let mut pos = 0;
+    while pos < text.len() {
+        let rest = &text[pos..];
+        let Some(ws_rel) = rest.find(|c: char| !c.is_whitespace()) else {
             break;
         };
-        let start = from + offset;
-        // "awww.x" is not a link: it must begin a word.
-        let begins_word = text[..start].chars().next_back().map_or(true, |c| !c.is_alphanumeric());
-        let end = text[start..]
+        let tok_start = pos + ws_rel;
+        let tok_len = text[tok_start..]
             .find(char::is_whitespace)
-            .map_or(text.len(), |len| start + len);
-        let mut end = end;
-        while let Some(last) = text[start..end].chars().next_back() {
-            let unbalanced_close = match last {
-                ')' => text[start..end].matches('(').count() < text[start..end].matches(')').count(),
-                ']' => text[start..end].matches('[').count() < text[start..end].matches(']').count(),
-                _ => false,
-            };
-            if matches!(last, '.' | ',' | ';' | ':' | '!' | '?' | '\'' | '"' | '>' | '}') || unbalanced_close {
-                end -= last.len_utf8();
-            } else {
+            .unwrap_or(text.len() - tok_start);
+        let tok_end = tok_start + tok_len;
+        let token = &text[tok_start..tok_end];
+
+        // First look for explicit scheme / www. links anywhere inside the token
+        // (e.g. `(https://example.com)` or `(www.contoh.id)!`).
+        let mut cursor = tok_start;
+        let mut found_in_token = false;
+        let mut rejected_in_token = false;
+        while cursor < tok_end {
+            let slice = &text[cursor..tok_end];
+            let Some(offset) = ["https://", "http://", "www."]
+                .iter()
+                .filter_map(|scheme| slice.find(scheme))
+                .min()
+            else {
                 break;
+            };
+            let start = cursor + offset;
+            let begins_word = text[..start]
+                .chars()
+                .next_back()
+                .map_or(true, |c| !c.is_alphanumeric());
+            let end = trim_trailing_link_punct(text, start, tok_end);
+            let body = &text[start..end];
+            let has_host = body
+                .split("://")
+                .last()
+                .is_some_and(|host| host.len() > 4 && host.contains('.'));
+            if begins_word && has_host {
+                links.push(start..end);
+                found_in_token = true;
+                cursor = end.max(start + 1);
+            } else {
+                rejected_in_token = true;
+                cursor = start + 1;
             }
         }
-        let body = &text[start..end];
-        let has_host = body.split("://").last().is_some_and(|host| host.len() > 4 && host.contains('.'));
-        if begins_word && has_host {
-            links.push(start..end);
+
+        if !found_in_token && !rejected_in_token && !token.contains('@') {
+            // Strip leading wrapper punctuation such as `(gitools.neonteam.dev)`.
+            let lead = token
+                .find(|c: char| c.is_ascii_alphanumeric())
+                .unwrap_or(token.len());
+            let start = tok_start + lead;
+            if start < tok_end {
+                let prev = text[..start].chars().next_back();
+                let begins_bare = prev.map_or(true, |c| {
+                    !c.is_alphanumeric() && !matches!(c, '@' | '.' | '/' | '-' | '_')
+                });
+                let end = trim_trailing_link_punct(text, start, tok_end);
+                if begins_bare && end > start && is_valid_bare_domain_token(&text[start..end]) {
+                    links.push(start..end);
+                }
+            }
         }
-        from = end.max(start + 1);
+
+        pos = tok_end;
     }
     links
 }
 
-/// The address to open: bare `www.` links need a scheme.
+/// The address to open: scheme-less `www.` and bare domain links need `https://`.
 fn link_target(text: &str) -> String {
-    if text.starts_with("www.") { format!("https://{text}") } else { text.to_string() }
+    let lower = text.to_ascii_lowercase();
+    if lower.starts_with("http://") || lower.starts_with("https://") {
+        text.to_string()
+    } else {
+        format!("https://{text}")
+    }
 }
 
 /// One rectangle per visual line of `range`, as wide as the selected text on
@@ -571,6 +676,9 @@ mod tests {
         assert_eq!(links("lihat https://example.com/a?b=1, ya."), vec!["https://example.com/a?b=1"]);
         assert_eq!(links("(http://example.com/x) dan www.contoh.id!"), vec!["http://example.com/x", "www.contoh.id"]);
         assert_eq!(links("https://en.wikipedia.org/wiki/Foo_(bar)"), vec!["https://en.wikipedia.org/wiki/Foo_(bar)"]);
+        assert_eq!(links("gitools.neonteam.dev"), vec!["gitools.neonteam.dev"]);
+        assert_eq!(links("cek (gitools.neonteam.dev), dan github.com/Aorus22/WA-Bot!"), vec!["gitools.neonteam.dev", "github.com/Aorus22/WA-Bot"]);
+        assert_eq!(links("contoh.co.id:8443/api?v=1"), vec!["contoh.co.id:8443/api?v=1"]);
     }
 
     #[test]
@@ -578,11 +686,18 @@ mod tests {
         assert!(links("awww.example.com bukan link").is_empty());
         assert!(links("http:// kosong").is_empty());
         assert!(links("tanpa tautan sama sekali").is_empty());
+        assert!(links("user@example.com").is_empty());
+        assert!(links("@alice.dev").is_empty());
+        assert!(links("main.rs README.md install.sh v1.2.3 photo.png").is_empty());
+        assert!(links("foo/bar.com").is_empty());
+        assert!(links("-bad.com bad-.com foo..bar.com").is_empty());
     }
 
     #[test]
     fn bare_www_gets_a_scheme() {
         assert_eq!(link_target("www.contoh.id"), "https://www.contoh.id");
+        assert_eq!(link_target("gitools.neonteam.dev"), "https://gitools.neonteam.dev");
         assert_eq!(link_target("https://a.b"), "https://a.b");
+        assert_eq!(link_target("http://a.b"), "http://a.b");
     }
 }

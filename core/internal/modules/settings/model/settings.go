@@ -1,9 +1,10 @@
 package model
 
 const (
-	SettingContactNameMode = "contact_name_mode"
-	NameModeProfile        = "profile"
-	NameModeSaved          = "saved"
+	SettingContactNameMode    = "contact_name_mode"
+	NameModeProfile           = "profile"
+	NameModeSaved             = "saved"
+	SettingMuseCustomIdentity = "muse_custom_identity"
 )
 
 // ManagedKeys are the only keys the settings API may read/write.
@@ -21,6 +22,7 @@ var ManagedKeys = []string{
 	"call_tts_fish_audio_voice_id",
 	"read_receipts",
 	SettingContactNameMode,
+	SettingMuseCustomIdentity,
 }
 
 // SecretKeys are masked in API responses so raw secrets never leak.

@@ -11,6 +11,7 @@ impl ChatView {
         window: &mut Window,
         cx: &mut Context<ChatView>,
         is_group_chat: bool,
+        list_width: f32,
     ) -> AnyElement {
         let theme = *cx.app_theme();
         let shape = cx.shape();
@@ -26,6 +27,10 @@ impl ChatView {
         if let Some(r_msg) = this.cached_render_messages.get(index - 1) {
             let msg_idx = index - 1;
             let is_from_me = r_msg.is_from_me;
+            let max_bubble_w =
+                bubble_max_width(list_width, !is_from_me && is_group_chat, this.select_mode);
+            let media_max_w = (max_bubble_w - 10.0).max(120.0);
+            let card_max_w = (max_bubble_w - 30.0).max(120.0);
             let is_first_in_sequence = if msg_idx > 0 {
                 if let Some(prev) = this.cached_render_messages.get(msg_idx - 1) {
                     prev.msg.from != r_msg.msg.from
@@ -143,45 +148,61 @@ impl ChatView {
                 }
             };
 
-            let rich_card: Option<AnyElement> = match (msg_type, r_msg.msg.extra.as_ref()) {
-                ("poll", Some(extra)) => extra.poll.as_ref().map(|poll| {
-                    let chat_id = this.selected_chat_id.clone().unwrap_or_default();
-                    Self::render_poll_card(&chat_id, &r_msg.msg.id, poll, primary_color, bubble_text, cx)
-                }),
-                ("location", Some(extra)) => extra.location.as_ref().map(|location| {
-                    Self::render_location_card(&r_msg.msg.id, location, &base_url, primary_color, cx)
-                }),
-                ("contact", Some(extra)) => extra.contact.as_ref().map(|contact| {
-                    Self::render_contact_card(&r_msg.msg.id, contact, primary_color, cx)
-                }),
-                ("album", Some(extra)) => extra.album.as_ref().map(|album| {
-                    let chat_id = this.selected_chat_id.clone().unwrap_or_default();
-                    Self::render_album_card(&chat_id, &r_msg.msg.id, album, &content, &base_url, primary_color, bubble_text, cx)
-                }),
-                ("album", None) if r_msg.msg.status == "pending" => Some(
-                    h_flex()
-                        .w(px(260.0))
-                        .py_3()
-                        .px_3()
-                        .gap_2p5()
-                        .rounded_lg()
-                        .bg(primary_color.opacity(0.1))
-                        .items_center()
-                        .justify_center()
-                        .child(Spinner::new().color(primary_color))
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(Hsla::from(bubble_text).opacity(0.8))
-                                .child("Mengunggah album..."),
-                        )
-                        .into_any_element(),
-                ),
-                ("interactive", Some(extra)) => extra.interactive.as_ref().map(|interactive| {
-                    let chat_id = this.selected_chat_id.clone().unwrap_or_default();
-                    Self::render_interactive_card(&chat_id, &r_msg.msg.id, interactive, &base_url, primary_color, bubble_text, cx)
-                }),
-                _ => None,
+            let rich_card: Option<AnyElement> = if let Some(ai) = r_msg.msg.extra.as_ref().and_then(|e| e.ai.as_ref()) {
+                Some(Self::render_ai_card(
+                    &r_msg.msg,
+                    ai,
+                    &mut this.ai_reveal,
+                    &mut this.ai_reveal_timer_active,
+                    &base_url,
+                    primary_color,
+                    bubble_text,
+                    chat_scale,
+                    card_max_w,
+                    cx,
+                ))
+            } else {
+                match (msg_type, r_msg.msg.extra.as_ref()) {
+                    ("poll", Some(extra)) => extra.poll.as_ref().map(|poll| {
+                        let chat_id = this.selected_chat_id.clone().unwrap_or_default();
+                        Self::render_poll_card(&chat_id, &r_msg.msg.id, poll, primary_color, bubble_text, card_max_w, cx)
+                    }),
+                    ("location", Some(extra)) => extra.location.as_ref().map(|location| {
+                        Self::render_location_card(&r_msg.msg.id, location, &base_url, primary_color, card_max_w, cx)
+                    }),
+                    ("contact", Some(extra)) => extra.contact.as_ref().map(|contact| {
+                        Self::render_contact_card(&r_msg.msg.id, contact, primary_color, card_max_w, cx)
+                    }),
+                    ("album", Some(extra)) => extra.album.as_ref().map(|album| {
+                        let chat_id = this.selected_chat_id.clone().unwrap_or_default();
+                        Self::render_album_card(&chat_id, &r_msg.msg.id, album, &content, &base_url, primary_color, bubble_text, card_max_w, cx)
+                    }),
+                    ("album", None) if r_msg.msg.status == "pending" => Some(
+                        h_flex()
+                            .w(px(260.0_f32.min(card_max_w)))
+                            .max_w_full()
+                            .py_3()
+                            .px_3()
+                            .gap_2p5()
+                            .rounded_lg()
+                            .bg(primary_color.opacity(0.1))
+                            .items_center()
+                            .justify_center()
+                            .child(Spinner::new().color(primary_color))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(Hsla::from(bubble_text).opacity(0.8))
+                                    .child("Uploading album..."),
+                            )
+                            .into_any_element(),
+                    ),
+                    ("interactive", Some(extra)) => extra.interactive.as_ref().map(|interactive| {
+                        let chat_id = this.selected_chat_id.clone().unwrap_or_default();
+                        Self::render_interactive_card(&chat_id, &r_msg.msg.id, interactive, &base_url, primary_color, bubble_text, card_max_w, cx)
+                    }),
+                    _ => None,
+                }
             };
             let has_rich_card = rich_card.is_some();
             let has_edits = r_msg.msg.extra.as_ref().is_some_and(|extra| !extra.edits.is_empty());
@@ -282,31 +303,27 @@ impl ChatView {
                             _ => None,
                         }
                     });
-                    match natural {
-                        Some((nw, nh)) => {
-                            let scale = (MESSAGE_IMAGE_MAX_WIDTH / nw)
-                                .min(MESSAGE_IMAGE_MAX_HEIGHT / nh);
-                            (
-                                (nw * scale).clamp(MESSAGE_IMAGE_MIN_WIDTH, MESSAGE_IMAGE_MAX_WIDTH),
-                                (nh * scale).clamp(MESSAGE_IMAGE_MIN_HEIGHT, MESSAGE_IMAGE_MAX_HEIGHT),
-                            )
-                        }
-                        None => (MESSAGE_IMAGE_MIN_WIDTH, MESSAGE_IMAGE_MIN_HEIGHT),
-                    }
+                    fit_media_dims(natural, media_max_w)
                 })
+            };
+            let quote_max_w = if is_image || is_video {
+                image_dims.map(|(w, _)| w).unwrap_or(media_max_w)
+            } else {
+                card_max_w
             };
             let mut bubble = if is_image || is_video {
                 // Media bubbles sit close to the thumbnail; text bubbles keep the
                 // roomier text padding.
                 // `px_1` is 4px a side, hence the 8px added to the picture's width.
-                let media_bubble = v_flex().max_w(px(520.0)).px_1().py_1();
+                let media_bubble = v_flex().min_w_0().max_w(px(max_bubble_w)).px_1().py_1();
                 match image_dims {
                     Some((image_w, _)) => media_bubble.w(px(image_w + 8.0)),
                     None => media_bubble,
                 }
             } else {
                 v_flex()
-                    .max_w(px(520.0))
+                    .min_w_0()
+                    .max_w(px(max_bubble_w))
                     .px_3p5()
                     .py_2()
             }
@@ -377,6 +394,8 @@ impl ChatView {
                     Some(
                         h_flex()
                             .id(format!("quote-{}", r_msg.msg.id))
+                            .min_w_0()
+                            .max_w(px(quote_max_w))
                             .cursor_pointer()
                             .mb_1()
                             .items_center()
@@ -402,8 +421,11 @@ impl ChatView {
                                 v_flex()
                                     .flex_1()
                                     .min_w_0()
+                                    .overflow_hidden()
                                     .child(
                                         div()
+                                            .min_w_0()
+                                            .truncate()
                                             .chat_text(0.75, 1.0, chat_scale)
                                             .font_weight(FontWeight::BOLD)
                                             .text_color(primary_color)
@@ -411,9 +433,13 @@ impl ChatView {
                                     )
                                     .child(
                                         div()
+                                            .w_full()
+                                            .min_w_0()
                                             .chat_text(0.75, 1.0, chat_scale)
                                             .text_color(muted_text)
                                             .overflow_hidden()
+                                            .line_clamp(2)
+                                            .text_ellipsis()
                                             .child(
                                                 StyledText::new(q_line).with_highlights(q_spans.into_iter().map(|span| {
                                                     (span.range, HighlightStyle {
@@ -451,7 +477,7 @@ impl ChatView {
                 }))
                 // Quote of the status this message replies to
                 .children(status_reply.as_ref().map(|reply| {
-                    Self::render_status_reply_card(reply, &base_url, primary_color, muted_text, theme.muted, chat_scale)
+                    Self::render_status_reply_card(reply, &base_url, primary_color, muted_text, theme.muted, chat_scale, quote_max_w)
                 }))
                 // Media attachment: Image or Sticker
                 .children({
@@ -691,6 +717,9 @@ impl ChatView {
                                 }
                             };
 
+                            let audio_w = 268.0_f32.min(card_max_w);
+                            let bar_slot_w = ((audio_w - 50.0) / BAR_COUNT as f32).clamp(3.0, 6.0);
+                            let bar_fill_w = (bar_slot_w - 1.5).clamp(2.0, 3.0);
                             let bars: Vec<AnyElement> = (0..BAR_COUNT)
                                 .map(|i| {
                                     hash = hash.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
@@ -708,7 +737,7 @@ impl ChatView {
                                     let seek_url = full_audio_url.clone();
                                     div()
                                         .id(SharedString::from(format!("msg-audio-bar-{}-{}", r_msg.msg.id, i)))
-                                        .w(px(6.0))
+                                        .w(px(bar_slot_w))
                                         .h(px(26.0))
                                         .flex()
                                         .items_center()
@@ -721,7 +750,7 @@ impl ChatView {
                                         })
                                         .child(
                                             div()
-                                                .w(px(3.0))
+                                                .w(px(bar_fill_w))
                                                 .h(px(height_px))
                                                 .rounded_full()
                                                 .bg(bar_color),
@@ -740,7 +769,8 @@ impl ChatView {
                             Some(
                                 h_flex()
                                     .id(SharedString::from(format!("msg-audio-{}", r_msg.msg.id)))
-                                    .w(px(268.0))
+                                    .w(px(audio_w))
+                                    .max_w_full()
                                     .py_1()
                                     .items_center()
                                     .gap_3()
@@ -856,6 +886,7 @@ impl ChatView {
                             is_dark_bg,
                             primary_color,
                             bubble_text,
+                            card_max_w,
                             cx,
                         ))
                     } else {
@@ -863,10 +894,10 @@ impl ChatView {
                     }
                 })
                 // Poll, location and contact cards (the text is only a placeholder for them)
-                .children(rich_card.map(|card| div().text_color(bubble_text).child(card)))
+                .children(rich_card.map(|card| div().min_w_0().max_w_full().text_color(bubble_text).child(card)))
                 // Preview of the link in the text, the backend's own scrape of it
                 .children(link_preview.as_ref().map(|preview| {
-                    Self::render_link_preview_card(&r_msg.msg.id, preview, &base_url, primary_color, bubble_text, chat_scale, cx)
+                    Self::render_link_preview_card(&r_msg.msg.id, preview, &base_url, primary_color, bubble_text, chat_scale, card_max_w, cx)
                 }))
                 // Message Body Text (hide placeholder if it's media without caption)
                 .children({
@@ -879,7 +910,8 @@ impl ChatView {
                     if !content.is_empty() && !is_media_placeholder {
                         Some(
                             div()
-                                .when(is_image || is_video, |el| el.px_2p5().pt_1())
+                                .min_w_0()
+                                .when(is_image || is_video, |el| el.w_full().px_2p5().pt_1())
                                 .chat_text(0.875, 1.25, chat_scale)
                                 .text_color(bubble_text)
                                 .child({
@@ -1115,6 +1147,9 @@ impl ChatView {
                     });
 
                 let msg_column = v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .items_start()
                     .gap_1()
                     .children(if is_first_in_sequence {
                         Some(
@@ -1142,21 +1177,89 @@ impl ChatView {
                     .child(msg_column)
                     .into_any_element()
             } else {
-                h_flex()
+                v_flex()
                     .w_full()
-                    .justify_start()
+                    .items_start()
                     .px_6()
                     .pb_2()
-                    .child(
-                        v_flex()
-                            .items_start()
-                            .children(reactions_chips)
-                            .child(bubble),
-                    )
+                    .children(reactions_chips)
+                    .child(bubble)
                     .into_any_element()
             }
         } else {
             div().into_any_element()
         }
+    }
+}
+
+/// Maximum outer width for a message bubble inside `list_width`, keeping
+/// the 520px upper limit in wide windows and shrinking cleanly in narrow panes.
+pub(crate) fn bubble_max_width(list_width: f32, is_group_received: bool, select_mode: bool) -> f32 {
+    if list_width <= 0.0 {
+        return 520.0;
+    }
+    let horizontal_chrome = 48.0
+        + if is_group_received { 42.0 } else { 0.0 }
+        + if select_mode { 44.0 } else { 0.0 };
+    (list_width - horizontal_chrome - 8.0).max(160.0).min(520.0)
+}
+
+/// Fit an image/video thumbnail to the wide-mode bounds, then scale down
+/// proportionally (never up) if `max_w` is narrower.
+pub(crate) fn fit_media_dims(natural: Option<(f32, f32)>, max_w: f32) -> (f32, f32) {
+    let (base_w, base_h) = match natural {
+        Some((nw, nh)) if nw > 0.0 && nh > 0.0 => {
+            let scale = (MESSAGE_IMAGE_MAX_WIDTH / nw).min(MESSAGE_IMAGE_MAX_HEIGHT / nh);
+            (
+                (nw * scale).clamp(MESSAGE_IMAGE_MIN_WIDTH, MESSAGE_IMAGE_MAX_WIDTH),
+                (nh * scale).clamp(MESSAGE_IMAGE_MIN_HEIGHT, MESSAGE_IMAGE_MAX_HEIGHT),
+            )
+        }
+        _ => (MESSAGE_IMAGE_MIN_WIDTH, MESSAGE_IMAGE_MIN_HEIGHT),
+    };
+    if max_w > 0.0 && base_w > max_w {
+        let shrink = max_w / base_w;
+        (max_w, base_h * shrink)
+    } else {
+        (base_w, base_h)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bubble_max_width_keeps_520_when_wide_and_shrinks_when_narrow() {
+        assert_eq!(bubble_max_width(900.0, false, false), 520.0);
+        assert_eq!(bubble_max_width(900.0, true, false), 520.0);
+        assert_eq!(bubble_max_width(0.0, true, false), 520.0);
+        // 480px window with 68px rail = 412px pane.
+        assert_eq!(bubble_max_width(412.0, false, false), 356.0);
+        assert_eq!(bubble_max_width(412.0, true, false), 314.0);
+        // 1100px window with rail (68) + sidebar (360) + drawer (320) = 352px pane.
+        assert_eq!(bubble_max_width(352.0, true, false), 254.0);
+    }
+
+    #[test]
+    fn fit_media_dims_scales_down_preserving_aspect_and_never_scales_up() {
+        // Wide window keeps the exact wide-mode 340px cap.
+        let wide = fit_media_dims(Some((1600.0, 1200.0)), 480.0);
+        assert!((wide.0 - 340.0).abs() < 0.01);
+        assert!((wide.1 - 255.0).abs() < 0.01);
+
+        // Narrow window scales down keeping 4:3 aspect ratio.
+        let narrow = fit_media_dims(Some((1600.0, 1200.0)), 244.0);
+        assert!((narrow.0 - 244.0).abs() < 0.01);
+        assert!((narrow.1 - 183.0).abs() < 0.01);
+
+        // Fallback unloaded thumbnail scales down too.
+        let fallback = fit_media_dims(None, 200.0);
+        assert!((fallback.0 - 200.0).abs() < 0.01);
+        assert!((fallback.1 - 150.0).abs() < 0.01);
+
+        // Never scales up above its natural-fit width when max_w is larger.
+        let no_upscale = fit_media_dims(None, 320.0);
+        assert_eq!(no_upscale, (MESSAGE_IMAGE_MIN_WIDTH, MESSAGE_IMAGE_MIN_HEIGHT));
     }
 }

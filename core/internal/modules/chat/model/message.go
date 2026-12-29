@@ -141,6 +141,7 @@ type MessageExtra struct {
 	StickerAudioDuration uint32           `json:"stickerAudioDuration,omitempty"`
 	Album                *AlbumMeta       `json:"album,omitempty"`
 	Interactive          *InteractiveMeta `json:"interactive,omitempty"`
+	AI                   *AIResponseMeta  `json:"ai,omitempty"`
 }
 
 // DisappearingMeta records the disappearing timer a message was sent under.
@@ -229,6 +230,9 @@ type Chat struct {
 	IsAnnouncement bool `json:"isAnnouncement,omitempty"`
 	// ReadOnly is set when only admins may post and this account is not one.
 	ReadOnly bool `json:"readOnly,omitempty"`
+	// Bot identifies a WhatsApp AI assistant chat: "muse", "meta_ai", or "other".
+	// Omitted for normal human and group chats.
+	Bot string `json:"bot,omitempty"`
 }
 
 type Contact struct {

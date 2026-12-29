@@ -132,15 +132,22 @@ impl ChatView {
                     .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, _| {
                         this.header_press = None;
                     }))
-                    .child(render_avatar(&active_chat.id, &active_chat.name, &active_chat.avatar, active_chat.is_group, 40.0, &base_url, &theme))
+                    .child(div().flex_shrink_0().child(crate::helpers::render_chat_avatar(&active_chat, 40.0, &base_url, &theme)))
                     .child(
                         v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
                             .child(
                                 h_flex()
+                                    .min_w_0()
+                                    .overflow_hidden()
                                     .items_center()
                                     .gap_1p5()
                                     .child(
                                         div()
+                                            .min_w_0()
+                                            .truncate()
                                             .text_base()
                                             .font_weight(FontWeight::BOLD)
                                             .text_color(text_color)
@@ -156,22 +163,44 @@ impl ChatView {
                                             div()
                                                 .id("chat-header-disappearing")
                                                 .flex()
+                                                .flex_shrink_0()
                                                 .items_center()
                                                 .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
                                                 .child(svg().data(HOURGLASS_SVG).size(px(14.0)).text_color(muted_text)),
                                         )
                                     }),
                             )
-                            .child(
+                            .child({
+                                let status_info = cx
+                                    .has_global::<ChatStore>()
+                                    .then(|| ChatStore::global(cx).header_status(&active_chat.id, active_chat.is_group))
+                                    .flatten();
+                                let is_bot_status = matches!(status_info, Some((_, true)));
+                                let is_typing = matches!(status_info, Some((_, false)));
+                                let subtitle = status_info
+                                    .map(|(text, _)| text)
+                                    .unwrap_or_else(|| {
+                                        if active_chat.community_name.is_empty() {
+                                            chat_jid.clone()
+                                        } else {
+                                            active_chat.community_name.clone()
+                                        }
+                                    });
+                                let subtitle_color = if is_bot_status {
+                                    Hsla::from(if theme.background.l < 0.5 { rgb(0x25d366) } else { rgb(0x008069) })
+                                } else if is_typing && !active_chat.is_group {
+                                    theme.primary
+                                } else {
+                                    muted_text
+                                };
                                 div()
+                                    .min_w_0()
+                                    .truncate()
                                     .text_xs()
-                                    .text_color(muted_text)
-                                    .child(if active_chat.community_name.is_empty() {
-                                        chat_jid.clone()
-                                    } else {
-                                        active_chat.community_name.clone()
-                                    }),
-                            ),
+                                    .text_color(subtitle_color)
+                                    .when(is_bot_status || is_typing, |d| d.font_weight(FontWeight::MEDIUM))
+                                    .child(subtitle)
+                            }),
                     ),
             )
             // Free space: drag the window from here.
@@ -179,29 +208,33 @@ impl ChatView {
             // Header Action Icons matching Web: Phone, Video, Search, More
             .child({
                 let is_group_chat = active_chat.is_group;
+                let is_bot = active_chat.bot.is_some();
                 h_flex()
+                    .flex_shrink_0()
                     .items_center()
                     .gap_1()
-                    .child(
-                        h_flex()
-                            .id("btn-header-video")
-                            .cursor_pointer()
-                            .items_center()
-                            .gap_0p5()
-                            .px_2()
-                            .py_2()
-                            .rounded(radius_button)
-                            .hover(|s| s.bg(icon_hover))
-                            .tooltip(move |window, cx| {
-                                Tooltip::new(if is_group_chat { "Group call" } else { "Call" }).build(window, cx)
-                            })
-                            .child(svg().data(VIDEO_SVG).size(px(18.0)).text_color(muted_text))
-                            .child(svg().data(CHEVRON_RIGHT_SVG).size(px(11.0)).text_color(muted_text))
-                            .on_mouse_down(MouseButton::Left, cx.listener(|this, ev: &MouseDownEvent, _, cx| {
-                                cx.stop_propagation();
-                                this.open_header_menu(HeaderMenuKind::Call, ev.position, cx);
-                            })),
-                    )
+                    .when(!is_bot, |row| {
+                        row.child(
+                            h_flex()
+                                .id("btn-header-video")
+                                .cursor_pointer()
+                                .items_center()
+                                .gap_0p5()
+                                .px_2()
+                                .py_2()
+                                .rounded(radius_button)
+                                .hover(|s| s.bg(icon_hover))
+                                .tooltip(move |window, cx| {
+                                    Tooltip::new(if is_group_chat { "Group call" } else { "Call" }).build(window, cx)
+                                })
+                                .child(svg().data(VIDEO_SVG).size(px(18.0)).text_color(muted_text))
+                                .child(svg().data(CHEVRON_RIGHT_SVG).size(px(11.0)).text_color(muted_text))
+                                .on_mouse_down(MouseButton::Left, cx.listener(|this, ev: &MouseDownEvent, _, cx| {
+                                    cx.stop_propagation();
+                                    this.open_header_menu(HeaderMenuKind::Call, ev.position, cx);
+                                })),
+                        )
+                    })
                     .child(
                         div()
                             .id("btn-header-search")
