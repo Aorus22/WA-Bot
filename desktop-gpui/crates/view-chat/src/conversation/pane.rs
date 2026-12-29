@@ -34,6 +34,125 @@ impl ChatView {
                     chat_title(active_chat).to_string()
                 };
 
+                let is_muse = crate::conversation::muse_header::is_muse_chat(active_chat);
+                let pane_bg = if cx.design_system().chat.pane_uses_page_bg {
+                    surface.page_background
+                } else {
+                    surface.conversation_background
+                };
+                let backdrop_mode =
+                    crate::conversation::muse_header::muse_header_backdrop(pane_bg, surface.window_fill);
+                let clip_below = matches!(
+                    backdrop_mode,
+                    crate::conversation::muse_header::MuseHeaderBackdrop::ClipBelowHeader
+                );
+                let chrome = cx.design_system().chrome;
+                let pinned_banner = self.render_pinned_banner(cx);
+                let has_pinned_banner = pinned_banner.is_some();
+                let shape = cx.shape();
+                let controls_room = wabot_ui::components::titlebar::controls_room(cx);
+                let controls_over = self.controls_over_conversation();
+                let muse_metrics = crate::conversation::muse_header::muse_header_metrics(
+                    chrome.floating_panels,
+                    shape.header_height,
+                    chrome.controls_overlay_inset,
+                    controls_room,
+                    controls_over,
+                    has_pinned_banner,
+                );
+                let visible_sidebar_w = if !pages && !self.sidebar_collapsed {
+                    self.sidebar_width
+                } else {
+                    0.0
+                };
+                let visible_drawer_w = if !pages && !controls_over {
+                    SHEET_WIDTH
+                } else {
+                    0.0
+                };
+                let pane_width = crate::conversation::muse_header::conversation_pane_width(
+                    f32::from(window.viewport_size().width),
+                    visible_sidebar_w,
+                    visible_drawer_w,
+                );
+                let muse_layout = crate::conversation::muse_header::muse_header_layout(
+                    is_muse && !self.select_mode,
+                    pane_width,
+                    f32::from(window.viewport_size().height),
+                    muse_metrics,
+                    clip_below,
+                    chrome.floating_panels,
+                );
+
+                let body_area = if muse_layout.floating {
+                    let banner_right_pad = if controls_over {
+                        let overlay_right = chrome.controls_overlay_inset.map(|(_, r, _)| r).unwrap_or(0.0);
+                        overlay_right
+                            + controls_room
+                            + crate::conversation::muse_header::MUSE_CONTROLS_GAP
+                    } else {
+                        0.0
+                    };
+                    let banner_row = pinned_banner.map(|banner| {
+                        h_flex()
+                            .w_full()
+                            .flex_shrink_0()
+                            .bg(surface.pinned_banner)
+                            .child(div().flex_1().min_w_0().child(banner))
+                            .when(banner_right_pad > 0.0, |el| {
+                                el.child(
+                                    div()
+                                        .w(px(banner_right_pad))
+                                        .self_stretch()
+                                        .flex()
+                                        .cursor_default()
+                                        .block_mouse_except_scroll()
+                                        .child(wabot_ui::components::titlebar::drag_area()),
+                                )
+                            })
+                    });
+                    let header_el = self.render_muse_header(
+                        window,
+                        cx,
+                        pages,
+                        active_chat,
+                        muse_layout,
+                        muse_metrics,
+                        backdrop_mode,
+                    );
+                    let list_area = if clip_below {
+                        v_flex()
+                            .flex_1()
+                            .min_h_0()
+                            .child(header_el)
+                            .child(self.render_message_list(cx, muse_layout, pane_width))
+                            .into_any_element()
+                    } else {
+                        div()
+                            .relative()
+                            .flex_1()
+                            .min_h_0()
+                            .flex()
+                            .flex_col()
+                            .child(self.render_message_list(cx, muse_layout, pane_width))
+                            .child(header_el)
+                            .into_any_element()
+                    };
+                    v_flex()
+                        .flex_1()
+                        .min_h_0()
+                        .children(banner_row)
+                        .child(list_area)
+                        .into_any_element()
+                } else {
+                    v_flex()
+                        .flex_1()
+                        .min_h_0()
+                        .children(pinned_banner)
+                        .child(self.render_message_list(cx, muse_layout, pane_width))
+                        .into_any_element()
+                };
+
                 Some(
                     v_flex()
                         .relative()
@@ -43,17 +162,17 @@ impl ChatView {
                                 this.handle_dropped_files(paths, cx);
                             },
                         ))
-                        // Chat Header (Clicking opens Info Sheet)
-                        .child(if self.select_mode {
-                            self.render_selection_bar(cx)
+                        // Chat Header (selection bar replaces header; Muse floats inside body_area)
+                        .children(if self.select_mode {
+                            Some(self.render_selection_bar(cx))
+                        } else if muse_layout.floating {
+                            None
                         } else {
-                            self.render_chat_header(window, cx, pages, active_chat).into_any_element()
+                            Some(self.render_chat_header(window, cx, pages, active_chat).into_any_element())
                         })
-                        // Messages pinned in this chat
-                        .children(self.render_pinned_banner(cx))
-                        // Messages History View (Optimized for 60fps scrolling) with visual scrollbar
-                        .child(self.render_message_list(cx))
+                        .child(body_area)
                         .children(self.render_typing_indicator(cx))
+                        .children(self.render_approval_card(active_chat, cx))
                         // Bottom Compose Container (Banner + Input Field + Integrated Send Icon)
                         .child(self.render_composer(window, cx))
                         // Attachment review covers only the conversation area, like WhatsApp.

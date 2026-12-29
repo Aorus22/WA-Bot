@@ -65,6 +65,63 @@ pub fn parse_hex_rgba(hex: &str) -> Rgba {
     }
 }
 
+/// Relative WCAG luminance of a `gpui::Hsla` color.
+pub fn srgb_luminance(c: Hsla) -> f32 {
+    let rgb = c.to_rgb();
+    let lin = |x: f32| {
+        if x <= 0.03928 {
+            x / 12.92
+        } else {
+            ((x + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * lin(rgb.r) + 0.7152 * lin(rgb.g) + 0.0722 * lin(rgb.b)
+}
+
+/// WCAG contrast ratio between two colors (1.0 to 21.0).
+pub fn contrast_ratio(a: Hsla, b: Hsla) -> f32 {
+    let (la, lb) = (srgb_luminance(a), srgb_luminance(b));
+    let (hi, lo) = if la >= lb { (la, lb) } else { (lb, la) };
+    (hi + 0.05) / (lo + 0.05)
+}
+
+/// Alpha-blend `fg` at `alpha` over `bg`, producing an opaque color.
+pub fn blend_over(fg: Hsla, bg: Hsla, alpha: f32) -> Hsla {
+    let (fr, br) = (fg.to_rgb(), bg.to_rgb());
+    let a = alpha.clamp(0.0, 1.0);
+    Rgba {
+        r: fr.r * a + br.r * (1.0 - a),
+        g: fr.g * a + br.g * (1.0 - a),
+        b: fr.b * a + br.b * (1.0 - a),
+        a: 1.0,
+    }
+    .into()
+}
+
+/// Nudge `color` toward white (on dark backgrounds) or black (on light
+/// backgrounds) until it reaches `min_ratio` contrast against `bg`.
+/// Returns `color` unchanged if it already passes.
+pub fn ensure_min_contrast(color: Hsla, bg: Hsla, min_ratio: f32) -> Hsla {
+    let bg_opaque = Hsla { a: 1.0, ..bg };
+    if contrast_ratio(color, bg_opaque) >= min_ratio {
+        return color;
+    }
+    let white = Hsla::from(gpui::rgb(0xffffff));
+    let black = Hsla::from(gpui::rgb(0x000000));
+    let target = if contrast_ratio(white, bg_opaque) >= contrast_ratio(black, bg_opaque) {
+        white
+    } else {
+        black
+    };
+    for step in 1..=20 {
+        let candidate = blend_over(target, color, step as f32 * 0.05);
+        if contrast_ratio(candidate, bg_opaque) >= min_ratio {
+            return candidate;
+        }
+    }
+    target
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

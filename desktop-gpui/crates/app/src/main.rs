@@ -417,15 +417,23 @@ fn main() {
                         // After a disconnect/sleep-wake, pull chats and the open
                         // conversation again so nothing missed while offline stays stale.
                         if matches!(event, wabot_backend_client::ws::WsEvent::Connected) {
-                            if ws_has_connected && cx.has_global::<ChatStore>() {
+                            if cx.has_global::<ChatStore>() {
                                 let store = ChatStore::global_mut(cx);
-                                store.chats_stale = true;
-                                store.messages_stale = true;
+                                store.approvals_stale = true;
+                                if ws_has_connected {
+                                    store.chats_stale = true;
+                                    store.messages_stale = true;
+                                }
                                 needs_refresh = true;
                             }
                             ws_has_connected = true;
                         }
                         let chat_is_visible = wabot_app::notifications::chat_is_visible(cx);
+                        if let wabot_backend_client::ws::WsEvent::BotApproval { approval, removed } = &event {
+                            if !removed {
+                                wabot_app::notifications::notify_new_approval(approval, cx);
+                            }
+                        }
                         // Before the store applies it, so a repeat is still recognisable.
                         if let wabot_backend_client::ws::WsEvent::NewMessage(msg) = &event {
                             wabot_app::notifications::notify_new_message(msg, cx);
@@ -620,4 +628,139 @@ fn detect_backend_url() -> String {
     }
 
     "http://127.0.0.1:3090/api".to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::borrow::Cow;
+    use gpui::{px, BorrowAppContext, Font, FontFeatures, FontStyle, FontWeight};
+    use wabot_core::theme::manager::{ThemeManager, MONO_FONT_FAMILY};
+    use wabot_settings::{DesktopSettings, ThemeMode as SettingsThemeMode};
+
+    fn read_ttf_family_and_cap_height(bytes: &[u8]) -> (String, Option<i16>, u16) {
+        let u16_be = |off: usize| u16::from_be_bytes([bytes[off], bytes[off + 1]]);
+        let u32_be = |off: usize| u32::from_be_bytes([bytes[off], bytes[off + 1], bytes[off + 2], bytes[off + 3]]);
+        let i16_be = |off: usize| i16::from_be_bytes([bytes[off], bytes[off + 1]]);
+
+        let num_tables = u16_be(4) as usize;
+        let mut os2 = None;
+        let mut head = None;
+        let mut name = None;
+        for i in 0..num_tables {
+            let rec = 12 + i * 16;
+            let tag = &bytes[rec..rec + 4];
+            let offset = u32_be(rec + 8) as usize;
+            let length = u32_be(rec + 12) as usize;
+            match tag {
+                b"OS/2" => os2 = Some((offset, length)),
+                b"head" => head = Some(offset),
+                b"name" => name = Some(offset),
+                _ => {}
+            }
+        }
+        let upm = u16_be(head.expect("head table") + 18);
+        let cap_height = os2.and_then(|(off, len)| {
+            let ver = u16_be(off);
+            (ver >= 2 && len >= 90).then(|| i16_be(off + 88))
+        });
+        let name_off = name.expect("name table");
+        let count = u16_be(name_off + 2) as usize;
+        let storage = name_off + u16_be(name_off + 4) as usize;
+        let mut family = String::new();
+        for i in 0..count {
+            let rec = name_off + 6 + i * 12;
+            let pid = u16_be(rec);
+            let lid = u16_be(rec + 4);
+            let nid = u16_be(rec + 6);
+            let slen = u16_be(rec + 8) as usize;
+            let soff = u16_be(rec + 10) as usize;
+            if nid == 1 && (pid == 3 && lid == 0x0409 || family.is_empty()) {
+                let raw = &bytes[storage + soff..storage + soff + slen];
+                if pid == 0 || pid == 3 {
+                    let units: Vec<u16> = raw.chunks_exact(2).map(|c| u16::from_be_bytes([c[0], c[1]])).collect();
+                    family = String::from_utf16_lossy(&units);
+                } else {
+                    family = String::from_utf8_lossy(raw).into_owned();
+                }
+            }
+        }
+        (family, cap_height, upm)
+    }
+
+    #[test]
+    fn bundled_jetbrains_mono_has_nonzero_cap_height_and_survives_theme_switch() {
+        let font_bytes: &'static [u8] = include_bytes!("../assets/fonts/JetBrainsMono-Regular.ttf");
+        let (family, cap_height, upm) = read_ttf_family_and_cap_height(font_bytes);
+        assert_eq!(family, MONO_FONT_FAMILY);
+        assert_eq!(upm, 1000);
+        assert_eq!(cap_height, Some(730), "JetBrains Mono must expose OS/2 sCapHeight > 0");
+
+        let platform = gpui_platform::current_platform(true);
+        let text_system = platform.text_system();
+        text_system
+            .add_fonts(vec![Cow::Borrowed(font_bytes)])
+            .expect("add bundled JetBrains Mono");
+        let font_id = text_system
+            .font_id(&Font {
+                family: MONO_FONT_FAMILY.into(),
+                features: FontFeatures::default(),
+                weight: FontWeight::NORMAL,
+                style: FontStyle::Normal,
+                fallbacks: None,
+            })
+            .expect("resolve JetBrains Mono font id");
+        let measured = text_system.font_metrics(font_id).cap_height(px(14.0));
+        let dejavu_measured = text_system
+            .font_id(&Font {
+                family: "DejaVu Sans Mono".into(),
+                features: FontFeatures::default(),
+                weight: FontWeight::NORMAL,
+                style: FontStyle::Normal,
+                fallbacks: None,
+            })
+            .ok()
+            .map(|id| text_system.font_metrics(id).cap_height(px(14.0)));
+        eprintln!(
+            "JetBrains Mono cap_height@14px = {measured:?}; DejaVu Sans Mono cap_height@14px = {dejavu_measured:?}"
+        );
+        assert!(
+            measured > px(0.0),
+            "resolved JetBrains Mono cap_height must be > 0, got {measured:?}"
+        );
+
+        let checked = std::rc::Rc::new(std::cell::Cell::new(false));
+        let checked_cb = checked.clone();
+        gpui::Application::with_platform(platform).run(move |cx| {
+            gpui_component::init(cx);
+            let mut settings = DesktopSettings::default();
+            settings.theme_preset = "lavender-dark".to_string();
+            settings.theme_mode = SettingsThemeMode::Dark;
+            cx.set_global(ThemeManager::init_from_settings(&settings));
+            cx.update_global::<ThemeManager, _>(|m, cx| m.sync_font_size(cx));
+
+            // Simulate preset/mode switches without writing DesktopSettings on disk.
+            for mode in [gpui_component::ThemeMode::Light, gpui_component::ThemeMode::Dark] {
+                gpui_component::Theme::change(mode, None, cx);
+                cx.update_global::<ThemeManager, _>(|m, cx| m.sync_font_size(cx));
+                assert_eq!(
+                    gpui_component::Theme::global(cx).mono_font_family.as_ref(),
+                    MONO_FONT_FAMILY
+                );
+                let want_primary = ThemeManager::global(cx).tokens.primary;
+                assert_eq!(
+                    gpui_component::Theme::global(cx).inline_code_accent,
+                    Some(want_primary)
+                );
+            }
+            checked_cb.set(true);
+            cx.spawn(async move |cx| {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(10))
+                    .await;
+                let _ = cx.update(|cx| cx.quit());
+            })
+            .detach();
+        });
+        assert!(checked.get(), "headless theme-switch check must execute");
+    }
 }

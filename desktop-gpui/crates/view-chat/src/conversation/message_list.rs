@@ -1,12 +1,16 @@
 use crate::*;
+use wabot_core::theme::surface::SurfaceExt;
 
 impl ChatView {
     /// Virtualised message history with day separators and the scroll-to-bottom button.
     pub(crate) fn render_message_list(
         &mut self,
         cx: &mut Context<Self>,
+        muse_layout: crate::conversation::muse_header::MuseHeaderLayout,
+        pane_width: f32,
     ) -> impl IntoElement {
         let theme = *cx.app_theme();
+        let surface = cx.surface();
         let border_color = theme.border;
         let text_color = theme.foreground;
         let muted_text = theme.muted_foreground;
@@ -24,6 +28,12 @@ impl ChatView {
                 self.messages_list_state.splice(0..count, count);
             }
         }
+        if (muse_layout.list_top_inset - self.measured_list_top_inset).abs() > 0.5 {
+            self.measured_list_top_inset = muse_layout.list_top_inset;
+            if self.messages_list_state.item_count() > 0 {
+                self.messages_list_state.splice(0..1, 1);
+            }
+        }
         div()
             .flex_1()
             .relative()
@@ -32,6 +42,9 @@ impl ChatView {
                 v_flex()
                     .size_full()
                     .p_6()
+                    .when(muse_layout.list_top_inset > 0.0, |el| {
+                        el.pt(px(muse_layout.list_top_inset))
+                    })
                     .child(
                         v_flex()
                             .py_16()
@@ -46,6 +59,9 @@ impl ChatView {
                 v_flex()
                     .size_full()
                     .p_6()
+                    .when(muse_layout.list_top_inset > 0.0, |el| {
+                        el.pt(px(muse_layout.list_top_inset))
+                    })
                     .child(
                         v_flex()
                             .py_16()
@@ -69,10 +85,13 @@ impl ChatView {
                     )
                     .into_any_element()
             } else {
+                let top_inset = muse_layout.list_top_inset;
+                let measured_w = f32::from(self.messages_list_state.viewport_bounds().size.width);
+                let list_width = if measured_w > 0.0 { measured_w } else { pane_width };
                 list(
                     self.messages_list_state.clone(),
-                    cx.processor(|this, index: usize, window, cx| {
-                        Self::render_message_row(this, index, window, cx)
+                    cx.processor(move |this, index: usize, window, cx| {
+                        Self::render_message_row(this, index, window, cx, top_inset, list_width)
                     }),
                 )
                 .size_full()
@@ -89,10 +108,23 @@ impl ChatView {
                     }),
             )
             // Floating day header, mirroring the web's sticky date pill.
-            .children(self.sticky_day_label().map(|label| {
+            .children(self.sticky_day_label(muse_layout.sticky_date_top).map(|label| {
+                let pane_bg = if cx.design_system().chat.pane_uses_page_bg {
+                    surface.page_background
+                } else {
+                    surface.conversation_background
+                };
+                let (pill_bg, pill_border) = crate::conversation::scroll::sticky_day_pill_colors(
+                    surface.is_tahoe(),
+                    pane_bg,
+                    surface.window_fill,
+                    theme.foreground,
+                    theme.muted,
+                    surface.card_stroke,
+                );
                 div()
                     .absolute()
-                    .top_2()
+                    .top(px(muse_layout.sticky_date_top))
                     .left_0()
                     .right_0()
                     .flex()
@@ -100,8 +132,8 @@ impl ChatView {
                     // The strip spans the width but only the pill should catch clicks.
                     .child(div().block_mouse_except_scroll().child(Self::day_pill(
                         label,
-                        theme.muted.opacity(0.4),
-                        rgba(0x00000000).into(),
+                        pill_bg,
+                        pill_border,
                         muted_text,
                     )))
                     .into_any_element()

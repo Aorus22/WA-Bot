@@ -49,6 +49,8 @@ pub struct ChatView {
     pub cached_filtered_chats: Vec<Chat>,
     /// Rows of the chat list: the filtered chats, grouped by community.
     pub cached_chat_entries: Vec<ChatListEntry>,
+    /// Number of visible floating bot buttons (drives bottom scroll spacer rows).
+    pub last_bot_fab_count: usize,
     /// Communities whose groups are folded away in the chat list.
     pub collapsed_communities: HashSet<String>,
     pub(crate) community: CommunityState,
@@ -97,6 +99,21 @@ pub struct ChatView {
     pub(crate) typing_left_at: Option<wabot_core::runtime::Instant>,
     /// Counts typing sessions so each one replays the pop-in animation.
     pub(crate) typing_session: u32,
+    /// Per-message word-by-word reveal progress for streaming AI answers.
+    pub(crate) ai_reveal: std::collections::HashMap<String, super::conversation::ai_bubble::StreamRevealState>,
+    /// True while a 50 ms streaming reveal tick is scheduled on this view.
+    pub(crate) ai_reveal_timer_active: bool,
+    /// Active approval card pagination, scroll handle, and 500 ms accidental-click guard.
+    pub(crate) approval_index: usize,
+    pub(crate) approval_guard_key: String,
+    pub(crate) approval_guard_since: Option<wabot_core::runtime::Instant>,
+    pub(crate) approval_guard_gen: u64,
+    pub(crate) approval_scroll: ScrollHandle,
+    /// Cached `muse_custom_identity` toggle state for the Muse info screen.
+    pub(crate) muse_custom_identity: bool,
+    pub(crate) muse_identity_saving: bool,
+    /// Last Muse header inset baked into row 0 so resizes across 420 px re-measure it.
+    pub(crate) measured_list_top_inset: f32,
 
     // Conversation sidebar width and its live resize drag (web parity)
     pub sidebar_width: f32,
@@ -309,6 +326,7 @@ impl ChatView {
 
             cached_filtered_chats: Vec::new(),
             cached_chat_entries: Vec::new(),
+            last_bot_fab_count: 0,
             collapsed_communities: wabot_settings::DesktopSettings::load()
                 .map(|settings| settings.collapsed_communities.into_iter().collect())
                 .unwrap_or_default(),
@@ -339,6 +357,16 @@ impl ChatView {
             typing_shown: None,
             typing_left_at: None,
             typing_session: 0,
+            ai_reveal: std::collections::HashMap::new(),
+            ai_reveal_timer_active: false,
+            approval_index: 0,
+            approval_guard_key: String::new(),
+            approval_guard_since: None,
+            approval_guard_gen: 0,
+            approval_scroll: ScrollHandle::new(),
+            muse_custom_identity: false,
+            muse_identity_saving: false,
+            measured_list_top_inset: 0.0,
 
             sidebar_width: SIDEBAR_DEFAULT_WIDTH,
             sidebar_resize_drag: None,
@@ -592,6 +620,7 @@ impl Render for ChatView {
                             || c.community_name.to_lowercase().contains(&query)
                             || c.id.to_lowercase().contains(&query)
                             || c.last_msg.to_lowercase().contains(&query)
+                            || (c.bot.as_deref() == Some("muse") && "muse".contains(&query))
                     }
                 })
                 .cloned()
@@ -631,18 +660,39 @@ impl Render for ChatView {
 
         // The backend re-resolved names (or the chat list changed): fetch again
         // what is on screen, since nothing else would.
-        let (reload_chats, reload_names, reload_messages) = if cx.has_global::<ChatStore>() {
+        let (reload_chats, reload_bots, reload_approvals, reload_names, reload_messages) = if cx.has_global::<ChatStore>() {
             let store = ChatStore::global_mut(cx);
             (
                 !self.is_loading_chats && std::mem::take(&mut store.chats_stale),
+                std::mem::take(&mut store.bots_stale),
+                std::mem::take(&mut store.approvals_stale),
                 std::mem::take(&mut store.names_changed),
                 selected_chat.is_some() && !self.is_loading_messages && std::mem::take(&mut store.messages_stale),
             )
         } else {
-            (false, false, false)
+            (false, false, false, false, false)
         };
         if reload_chats {
             self.load_chats(cx);
+        } else if reload_bots {
+            self.load_bots(cx);
+        }
+        if reload_approvals {
+            self.load_approvals(cx);
+        }
+        let fab_count = if cx.has_global::<ChatStore>() {
+            let bots = &ChatStore::global(cx).bots;
+            if self.chat_select_mode {
+                0
+            } else {
+                bots.iter().filter(|b| b.has_chat).count().min(2)
+            }
+        } else {
+            0
+        };
+        if fab_count != self.last_bot_fab_count {
+            self.last_bot_fab_count = fab_count;
+            self.rebuild_chat_entries();
         }
         // Pins changed elsewhere, or a message starred on another device.
         let (stale_pins, starred_version) = if cx.has_global::<ChatStore>() {

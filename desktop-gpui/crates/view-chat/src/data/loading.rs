@@ -34,6 +34,8 @@ impl ChatView {
 
     /// Fetch all chats from GET /api/chats and populate ChatStore
     pub fn load_chats(&mut self, cx: &mut Context<Self>) {
+        self.load_bots(cx);
+        self.load_approvals(cx);
         if self.is_loading_chats {
             return;
         }
@@ -78,6 +80,66 @@ impl ChatView {
                                 }
                                 Ok(Err(error)) => eprintln!("[chats] Load failed: {error}"),
                                 Err(error) => eprintln!("[chats] Task failed: {error}"),
+                            }
+                            cx.notify();
+                        });
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// Fetch floating bot shortcuts from GET /api/bots and populate ChatStore.
+    pub fn load_bots(&mut self, cx: &mut Context<Self>) {
+        let base_url = if cx.has_global::<AuthState>() {
+            AuthState::global(cx).base_url.clone()
+        } else {
+            "http://127.0.0.1:3000/api".to_string()
+        };
+        cx.spawn(move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let view_weak = this;
+            let cx_handle = cx.clone();
+            async move {
+                let client = HttpClient::new(&base_url);
+                let result = wabot_core::runtime::spawn(async move { client.get_bots().await }).await;
+                let _ = cx_handle.update(|cx: &mut App| {
+                    if let Some(view) = view_weak.upgrade() {
+                        view.update(cx, |_this, cx| {
+                            if let Ok(Ok(bots)) = result {
+                                if cx.has_global::<ChatStore>() {
+                                    ChatStore::global_mut(cx).set_bots(bots);
+                                }
+                            }
+                            cx.notify();
+                        });
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// Fetch pending Muse approvals from GET /api/approvals.
+    pub fn load_approvals(&mut self, cx: &mut Context<Self>) {
+        let base_url = if cx.has_global::<AuthState>() {
+            AuthState::global(cx).base_url.clone()
+        } else {
+            "http://127.0.0.1:3000/api".to_string()
+        };
+        cx.spawn(move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let view_weak = this;
+            let cx_handle = cx.clone();
+            async move {
+                let client = HttpClient::new(&base_url);
+                let result = wabot_core::runtime::spawn(async move { client.get_approvals().await }).await;
+                let _ = cx_handle.update(|cx: &mut App| {
+                    if let Some(view) = view_weak.upgrade() {
+                        view.update(cx, |_this, cx| {
+                            if let Ok(Ok(approvals)) = result {
+                                if cx.has_global::<ChatStore>() {
+                                    ChatStore::global_mut(cx).set_approvals(approvals);
+                                }
                             }
                             cx.notify();
                         });
@@ -220,6 +282,7 @@ impl ChatView {
     pub(crate) fn rebuild_message_cache(&mut self, chat_id: &str, msgs: &[Message]) {
         // First load, chat switch, or search jump: never play arrival animations.
         self.fresh_msgs.clear();
+        self.ai_reveal.clear();
         let mut lookup = std::collections::HashMap::new();
         for m in msgs {
             let sender = if m.from == "me" {

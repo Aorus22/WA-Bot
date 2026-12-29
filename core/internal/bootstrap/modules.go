@@ -26,6 +26,7 @@ import (
 	"wa-bot/internal/modules/history"
 	"wa-bot/internal/modules/media"
 	"wa-bot/internal/modules/settings"
+	settingsmodel "wa-bot/internal/modules/settings/model"
 	"wa-bot/internal/modules/status"
 	"wa-bot/internal/modules/system"
 	"wa-bot/internal/modules/webhook"
@@ -134,6 +135,13 @@ func initModules(
 	authMod := auth.NewModule(waClient, acctMgr, sessionSvc, hub)
 
 	systemMod := system.NewModule(waClient, dbs.MsgDB, storageRepo, automationMod.Repo != nil)
+	systemMod.Handler.SetBotAvatarResolver(chatMod.BotIdentity.BotAvatarPath)
+	chatMod.BotIdentity.SetAvatarInvalidator(systemMod.Handler.InvalidateAvatar)
+	settingsMod.Handler.SetOnChange(func(changed map[string]string) {
+		if _, ok := changed[settingsmodel.SettingMuseCustomIdentity]; ok {
+			chatMod.BotIdentity.BumpSettingEpoch()
+		}
+	})
 
 	// Bind initial account folder before WhatsApp connects.
 	if waClient.IsLoggedIn() {
@@ -154,11 +162,29 @@ func initModules(
 	ev.SetStatusStore(statusMod.Repo)
 	ev.SetHTTPServer(chatMod.Handler)
 	ev.SetSettingsRepo(settingsMod.Repo)
+	ev.SetBotIdentityService(chatMod.BotIdentity)
 	ev.SetLuaService(automationMod.Lua)
 	ev.SetAIClient(aiMod.AIClient)
 	ev.SetAccountEvents(acctMgr)
 	ev.SetHistorySyncService(historyMod.Sync)
 	ev.SetMediaRetryHub(historyMod.MediaRetries)
+	acctMgr.OnSwitch(func() {
+		ev.StopBotTyping()
+		ev.ResetMuseAccount()
+		chatMod.BotIdentity.BumpSettingEpoch()
+		go ev.RunAIRepair()
+	})
+	chatMod.Handler.SetOnOutgoingSaved(ev.ObserveOutgoing)
+	chatMod.Handler.SetOnChatOpened(ev.OnChatOpened)
+	chatMod.Handler.SetApprovalHandlers(
+		ev.MuseApprovalManager().List,
+		ev.MuseApprovalManager().Decide,
+	)
+	mediaRT.OnShutdown(ev.ShutdownBotTyping)
+	mediaRT.OnShutdown(ev.ShutdownMuseStatus)
+	if waClient.IsLoggedIn() {
+		go ev.RunAIRepair()
+	}
 
 	return &Modules{
 		Settings:     settingsMod,

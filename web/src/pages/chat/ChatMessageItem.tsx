@@ -9,6 +9,7 @@ import { LazyMedia } from "@/components/LazyMedia"
 import { isMarkdownContent } from "./renderMd"
 import { WAAudioPlayer } from "./WAAudioPlayer"
 import { PollBubble, LocationBubble, ContactBubble, ReactionChips, ForwardedLabel, LinkPreviewCard, ViewOnceStrip, StatusReplyQuote, AlbumBubble, InteractiveBubble } from "./MessageBubbles"
+import { AIResponseBubble } from "./AIResponseBubble"
 
 // Ensure only one sound sticker plays at a time across the chat list.
 let activeStickerAudioEl: HTMLAudioElement | null = null
@@ -87,11 +88,14 @@ export const ChatMessageItem = memo(({
 	const startY = useRef(0)
 	const threshold = 60
 	const mentionJids: string[] = message.extra?.mentions ?? []
+	const mentionNames: Record<string, string> = message.extra?.mentionNames ?? {}
 	const displayContent = (message.content || "").replace(/@(\d+)/g, (token: string, number: string) => {
 		const mentionedJid = mentionJids.find((jid) => jid.split("@")[0] === number)
 		if (!mentionedJid) return token
 		const participant = groupMembers?.find((member: any) => member.jid === mentionedJid || member.jid.split("@")[0] === number)
-		return participant ? `@${participant.name || participant.jid.split("@")[0]}` : token
+		if (participant) return `@${participant.name || participant.jid.split("@")[0]}`
+		const savedName = mentionNames[mentionedJid]
+		return savedName ? `@${savedName}` : token
 	})
 
 	const applySwipe = (x: number) => {
@@ -244,7 +248,7 @@ export const ChatMessageItem = memo(({
 					</div>
 				)}
 
-					<div className={cn("flex flex-col", isMe ? "items-end" : "items-start")}>
+					<div className={cn("flex flex-col min-w-0 max-w-full", isMe ? "items-end" : "items-start")}>
 						{showSenderInfo && (
 							<span className="text-[11px] font-bold mb-1 ml-1 text-primary/80">{message.senderName || message.from.split("@")[0]}</span>
 						)}
@@ -323,7 +327,7 @@ export const ChatMessageItem = memo(({
 							data-message-owner={isMe ? "outgoing" : "incoming"}
 							data-message-failed={isFailed || undefined}
 							className={cn(
-								"px-3.5 py-2 rounded-bubble text-[14.5px] relative transition-all duration-200 shadow-[var(--shape-shadow)]",
+								"max-w-full px-3.5 py-2 rounded-bubble text-[14.5px] relative transition-all duration-200 shadow-[var(--shape-shadow)]",
 								isRevoked && "opacity-75 ring-1 ring-destructive/30",
 								// As wide as the picture, so a caption wraps to it instead of widening the bubble.
 								isImage && isMedia && "w-[340px] max-w-full",
@@ -498,7 +502,15 @@ export const ChatMessageItem = memo(({
 									<span className="text-[11px] font-bold">Audio unavailable</span>
 								</div>
 							)}
-							{message.content && !["[Image]", "[Video]", "[Sticker]", "[Document]", "[Audio]", "[Voice Message]", "[GIF]", "[Lokasi]", "[Lokasi Langsung]", "[Kontak]", "[Sekali Lihat]", "[Album]", "[Interactive]"].includes(message.content) && !isDocument && !isAudio && !isPoll && !isLocation && !isContact && message.type !== "album" && message.type !== "interactive" && (
+								{message.extra?.ai && (
+									<AIResponseBubble
+										message={message}
+										ai={message.extra.ai}
+										getMediaUrl={getMediaUrl}
+										onImageClick={onImageClick}
+									/>
+								)}
+							{message.content && !message.extra?.ai && !["[Image]", "[Video]", "[Sticker]", "[Document]", "[Audio]", "[Voice Message]", "[GIF]", "[Lokasi]", "[Lokasi Langsung]", "[Kontak]", "[Sekali Lihat]", "[Album]", "[Interactive]"].includes(message.content) && !isDocument && !isAudio && !isPoll && !isLocation && !isContact && message.type !== "album" && message.type !== "interactive" && (
 								        <div className={cn("break-words [word-break:break-word] leading-relaxed relative z-10", !isMarkdownContent(displayContent) && "whitespace-pre-wrap")}>{renderFormattedContent(displayContent)}</div>
 							)}
 							<>

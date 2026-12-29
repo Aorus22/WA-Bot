@@ -41,7 +41,7 @@ impl ChatView {
     ) {
         let Some(item) = items.get(index) else { return };
         if item.media_url.is_empty() {
-            toast::error("Media belum selesai diunduh", cx);
+            toast::error("Media has not finished downloading", cx);
             return;
         }
         let url = resolve_media_url(&item.media_url, &Self::compose_base_url(cx));
@@ -259,7 +259,7 @@ impl ChatView {
                                     .filter(|n| !n.is_empty())
                                     .unwrap_or("image")
                                     .to_string();
-                                Self::save_file(url.clone(), name, "Gambar", cx);
+                                Self::save_file(url.clone(), name, "Image", cx);
                             }
                         }
                         cx.stop_propagation();

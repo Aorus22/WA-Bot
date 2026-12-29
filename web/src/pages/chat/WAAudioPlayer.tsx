@@ -144,7 +144,7 @@ export const WAAudioPlayer = ({
 		<div
 			className={cn(
 				"relative z-10 flex items-center gap-3 -mx-[14px] -mt-2 px-3.5 pt-3 pb-2",
-				"min-w-[240px] sm:min-w-[300px] max-w-full select-none",
+				"min-w-0 w-[240px] sm:w-[300px] max-w-[calc(100%+28px)] select-none",
 				className
 			)}
 		>

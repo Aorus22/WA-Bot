@@ -39,6 +39,7 @@ impl ChatView {
         poll: &PollMeta,
         primary_color: Hsla,
         bubble_text: Rgba,
+        card_max_w: f32,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let (counts, total) = PollHelper::compute_tallies(poll);
@@ -82,12 +83,15 @@ impl ChatView {
                         .py_1p5()
                         .child(
                             div()
+                                .flex_1()
+                                .min_w_0()
                                 .text_size(px(13.0))
                                 .when(voted, |d| d.font_weight(FontWeight::BOLD).text_color(primary_color))
                                 .child(format!("{} {}", if voted { "●" } else { "○" }, option.name)),
                         )
                         .child(
                             div()
+                                .flex_shrink_0()
                                 .text_size(px(11.0))
                                 .font_weight(FontWeight::BOLD)
                                 .opacity(0.6)
@@ -100,7 +104,7 @@ impl ChatView {
         });
 
         v_flex()
-            .w(px(CARD_WIDTH))
+            .w(px(CARD_WIDTH.min(card_max_w)))
             .max_w_full()
             .gap_2()
             .child(div().text_size(px(14.0)).font_weight(FontWeight::BOLD).child(poll.question.clone()))
@@ -122,6 +126,7 @@ impl ChatView {
         location: &LocationMeta,
         base_url: &str,
         primary_color: Hsla,
+        card_max_w: f32,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let live = location.live.unwrap_or(false);
@@ -135,7 +140,7 @@ impl ChatView {
         let maps_url = LocationHelper::google_maps_url(location.latitude, location.longitude);
 
         v_flex()
-            .w(px(CARD_WIDTH))
+            .w(px(CARD_WIDTH.min(card_max_w)))
             .max_w_full()
             .gap_2()
             .children(location.thumbnail_url.as_ref().map(|thumb| {
@@ -197,6 +202,7 @@ impl ChatView {
         msg_id: &str,
         contact: &ContactMeta,
         primary_color: Hsla,
+        card_max_w: f32,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let entries: Vec<(String, Option<String>)> = if contact.contacts.is_empty() {
@@ -210,7 +216,7 @@ impl ChatView {
         };
 
         v_flex()
-            .w(px(CARD_WIDTH))
+            .w(px(CARD_WIDTH.min(card_max_w)))
             .max_w_full()
             .gap_2()
             .children(entries.into_iter().enumerate().map(|(index, (name, phone))| {
@@ -275,6 +281,7 @@ impl ChatView {
         muted_text: Hsla,
         theme_muted: Hsla,
         chat_scale: u8,
+        max_w: f32,
     ) -> AnyElement {
         let text = reply.content.as_deref().map(str::trim).filter(|t| !t.is_empty());
         let label = match (text, reply.status_type.as_str()) {
@@ -291,6 +298,8 @@ impl ChatView {
             .filter(|url| !url.trim().is_empty())
             .map(|url| resolve_media_url(url, base_url));
         h_flex()
+            .min_w_0()
+            .max_w(px(max_w))
             .mb_1()
             .bg(theme_muted.opacity(0.35))
             .border_l_4()
@@ -338,6 +347,7 @@ impl ChatView {
         primary_color: Hsla,
         bubble_text: Rgba,
         chat_scale: u8,
+        card_max_w: f32,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let tone: Hsla = bubble_text.into();
@@ -355,7 +365,7 @@ impl ChatView {
             .map(|t| resolve_media_url(t, base_url));
         v_flex()
             .id(format!("link-preview-{msg_id}"))
-            .w(px(CARD_WIDTH))
+            .w(px(CARD_WIDTH.min(card_max_w)))
             .max_w_full()
             .rounded_lg()
             .overflow_hidden()
@@ -376,6 +386,8 @@ impl ChatView {
             }))
             .child(
                 v_flex()
+                    .w_full()
+                    .min_w_0()
                     .px_2p5()
                     .py_1p5()
                     .gap_0p5()
@@ -416,8 +428,12 @@ impl ChatView {
         base_url: &str,
         primary_color: Hsla,
         bubble_text: Rgba,
+        card_max_w: f32,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let card_w = CARD_WIDTH.min(card_max_w);
+        let half_w = ((card_w - 4.0) / 2.0).max(40.0);
+        let scale = card_w / CARD_WIDTH;
         let items = &album.items;
         let total = items.len();
         let display_count = total.min(4);
@@ -497,7 +513,8 @@ impl ChatView {
 
         let grid: AnyElement = if total == 0 {
             h_flex()
-                .w(px(CARD_WIDTH))
+                .w(px(card_w))
+                .max_w_full()
                 .py_3()
                 .px_2()
                 .rounded_lg()
@@ -516,41 +533,41 @@ impl ChatView {
                 )
                 .into_any_element()
         } else if display_count == 1 {
-            render_tile(0, CARD_WIDTH, 180.0, 0)
+            render_tile(0, card_w, 180.0 * scale, 0)
         } else if display_count == 2 {
             h_flex()
-                .w(px(CARD_WIDTH))
+                .w(px(card_w))
                 .gap_1()
-                .child(render_tile(0, 128.0, 150.0, 0))
-                .child(render_tile(1, 128.0, 150.0, 0))
+                .child(render_tile(0, half_w, 150.0 * scale, 0))
+                .child(render_tile(1, half_w, 150.0 * scale, 0))
                 .into_any_element()
         } else if display_count == 3 {
             v_flex()
-                .w(px(CARD_WIDTH))
+                .w(px(card_w))
                 .gap_1()
                 .child(
                     h_flex()
                         .gap_1()
-                        .child(render_tile(0, 128.0, 110.0, 0))
-                        .child(render_tile(1, 128.0, 110.0, 0)),
+                        .child(render_tile(0, half_w, 110.0 * scale, 0))
+                        .child(render_tile(1, half_w, 110.0 * scale, 0)),
                 )
-                .child(render_tile(2, CARD_WIDTH, 110.0, 0))
+                .child(render_tile(2, card_w, 110.0 * scale, 0))
                 .into_any_element()
         } else {
             v_flex()
-                .w(px(CARD_WIDTH))
+                .w(px(card_w))
                 .gap_1()
                 .child(
                     h_flex()
                         .gap_1()
-                        .child(render_tile(0, 128.0, 110.0, 0))
-                        .child(render_tile(1, 128.0, 110.0, 0)),
+                        .child(render_tile(0, half_w, 110.0 * scale, 0))
+                        .child(render_tile(1, half_w, 110.0 * scale, 0)),
                 )
                 .child(
                     h_flex()
                         .gap_1()
-                        .child(render_tile(2, 128.0, 110.0, 0))
-                        .child(render_tile(3, 128.0, 110.0, extra_count)),
+                        .child(render_tile(2, half_w, 110.0 * scale, 0))
+                        .child(render_tile(3, half_w, 110.0 * scale, extra_count)),
                 )
                 .into_any_element()
         };
@@ -559,7 +576,7 @@ impl ChatView {
         let has_caption = !clean_caption.is_empty() && clean_caption != "[Album]";
 
         v_flex()
-            .w(px(CARD_WIDTH))
+            .w(px(card_w))
             .max_w_full()
             .gap_1p5()
             .child(grid)
@@ -618,9 +635,11 @@ impl ChatView {
             .border_color(Hsla::from(bubble_text).opacity(0.15))
             .bg(primary_color.opacity(0.10))
             .hover(move |s| s.bg(primary_color.opacity(0.20)))
-            .child(svg().data(icon).size(px(13.0)).text_color(primary_color))
+            .child(svg().data(icon).size(px(13.0)).flex_shrink_0().text_color(primary_color))
             .child(
                 div()
+                    .min_w_0()
+                    .truncate()
                     .text_size(px(12.0))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(primary_color)
@@ -636,7 +655,7 @@ impl ChatView {
                     "cta_copy" => {
                         if let Some(ref code) = btn_clone.copy_code {
                             cx.write_to_clipboard(ClipboardItem::new_string(code.clone()));
-                            toast::success("Disalin ke clipboard", cx);
+                            toast::success("Copied to clipboard", cx);
                         }
                     }
                     "single_select" => {
@@ -675,6 +694,7 @@ impl ChatView {
         base_url: &str,
         primary_color: Hsla,
         bubble_text: Rgba,
+        card_max_w: f32,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let header_media = interactive
@@ -686,9 +706,11 @@ impl ChatView {
         let footer = interactive.footer.as_deref().map(str::trim).filter(|s| !s.is_empty());
 
         let is_carousel = interactive.kind == "carousel" && !interactive.cards.is_empty();
+        let card_w = (if is_carousel { 340.0 } else { CARD_WIDTH }).min(card_max_w);
+        let carousel_item_w = 200.0_f32.min((card_w - 8.0).max(120.0));
 
         v_flex()
-            .w(px(if is_carousel { 340.0 } else { CARD_WIDTH }))
+            .w(px(card_w))
             .max_w_full()
             .gap_1p5()
             .children(header_media.map(|url| {
@@ -759,7 +781,7 @@ impl ChatView {
                     });
 
                     v_flex()
-                        .w(px(200.0))
+                        .w(px(carousel_item_w))
                         .flex_shrink_0()
                         .rounded_xl()
                         .overflow_hidden()
@@ -803,6 +825,7 @@ impl ChatView {
                     h_flex()
                         .id(format!("int-carousel-{msg_id}"))
                         .w_full()
+                        .min_w_0()
                         .gap_2()
                         .pt_1()
                         .overflow_x_scroll()

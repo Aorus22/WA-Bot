@@ -6,6 +6,7 @@ import (
 
 	waTypes "go.mau.fi/whatsmeow/types"
 
+	chatmodel "wa-bot/internal/modules/chat/model"
 	chatrepo "wa-bot/internal/modules/chat/repository"
 	groupmodel "wa-bot/internal/modules/group/model"
 	grouprepo "wa-bot/internal/modules/group/repository"
@@ -21,6 +22,7 @@ type NameService struct {
 	msgRepo      *chatrepo.MessageStore
 	groupRepo    *grouprepo.Store
 	settingsRepo settingsrepo.Repository
+	botIdentity  *BotIdentityService
 }
 
 func NewNameService(
@@ -37,15 +39,23 @@ func NewNameService(
 	}
 }
 
+// SetBotIdentityService configures dynamic Muse identity & setting resolution.
+func (s *NameService) SetBotIdentityService(svc *BotIdentityService) {
+	s.botIdentity = svc
+}
+
 // NameResolver turns a JID into the name to display under the current mode.
 // Create one per request: in bulk mode it preloads contacts and LID mappings once.
 type NameResolver struct {
-	svc      *NameService
-	mode     string
-	own      map[string]bool
-	cache    map[string]string
-	contacts map[waTypes.JID]waTypes.ContactInfo
-	lids     map[string]string
+	svc             *NameService
+	mode            string
+	museCustom      bool
+	museIdentity    *chatrepo.BotIdentity
+	museIdentityVer int64
+	own             map[string]bool
+	cache           map[string]string
+	contacts        map[waTypes.JID]waTypes.ContactInfo
+	lids            map[string]string
 }
 
 func (s *NameService) NewResolver() *NameResolver {
@@ -57,6 +67,17 @@ func (s *NameService) Resolver(bulk bool) *NameResolver {
 	if s.settingsRepo != nil {
 		if value, err := s.settingsRepo.Get(context.Background(), settingsmodel.SettingContactNameMode); err == nil && value == settingsmodel.NameModeSaved {
 			mode = settingsmodel.NameModeSaved
+		}
+	}
+	museCustom := false
+	var museIdentity *chatrepo.BotIdentity
+	var museVer int64 = 1
+	if s.botIdentity != nil {
+		museCustom = s.botIdentity.MuseCustomEnabled(context.Background())
+		museIdentity, museVer = s.botIdentity.LoadMuseIdentity()
+	} else if s.settingsRepo != nil {
+		if value, err := s.settingsRepo.Get(context.Background(), settingsmodel.SettingMuseCustomIdentity); err == nil && value == "true" {
+			museCustom = true
 		}
 	}
 	own := make(map[string]bool)
@@ -76,18 +97,32 @@ func (s *NameService) Resolver(bulk bool) *NameResolver {
 		}
 	}
 	return &NameResolver{
-		svc:      s,
-		mode:     mode,
-		own:      own,
-		cache:    make(map[string]string),
-		contacts: contacts,
-		lids:     lids,
+		svc:             s,
+		mode:            mode,
+		museCustom:      museCustom,
+		museIdentity:    museIdentity,
+		museIdentityVer: museVer,
+		own:             own,
+		cache:           make(map[string]string),
+		contacts:        contacts,
+		lids:            lids,
 	}
 }
 
 // Resolve returns the display name for jid. stored is used when nothing better is known.
 func (r *NameResolver) Resolve(jid, stored string) string {
 	stored = strings.TrimSpace(stored)
+	if botName := chatmodel.BotDisplayName(jid); botName != "" {
+		saved := r.savedContactName(jid)
+		if chatmodel.BotKind(jid) == chatmodel.BotMuse {
+			name, _, _ := resolveMuseFromIdentity(r.museIdentity, r.museCustom, saved, r.museIdentityVer)
+			return name
+		}
+		if saved != "" {
+			return saved
+		}
+		return botName
+	}
 	if !strings.HasSuffix(jid, "@s.whatsapp.net") && !strings.HasSuffix(jid, "@lid") {
 		return stored
 	}
@@ -101,6 +136,29 @@ func (r *NameResolver) Resolve(jid, stored string) string {
 	name := r.compute(jid, stored)
 	r.cache[key] = name
 	return name
+}
+
+// savedContactName returns only a user-saved address-book name (FullName/FirstName),
+// ignoring push names and business names.
+func (r *NameResolver) savedContactName(candidate string) string {
+	parsed, err := waTypes.ParseJID(candidate)
+	if err != nil {
+		return ""
+	}
+	var info waTypes.ContactInfo
+	var ok bool
+	if r.contacts != nil {
+		info, ok = r.contacts[parsed]
+	} else if r.svc != nil && r.svc.client != nil && r.svc.client.CoreClient() != nil && r.svc.client.CoreClient().Store != nil && r.svc.client.CoreClient().Store.Contacts != nil {
+		if fetched, err := r.svc.client.CoreClient().Store.Contacts.GetContact(context.Background(), parsed); err == nil && fetched.Found {
+			info = fetched
+			ok = true
+		}
+	}
+	if !ok || !info.Found {
+		return ""
+	}
+	return firstNonEmpty(info.FullName, info.FirstName)
 }
 
 func (r *NameResolver) compute(jid, stored string) string {
@@ -181,10 +239,14 @@ func (s *NameService) ApplyChatNames(chats []chatrepo.Chat) {
 }
 
 func (r *NameResolver) ApplyChatNames(chats []chatrepo.Chat) {
+	_, museAvatar, _ := resolveMuseFromIdentity(r.museIdentity, r.museCustom, "", r.museIdentityVer)
 	for i := range chats {
 		if !chats[i].IsGroup {
 			if name := r.Resolve(chats[i].ID, chats[i].Name); name != "" {
 				chats[i].Name = name
+			}
+			if chats[i].Bot == chatmodel.BotMuse {
+				chats[i].Avatar = museAvatar
 			}
 		}
 	}

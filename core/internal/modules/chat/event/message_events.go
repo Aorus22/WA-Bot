@@ -22,6 +22,7 @@ import (
 
 	chatmodel "wa-bot/internal/modules/chat/model"
 	chatrepo "wa-bot/internal/modules/chat/repository"
+	chatsvc "wa-bot/internal/modules/chat/service"
 )
 
 // applyEdit stores an edit (keeping the replaced text in the history) and tells
@@ -54,6 +55,9 @@ func (h *WhatsAppEventHandler) applyEdit(chatID, targetID, newContent string, ed
 // runs before the duplicate check on purpose: these events refer to a message
 // that is already stored, so they must never be dropped as duplicates.
 func (h *WhatsAppEventHandler) handleProtocolChange(evt *events.Message) bool {
+	if isAIMetadataOperation(evt.Message) {
+		return true
+	}
 	chatID := evt.Info.Chat.String()
 	if chatID == "status@broadcast" {
 		return false
@@ -94,6 +98,9 @@ func (h *WhatsAppEventHandler) handleProtocolChange(evt *events.Message) bool {
 			}
 			return true
 		} else if isEdit(pm) {
+			if extraction := chatsvc.ExtractRichResponse(evt.Message); extraction != nil {
+				return h.handleRichResponse(evt, extraction)
+			}
 			h.applyEdit(eventChatID, pm.GetKey().GetID(), editedText(pm.GetEditedMessage()), pm.GetTimestampMS())
 			return true
 		} else if pm.GetType() == waProto.ProtocolMessage_EPHEMERAL_SETTING {
@@ -128,8 +135,22 @@ func (h *WhatsAppEventHandler) handleProtocolChange(evt *events.Message) bool {
 }
 
 func (h *WhatsAppEventHandler) handleMessage(evt *events.Message) {
+	if isAIMetadataOperation(evt.Message) {
+		return
+	}
 	if h.handleProtocolChange(evt) {
 		return
+	}
+
+	// Direct or wrapped AI rich responses (including BotForwardedMessage) are
+	// handled before the duplicate check so out-of-order stream updates merge cleanly.
+	if extraction := chatsvc.ExtractRichResponse(evt.Message); extraction != nil {
+		h.handleRichResponse(evt, extraction)
+		return
+	}
+	if unwrapped := chatsvc.UnwrapBotMessage(evt.Message); unwrapped != evt.Message {
+		evt.Message = unwrapped
+		evt.IsBotForwarded = true
 	}
 
 	// Linked-device echoes may follow messages already persisted by the send
@@ -180,8 +201,8 @@ func (h *WhatsAppEventHandler) handleMessage(evt *events.Message) {
 		}
 	}
 
-	// Update sender info in background
-	if h.msgStore != nil && h.waClient != nil && !evt.Info.IsFromMe {
+	// Update sender info in background (never let a bot's push name overwrite Muse / Meta AI).
+	if h.msgStore != nil && h.waClient != nil && !evt.Info.IsFromMe && chatmodel.BotDisplayName(senderJID.String()) == "" {
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 			defer cancel()
@@ -239,7 +260,12 @@ func (h *WhatsAppEventHandler) handleMessage(evt *events.Message) {
 	// Determine what name to show in the Sidebar
 	displayChatName := ""
 	if !evt.Info.IsGroup {
-		if evt.Info.IsFromMe {
+		if botName := chatmodel.BotDisplayName(chatID); botName != "" {
+			displayChatName = h.botDisplayNameOrCustom(chatID, botName)
+			if !evt.Info.IsFromMe {
+				senderName = displayChatName
+			}
+		} else if evt.Info.IsFromMe {
 			peerJID := evt.Info.Chat.ToNonAD()
 			if h.msgStore != nil {
 				displayChatName, _ = h.msgStore.GetContactName(peerJID.String())
@@ -260,7 +286,7 @@ func (h *WhatsAppEventHandler) handleMessage(evt *events.Message) {
 	fmt.Printf("[MSG] Logged message: [%s] from=%s name=%s\n", chatID, senderJID.String(), senderName)
 
 	// 2. Update group name/avatar in background if it's a group
-	if evt.Info.IsGroup {
+	if evt.Info.IsGroup && h.waClient != nil {
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 			defer cancel()
@@ -296,8 +322,13 @@ func (h *WhatsAppEventHandler) handleMessage(evt *events.Message) {
 		}()
 	}
 
+	// Never feed bot messages into automated responders (AI companion or Lua triggers).
+	if evt.Info.IsFromMe || isBotMessage(evt, senderJID) {
+		return
+	}
+
 	// Dispatch to AI companion (fire-and-forget)
-	if !evt.Info.IsFromMe && h.aiClient != nil && messageText != "" {
+	if h.aiClient != nil && messageText != "" {
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 			defer cancel()
@@ -306,19 +337,12 @@ func (h *WhatsAppEventHandler) handleMessage(evt *events.Message) {
 	}
 
 	// --- LOGIC BOT (RUN IN BACKGROUND WITH FILTERS) ---
-	if evt.Info.IsFromMe {
-		return
-	}
 	go func() {
 		defer func() {
 			if r := recover(); r != nil {
 				fmt.Printf("[PANIC] Panic in bot logic: %v\n", r)
 			}
 		}()
-
-		if senderJID.UserInt() == 13135550002 {
-			return
-		}
 
 		msgTime := evt.Info.Timestamp
 		now := time.Now()
@@ -704,7 +728,7 @@ func (h *WhatsAppEventHandler) showMessage(evt *events.Message, senderJID types.
 				return ""
 			}(),
 		}
-		if extra.Poll != nil || extra.Location != nil || extra.Contact != nil || extra.ViewOnce != nil || extra.GIF || extra.LinkPreview != nil || len(extra.Mentions) > 0 || extra.Disappearing != nil || extra.StatusReply != nil || extra.Thumbnail != "" || extra.StickerAudioURL != "" || extra.Album != nil || extra.Interactive != nil {
+		if extra.Poll != nil || extra.Location != nil || extra.Contact != nil || extra.ViewOnce != nil || extra.GIF || extra.LinkPreview != nil || len(extra.Mentions) > 0 || extra.Disappearing != nil || extra.StatusReply != nil || extra.Thumbnail != "" || extra.StickerAudioURL != "" || extra.Album != nil || extra.Interactive != nil || extra.AI != nil {
 			msg.Extra = &extra
 		}
 		// Keep the serialized original proto for lossless forwarding.
@@ -723,10 +747,16 @@ func (h *WhatsAppEventHandler) showMessage(evt *events.Message, senderJID types.
 			}
 		}
 
+		if !evt.Info.IsFromMe {
+			h.stopBotTypingFor(chatID, senderJID.String())
+		}
 		if h.httpServer != nil {
 			h.httpServer.SaveAndBroadcastMessage(msg)
 		} else {
 			h.msgStore.SaveMessage(msg)
+		}
+		if evt.Info.IsFromMe && h.msgStore.HasMessage(msg.ID) {
+			h.ObserveOutgoing(msg)
 		}
 		if !evt.Info.IsFromMe {
 			h.unarchiveOnIncoming(chatID)

@@ -36,7 +36,7 @@ fn write_image_to_clipboard(
         // clipboard-history app so other applications receive image/png.
         let _ = (format, cx);
         let rgba = image::load_from_memory(bytes)
-            .map_err(|error| format!("Gambar tidak bisa dibaca: {error}"))?
+            .map_err(|error| format!("Could not read image: {error}"))?
             .to_rgba8();
         let (width, height) = (rgba.width(), rgba.height());
         let rgba_bytes = rgba.into_raw();
@@ -82,23 +82,23 @@ impl ChatView {
                     Ok(Ok(bytes)) => match sniff_image_format(&bytes) {
                         Some(format) => match write_image_to_clipboard(format, &bytes, cx) {
                             Ok(()) => toast::success_at(
-                                "Gambar disalin ke clipboard",
+                                "Image copied to clipboard",
                                 Anchor::BottomRight,
                                 cx,
                             ),
                             Err(error) => toast::error_at(
-                                format!("Gagal menyalin gambar: {error}"),
+                                format!("Failed to copy image: {error}"),
                                 Anchor::BottomRight,
                                 cx,
                             ),
                         },
                         None => toast::error_at(
-                            "Format gambar tidak dikenali",
+                            "Unrecognized image format",
                             Anchor::BottomRight,
                             cx,
                         ),
                     },
-                    _ => toast::error_at("Gagal mengunduh gambar", Anchor::BottomRight, cx),
+                    _ => toast::error_at("Failed to download image", Anchor::BottomRight, cx),
                 });
             }
         })
@@ -137,7 +137,7 @@ impl ChatView {
                         let (url, name) = (menu.url.clone(), menu.file_name.clone());
                         move |this, _, _, cx| {
                             cx.stop_propagation();
-                            Self::save_file(url.clone(), name.clone(), "Gambar", cx);
+                            Self::save_file(url.clone(), name.clone(), "Image", cx);
                             this.image_menu = None;
                             cx.notify();
                         }

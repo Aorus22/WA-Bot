@@ -46,8 +46,12 @@ fn notify(
         ("desktop-entry", Value::from("wa-bot")),
         ("category", Value::from("im.received")),
         ("urgency", Value::from(1u8)),
-        ("sound-name", Value::from("message-new-instant")),
     ]);
+    if notice.silent {
+        hints.insert("suppress-sound", Value::from(true));
+    } else {
+        hints.insert("sound-name", Value::from("message-new-instant"));
+    }
     if avatar.is_some() {
         hints.insert("image-path", Value::from(icon));
     }

@@ -83,5 +83,6 @@ func SeedDefaultSettings(mod *settings.Module) error {
 		"call_tts_fish_audio_model":    os.Getenv("CALL_TTS_FISH_AUDIO_MODEL"),
 		"call_tts_fish_audio_voice_id": os.Getenv("CALL_TTS_FISH_AUDIO_VOICE_ID"),
 		"read_receipts":                "true",
+		"muse_custom_identity":         "false",
 	})
 }

@@ -25,24 +25,9 @@ func (h *WhatsAppEventHandler) handleChatPresence(evt *events.ChatPresence) {
 	if evt.Media == types.ChatPresenceMediaAudio {
 		media = "audio"
 	}
-	senderName := ""
-	if h.msgStore != nil {
-		chatID = h.msgStore.ResolveChatID(chatID)
-		sender = h.msgStore.ResolveChatID(sender)
-	}
-	// The app's own LID table can lag behind WhatsApp's; its store is authoritative.
-	chatID = h.lidToPhone(chatID)
-	sender = h.lidToPhone(sender)
-	if h.msgStore != nil && sender != "" {
-		senderName, _ = h.msgStore.GetContactName(sender)
-	}
-	h.httpServer.BroadcastMessage("chat_presence", map[string]interface{}{
-		"chatId":     chatID,
-		"sender":     sender,
-		"senderName": senderName,
-		"state":      state,
-		"media":      media,
-	})
+	chatID, sender, senderName := h.resolvePresenceIdentity(chatID, sender)
+	h.botTypingTracker().ObserveRealPresence(chatID, sender, state == "composing")
+	h.broadcastChatPresence(chatID, sender, senderName, state, media)
 }
 
 // handlePresence broadcasts availability updates for subscribed contacts.

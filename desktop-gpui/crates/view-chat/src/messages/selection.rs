@@ -68,7 +68,12 @@ impl ChatView {
         }
         let text = super::super::chat_actions::message_lines(&msgs);
         cx.write_to_clipboard(ClipboardItem::new_string(text.trim_end().to_string()));
-        toast::success("Pesan disalin ke clipboard", cx);
+        let message = if msgs.len() == 1 {
+            "Message copied to clipboard".to_string()
+        } else {
+            format!("{} messages copied to clipboard", msgs.len())
+        };
+        toast::success(message, cx);
         self.exit_select_mode(cx);
     }
 

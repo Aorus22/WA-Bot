@@ -126,6 +126,7 @@ mod tests {
                     is_super_admin: None,
                 },
             ],
+            mention_bots: Vec::new(),
             updated_at: 1700000000,
             is_community: false,
             is_announcement: false,

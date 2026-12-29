@@ -44,6 +44,13 @@ pub(crate) fn base_text_view_style(theme: &crate::Theme) -> gpui_base::TextViewS
     let table_head = gpui::StyleRefinement::default()
         .bg(theme.table_head)
         .text_color(theme.table_head_foreground);
+    let inline_code_accent = theme.inline_code_accent.unwrap_or(theme.primary);
+    let inline_code_style = gpui::StyleRefinement::default()
+        .border_1()
+        .border_color(inline_code_accent.opacity(0.20))
+        .rounded(gpui::px(4.))
+        .pl(gpui::px(4.))
+        .pr(gpui::px(4.));
 
     gpui_base::TextViewStyle::default()
         .with_foreground(theme.foreground)
@@ -56,9 +63,10 @@ pub(crate) fn base_text_view_style(theme: &crate::Theme) -> gpui_base::TextViewS
         .with_table(table)
         .with_table_head(table_head)
         .with_inline_code(gpui::HighlightStyle {
-            background_color: Some(theme.accent),
+            background_color: Some(inline_code_accent.opacity(0.10)),
             ..Default::default()
         })
+        .with_inline_code_style(inline_code_style)
         .with_dark(theme.is_dark())
 }
 
@@ -325,7 +333,19 @@ mod tests {
         assert_eq!(style.muted_foreground(), theme.muted_foreground);
         assert_eq!(style.link(), theme.link);
         assert_eq!(style.selection(), theme.selection);
-        assert_eq!(style.inline_code().background_color, Some(theme.accent));
+        assert_eq!(
+            style.inline_code().background_color,
+            Some(theme.primary.opacity(0.10))
+        );
+        assert_eq!(style.inline_code().color, None);
+        assert_eq!(
+            style.inline_code_style().border_color,
+            Some(theme.primary.opacity(0.20))
+        );
+        assert_eq!(
+            style.inline_code_style().corner_radii.top_left,
+            Some(gpui::px(4.).into())
+        );
         let radius = theme.semantic_tokens().radius.md;
         assert_eq!(style.table().corner_radii.top_left, Some(radius.into()));
         assert_eq!(style.table().corner_radii.top_right, Some(radius.into()));
@@ -440,11 +460,48 @@ mod tests {
             style.table_head().text.font_weight,
             Some(gpui::FontWeight::BOLD)
         );
-        assert_eq!(style.inline_code().background_color, Some(theme.accent));
+        assert_eq!(
+            style.inline_code().background_color,
+            Some(theme.primary.opacity(0.10))
+        );
         assert_eq!(
             style.inline_code().font_style,
             Some(gpui::FontStyle::Italic)
         );
+    }
+
+    #[test]
+    fn inline_code_uses_primary_tint_and_transparent_override_clears_box() {
+        for mode in [crate::ThemeMode::Light, crate::ThemeMode::Dark] {
+            let mut theme = Theme::default();
+            theme.mode = mode;
+            let accent: gpui::Hsla = gpui::rgb(0x7c3aed).into();
+            theme.inline_code_accent = Some(accent);
+
+            let style = super::base_text_view_style(&theme);
+            assert_eq!(style.inline_code().background_color, Some(accent.opacity(0.10)));
+            assert_eq!(style.inline_code().color, None);
+            assert_eq!(style.inline_code_style().border_color, Some(accent.opacity(0.20)));
+            assert_eq!(style.inline_code_style().padding.top, None);
+            assert_eq!(style.inline_code_style().padding.bottom, None);
+
+            let transparent = super::compat::resolve_component_style(
+                &theme,
+                super::TextViewStyle::default().inline_code(gpui::HighlightStyle {
+                    color: Some(accent),
+                    background_color: Some(gpui::transparent_black()),
+                    ..Default::default()
+                }),
+            );
+            assert_eq!(
+                transparent.inline_code().background_color,
+                Some(gpui::transparent_black())
+            );
+            assert_eq!(transparent.inline_code().color, Some(accent));
+            assert_eq!(transparent.inline_code_style().border_color, None);
+            assert_eq!(transparent.inline_code_style().border_widths.top, None);
+            assert_eq!(transparent.inline_code_style().padding.left, None);
+        }
     }
 
     #[test]

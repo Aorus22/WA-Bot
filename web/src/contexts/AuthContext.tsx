@@ -1,7 +1,7 @@
 import { createContext, useContext, useState, useEffect, useCallback, useRef, type ReactNode } from "react"
 import { useWebSocket, type WSMessage } from "@/hooks/use-websocket"
 import { emitWSMessage } from "@/lib/ws-bus"
-import { api, type Message } from "@/lib/api"
+import { api, type BotApproval, type Message } from "@/lib/api"
 import { useChatStore } from "@/stores/chatStore"
 
 interface ChatUpdate {
@@ -14,6 +14,7 @@ interface ChatUpdate {
 	senderName?: string
 	chatName?: string
 	chatAvatar?: string
+	bot?: string
 }
 
 interface AuthState {
@@ -38,6 +39,36 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 	const [chatUpdate, setChatUpdate] = useState<ChatUpdate | null>(null)
 	const [statusUpdate, setStatusUpdate] = useState<{ id: string; status: string } | null>(null)
 	const processedMsgIds = useRef<Set<string>>(new Set())
+	const notifiedApprovals = useRef<Set<string>>(new Set())
+
+	const maybeNotifyApproval = useCallback((approval: BotApproval) => {
+		if (!approval?.approvalId || approval.state !== "pending") return
+		if (notifiedApprovals.current.has(approval.approvalId)) return
+		notifiedApprovals.current.add(approval.approvalId)
+
+		if (typeof Notification === "undefined" || Notification.permission !== "granted") return
+		const state = useChatStore.getState()
+		const focused = typeof document !== "undefined" ? document.hasFocus() : false
+		if (focused && state.activeChatId === approval.chatId) return
+
+		const chat = state.chats.find((c) => c.id === approval.chatId)
+		const now = Date.now()
+		const isMuted =
+			chat?.muteMode === "forever" ||
+			(chat?.muteMode === "until" && chat.mutedUntil != null && chat.mutedUntil > now)
+		if (chat?.archived || isMuted) return
+
+		const title = chat?.name?.trim() || "Muse"
+		try {
+			new Notification(title, {
+				body: "Approval needed",
+				tag: `approval:${approval.approvalId}`,
+				silent: approval.attentionMode === "background",
+			})
+		} catch {
+			// Browser rejected Notification constructor (e.g., restricted context).
+		}
+	}, [])
 
 	const handleWSMessage = useCallback((message: WSMessage) => {
 		emitWSMessage(message)
@@ -85,6 +116,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 					fromMe: payload.from === "me",
 					senderName: payload.senderName,
 					chatName: payload.chatName,
+					bot: typeof payload.bot === "string" && payload.bot ? payload.bot : undefined,
 				})
 				break
 			}
@@ -154,6 +186,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 						msgId: "name-update-" + Date.now(),
 						chatName: message.payload.name,
 						chatAvatar: message.payload.avatar,
+						bot: typeof message.payload.bot === "string" && message.payload.bot ? message.payload.bot : undefined,
 					})
 				}
 				break
@@ -173,11 +206,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 				break
 			case "chat_update":
 				if (message.payload?.chatId) {
-					const { chatId, unread, lastMsg, disappearingSecs } = message.payload
+					const { chatId, unread, lastMsg, disappearingSecs, bot } = message.payload
 					useChatStore.getState().patchChat(chatId, {
 						...(typeof unread === "number" ? { unread } : {}),
 						...(typeof lastMsg === "string" ? { lastMsg } : {}),
 						...(typeof disappearingSecs === "number" ? { disappearingSecs } : {}),
+						...(typeof bot === "string" && bot ? { bot } : {}),
 					})
 				}
 				break
@@ -203,9 +237,31 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 				api.getChats()
 					.then((chats) => useChatStore.getState().setChats(chats || []))
 					.catch((error) => console.error("Failed to refresh chats:", error))
+				api.getBots()
+					.then((bots) => useChatStore.getState().setBots(bots || []))
+					.catch((error) => console.error("Failed to refresh bots:", error))
 				break
+			case "bots_changed":
+				api.getBots()
+					.then((bots) => useChatStore.getState().setBots(bots || []))
+					.catch((error) => console.error("Failed to refresh bots:", error))
+				api.getChats()
+					.then((chats) => useChatStore.getState().setChats(chats || []))
+					.catch((error) => console.error("Failed to refresh chats:", error))
+				break
+			case "bot_approval": {
+				const approval = message.payload?.approval as BotApproval | undefined
+				const removed = Boolean(message.payload?.removed)
+				if (approval?.approvalId) {
+					if (!removed) {
+						maybeNotifyApproval(approval)
+					}
+					useChatStore.getState().upsertApproval(approval, removed)
+				}
+				break
+			}
 		}
-	}, [])
+	}, [maybeNotifyApproval])
 
 	const { isConnected } = useWebSocket("user-1", handleWSMessage)
 
@@ -221,6 +277,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 	const logout = async () => {
 		try {
 			await api.logout()
+			notifiedApprovals.current.clear()
+			useChatStore.getState().setApprovals([])
 			setIsLoggedIn(false)
 			setQrCode(null)
 			setIsLogoutDialogOpen(false)
@@ -230,6 +288,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 	useEffect(() => {
 		checkLoginStatus()
 	}, [checkLoginStatus])
+
+	useEffect(() => {
+		if (!isLoggedIn || !isConnected) return
+		api.getApprovals()
+			.then((approvals) => {
+				for (const approval of approvals) {
+					maybeNotifyApproval(approval)
+				}
+				useChatStore.getState().setApprovals(approvals)
+			})
+			.catch(() => {})
+	}, [isLoggedIn, isConnected, maybeNotifyApproval])
 
 	return (
 		<AuthContext.Provider value={{

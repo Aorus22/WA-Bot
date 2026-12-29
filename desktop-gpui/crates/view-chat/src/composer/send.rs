@@ -23,8 +23,10 @@ impl ChatView {
             cx,
             &chat_id,
             "[Sticker]".to_string(),
+            "[Sticker]".to_string(),
             "sticker",
             Some(media_url.clone()),
+            Vec::new(),
         );
 
         cx.spawn(move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
@@ -57,7 +59,7 @@ impl ChatView {
                                         Ok(Err(error)) => error.to_string(),
                                         _ => "request interrupted".to_string(),
                                     };
-                                    toast::error(format!("Gagal mengirim stiker: {reason}"), cx);
+                                    toast::error(format!("Failed to send sticker: {reason}"), cx);
                                     this.finish_optimistic_attachment(cx, &chat_id, &temp_id, None);
                                 }
                             }
@@ -76,7 +78,7 @@ impl ChatView {
             return;
         };
         if self.editing_message.is_some() {
-            toast::info("Selesaikan edit pesan sebelum melampirkan file", cx);
+            toast::info("Finish editing before attaching a file", cx);
             return;
         }
         self.attach_panel = AttachPanel::None;
@@ -140,7 +142,7 @@ impl ChatView {
             return;
         }
         if self.editing_message.is_some() {
-            toast::info("Selesaikan edit pesan sebelum melampirkan file", cx);
+            toast::info("Finish editing before attaching a file", cx);
             return;
         }
         if self.read_only_chat(cx).is_some() {
@@ -155,7 +157,7 @@ impl ChatView {
             .cloned()
             .collect();
         if dropped_files.is_empty() {
-            toast::error("Tidak ada file yang bisa dilampirkan", cx);
+            toast::error("No files can be attached", cx);
             return;
         }
 
@@ -189,6 +191,7 @@ impl ChatView {
         cx.notify();
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn send_attachment_path(
         &mut self,
         chat_id: String,
@@ -196,7 +199,9 @@ impl ChatView {
         kind: MediaKind,
         media_type: String,
         mime_type: Option<String>,
-        caption: String,
+        caption_display: String,
+        caption_wire: String,
+        mentions: Vec<String>,
         cx: &mut Context<Self>,
     ) {
         let file_name = path
@@ -218,14 +223,16 @@ impl ChatView {
                                 file_name,
                                 media_type,
                                 bytes,
-                                caption,
+                                caption_display,
+                                caption_wire,
+                                mentions,
                                 mime_type,
                                 kind,
                                 cx,
                             ),
                             _ => {
                                 this.is_sending_attachment = false;
-                                toast::error("Gagal membaca file", cx);
+                                toast::error("Failed to read file", cx);
                                 cx.notify();
                             }
                         });
@@ -246,21 +253,37 @@ impl ChatView {
         file_name: String,
         media_type: String,
         bytes: Vec<u8>,
-        caption: String,
+        caption_display: String,
+        caption_wire: String,
+        mentions: Vec<String>,
         mime_type: Option<String>,
         kind: MediaKind,
         cx: &mut Context<Self>,
     ) {
         let base_url = Self::compose_base_url(cx);
         self.is_sending_attachment = true;
-        let content = if caption.is_empty() {
-            kind.optimistic_content(&file_name, &media_type)
+        let (content_display, content_wire) = if caption_wire.is_empty() {
+            let fallback = kind.optimistic_content(&file_name, &media_type);
+            (fallback.clone(), fallback)
         } else {
-            caption.clone()
+            let display = if caption_display.is_empty() {
+                caption_wire.clone()
+            } else {
+                caption_display
+            };
+            (display, caption_wire.clone())
         };
         let msg_type = kind.optimistic_type(&media_type).to_string();
         let local_preview = if msg_type == "image" { write_local_preview(&file_name, &bytes) } else { None };
-        let temp_id = self.push_optimistic_attachment(cx, &chat_id, content, &msg_type, local_preview);
+        let temp_id = self.push_optimistic_attachment(
+            cx,
+            &chat_id,
+            content_display,
+            content_wire,
+            &msg_type,
+            local_preview,
+            mentions.clone(),
+        );
         if temp_id.is_empty() {
             self.is_sending_attachment = false;
             return;
@@ -285,7 +308,8 @@ impl ChatView {
                                 bytes,
                                 file_for_send,
                             )
-                            .caption(caption);
+                            .caption(caption_wire)
+                            .mentions(mentions);
                             if let Some(mime) = mime_type {
                                 builder = builder.mime_type(mime);
                             }
@@ -309,7 +333,7 @@ impl ChatView {
                                 }
                                 _ => {
                                     this.finish_optimistic_attachment(cx, &chat_id, &temp_id, None);
-                                    toast::error("Gagal mengirim lampiran", cx);
+                                    toast::error("Failed to send attachment", cx);
                                 }
                             }
                             cx.notify();
@@ -323,13 +347,16 @@ impl ChatView {
     }
 
     /// Insert the local pending bubble for an outgoing attachment.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn push_optimistic_attachment(
         &mut self,
         cx: &mut Context<Self>,
         chat_id: &str,
-        content: String,
+        content_display: String,
+        content_wire: String,
         msg_type: &str,
         media_url: Option<String>,
+        mentions: Vec<String>,
     ) -> String {
         let now = wabot_core::runtime::SystemTime::now()
             .duration_since(wabot_core::runtime::UNIX_EPOCH)
@@ -338,12 +365,16 @@ impl ChatView {
         // whole seconds so a same-second reply never sorts ahead of the send.
         let now_ms = (now.as_secs() as i64) * 1000;
         let temp_id = format!("temp-{}-{}", msg_type, now.as_nanos());
+        let extra = (!mentions.is_empty()).then(|| wabot_backend_client::dto::MessageExtra {
+            mentions,
+            ..Default::default()
+        });
         let msg = Message {
             id: temp_id.clone(),
             chat_id: chat_id.to_string(),
             from: "me".to_string(),
             to: chat_id.to_string(),
-            content: content.clone(),
+            content: content_wire,
             timestamp: now_ms,
             status: "pending".to_string(),
             message_type: msg_type.to_string(),
@@ -354,7 +385,7 @@ impl ChatView {
             reply_to_id: self.reply_to.as_ref().map(|r| r.id.clone()),
             forwarded: None,
             reactions: None,
-            extra: None,
+            extra,
             ..Default::default()
         };
 
@@ -362,7 +393,7 @@ impl ChatView {
             let store = ChatStore::global_mut(cx);
             store.upsert_message(chat_id, msg.clone());
             if let Some(c) = store.chats.iter_mut().find(|c| c.id == chat_id) {
-                c.last_msg = content.clone();
+                c.last_msg = content_display.clone();
                 c.last_time = now_ms;
                 c.last_message_id = temp_id.clone();
                 c.last_message_status = "pending".to_string();
@@ -374,7 +405,7 @@ impl ChatView {
         self.cached_render_messages.push(RenderMessage {
             msg,
             is_from_me: true,
-            content,
+            content: content_display,
             time_str: Self::format_chat_time(now_ms),
             ticks: MessageTicks::Sent,
             quoted: None,
@@ -479,9 +510,9 @@ impl ChatView {
                                 Ok(Ok(_)) => {
                                     this.poll_draft.reset();
                                     this.close_compose_dialog(cx);
-                                    toast::success("Poll terkirim", cx);
+                                    toast::success("Poll sent", cx);
                                 }
-                                _ => toast::error("Gagal mengirim poll", cx),
+                                _ => toast::error("Failed to send poll", cx),
                             }
                             cx.notify();
                         });
@@ -528,9 +559,9 @@ impl ChatView {
                                 Ok(Ok(_)) => {
                                     this.location_draft.reset();
                                     this.close_compose_dialog(cx);
-                                    toast::success("Lokasi terkirim", cx);
+                                    toast::success("Location shared", cx);
                                 }
-                                _ => toast::error("Gagal mengirim lokasi", cx),
+                                _ => toast::error("Failed to share location", cx),
                             }
                             cx.notify();
                         });
@@ -573,9 +604,9 @@ impl ChatView {
                                 Ok(Ok(_)) => {
                                     this.contact_draft.reset();
                                     this.close_compose_dialog(cx);
-                                    toast::success("Kontak terkirim", cx);
+                                    toast::success("Contact shared", cx);
                                 }
-                                _ => toast::error("Gagal mengirim kontak", cx),
+                                _ => toast::error("Failed to share contact", cx),
                             }
                             cx.notify();
                         });
@@ -611,7 +642,7 @@ impl ChatView {
                     .unwrap_or(false);
                 if !ok {
                     let _ = cx_handle.update(|cx: &mut App| {
-                        toast::error("Gagal mengirim balasan cepat", cx);
+                        toast::error("Failed to send quick reply", cx);
                     });
                 }
             }
@@ -623,7 +654,9 @@ impl ChatView {
         &mut self,
         chat_id: String,
         attachments: Vec<PendingAttachment>,
-        caption: String,
+        caption_display: String,
+        caption_wire: String,
+        mentions: Vec<String>,
         cx: &mut Context<Self>,
     ) {
         if self.is_sending_attachment {
@@ -631,12 +664,25 @@ impl ChatView {
         }
         self.is_sending_attachment = true;
         let base_url = Self::compose_base_url(cx);
-        let opt_content = if caption.is_empty() {
-            "[Album]".to_string()
+        let (opt_display, opt_wire) = if caption_wire.is_empty() {
+            ("[Album]".to_string(), "[Album]".to_string())
         } else {
-            caption.clone()
+            let display = if caption_display.is_empty() {
+                caption_wire.clone()
+            } else {
+                caption_display
+            };
+            (display, caption_wire.clone())
         };
-        let temp_id = self.push_optimistic_attachment(cx, &chat_id, opt_content, "album", None);
+        let temp_id = self.push_optimistic_attachment(
+            cx,
+            &chat_id,
+            opt_display,
+            opt_wire,
+            "album",
+            None,
+            mentions.clone(),
+        );
 
         cx.spawn(move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let cx_handle = cx.clone();
@@ -661,10 +707,10 @@ impl ChatView {
                     Ok(Ok(files)) if files.len() >= 2 => {
                         let client = HttpClient::new(&base_url);
                         let target = chat_id.clone();
-                        let cap = caption.clone();
+                        let cap = caption_wire.clone();
                         wabot_core::runtime::spawn(async move {
                                 let cap_opt = (!cap.is_empty()).then_some(cap.as_str());
-                                client.send_album(&target, files, cap_opt).await
+                                client.send_album(&target, files, cap_opt, &mentions).await
                             })
                             .await
                             .ok()
@@ -682,7 +728,7 @@ impl ChatView {
                                 }
                                 _ => {
                                     this.finish_optimistic_attachment(cx, &chat_id, &temp_id, None);
-                                    toast::error("Gagal mengirim album", cx);
+                                    toast::error("Failed to send album", cx);
                                 }
                             }
                             cx.notify();
@@ -703,7 +749,7 @@ impl ChatView {
                     files: true,
                     directories: false,
                     multiple: false,
-                    prompt: Some("Pilih gambar atau video kartu carousel".into()),
+                    prompt: Some("Choose an image or video for the carousel card".into()),
                 };
                 let receiver = cx_handle.update(|cx: &mut App| cx.prompt_for_paths(options));
                 let picked = match receiver.await {
@@ -737,7 +783,7 @@ impl ChatView {
         let draft = self.interactive_draft.clone();
         let body = draft.body.trim().to_string();
         if body.is_empty() {
-            toast::error("Pesan utama tidak boleh kosong", cx);
+            toast::error("Message body is required", cx);
             return;
         }
         let footer = draft.footer.trim().to_string();
@@ -770,7 +816,7 @@ impl ChatView {
                         .map(|(i, t)| serde_json::json!({ "id": format!("btn_{}", i + 1), "text": t.trim() }))
                         .collect();
                     if btns.is_empty() || btns.len() > 10 {
-                        toast::error("Isi 1 sampai 10 tombol Quick Reply", cx);
+                        toast::error("Add 1 to 10 quick reply buttons", cx);
                         return;
                     }
                     PendingInteractive::Buttons(btns)
@@ -782,7 +828,7 @@ impl ChatView {
                         .filter(|b| !b.display_text.trim().is_empty() && !b.value.trim().is_empty())
                         .collect();
                     if valid.is_empty() || valid.len() > 3 {
-                        toast::error("Isi 1 sampai 3 tombol CTA", cx);
+                        toast::error("Add 1 to 3 CTA buttons", cx);
                         return;
                     }
                     if valid.len() == 1 {
@@ -828,7 +874,7 @@ impl ChatView {
                     }))
                     .collect();
                 if rows.is_empty() || rows.len() > 10 {
-                    toast::error("Isi 1 sampai 10 baris menu", cx);
+                    toast::error("Add 1 to 10 list rows", cx);
                     return;
                 }
                 let btn_text = if draft.list_button_text.trim().is_empty() {
@@ -886,7 +932,7 @@ impl ChatView {
                     })
                     .collect();
                 if cards.len() < 2 || cards.len() > 10 {
-                    toast::error("Carousel butuh 2 sampai 10 kartu dengan Media URL atau file lokal", cx);
+                    toast::error("Carousel requires 2 to 10 cards with a media URL or local file", cx);
                     return;
                 }
                 PendingInteractive::Carousel(cards)
@@ -922,7 +968,7 @@ impl ChatView {
                                 for card in pending_cards {
                                     let (media_url, media_type) = if let Some(path) = card.local_path {
                                         let bytes = std::fs::read(&path)
-                                            .map_err(|e| format!("Gagal membaca file: {e}"))?;
+                                            .map_err(|e| format!("Failed to read file: {e}"))?;
                                         let file_name = path
                                             .file_name()
                                             .and_then(|n| n.to_str())
@@ -965,9 +1011,9 @@ impl ChatView {
                                 Ok(Ok(_)) => {
                                     this.interactive_draft.reset();
                                     this.close_compose_dialog(cx);
-                                    toast::success("Pesan interaktif terkirim", cx);
+                                    toast::success("Interactive message sent", cx);
                                 }
-                                _ => toast::error("Gagal mengirim pesan interaktif", cx),
+                                _ => toast::error("Failed to send interactive message", cx),
                             }
                             cx.notify();
                         });
@@ -977,6 +1023,17 @@ impl ChatView {
         })
         .detach();
         cx.notify();
+    }
+
+    pub(super) fn resolve_compose_mentions(&self, text: &str, cx: &App) -> (String, Vec<String>) {
+        if text.is_empty() {
+            return (String::new(), Vec::new());
+        }
+        let selected_mentions = self.compose_textarea.as_ref().and_then(|area| {
+            let tokens = area.read(cx).tokens();
+            (!tokens.is_empty()).then(|| encode_selected_mentions(&self.compose_text, tokens))
+        });
+        selected_mentions.unwrap_or_else(|| prepare_mention_text(text, self.group_info.as_ref()))
     }
 
     /// Send current message in compose bar (supports regular send, reply, and edit)
@@ -1056,10 +1113,10 @@ impl ChatView {
                                 this.is_sending = false;
                                 match res {
                                     Ok(Ok(_)) => {
-                                        toast::success("Pesan berhasil diedit", cx);
+                                        toast::success("Message edited", cx);
                                     }
                                     _ => {
-                                        toast::error("Gagal mengedit pesan", cx);
+                                        toast::error("Failed to edit message", cx);
                                     }
                                 }
                                 cx.notify();

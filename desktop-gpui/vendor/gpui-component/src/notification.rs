@@ -22,7 +22,7 @@ use gpui_base::{
 use crate::{
     ActiveTheme as _, Edges, Icon, IconName, Sizable as _, StyledExt, TITLE_BAR_HEIGHT,
     animation::cubic_bezier,
-    button::{Button, ButtonVariants as _},
+    button::Button,
     styled::toast_shadow,
     v_flex,
 };
@@ -44,12 +44,16 @@ pub enum NotificationType {
 }
 
 impl NotificationType {
-    fn icon(&self, cx: &App) -> Icon {
+    fn icon(&self, toast_style: Option<&crate::theme::ToastStyle>, cx: &App) -> Icon {
         match self {
-            Self::Info => Icon::new(IconName::Info).text_color(cx.theme().info),
-            Self::Success => Icon::new(IconName::CircleCheck).text_color(cx.theme().success),
-            Self::Warning => Icon::new(IconName::TriangleAlert).text_color(cx.theme().warning),
-            Self::Error => Icon::new(IconName::CircleX).text_color(cx.theme().danger),
+            Self::Info => Icon::new(IconName::Info)
+                .text_color(toast_style.map(|s| s.info).unwrap_or(cx.theme().info)),
+            Self::Success => Icon::new(IconName::CircleCheck)
+                .text_color(toast_style.map(|s| s.success).unwrap_or(cx.theme().success)),
+            Self::Warning => Icon::new(IconName::TriangleAlert)
+                .text_color(toast_style.map(|s| s.warning).unwrap_or(cx.theme().warning)),
+            Self::Error => Icon::new(IconName::CircleX)
+                .text_color(toast_style.map(|s| s.danger).unwrap_or(cx.theme().danger)),
         }
     }
 }
@@ -129,6 +133,7 @@ pub struct Notification {
     content_builder: Option<Rc<dyn Fn(&mut Self, &mut Window, &mut Context<Self>) -> AnyElement>>,
     on_click: Option<Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>>,
     on_close: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
+    close_focus_handle: Option<FocusHandle>,
     transition_status: ToastTransitionStatus,
 }
 
@@ -189,6 +194,7 @@ impl Notification {
             content_builder: None,
             on_click: None,
             on_close: None,
+            close_focus_handle: None,
             transition_status: ToastTransitionStatus::Starting,
         }
     }
@@ -408,59 +414,79 @@ impl Render for Notification {
         let action = self
             .action_builder
             .clone()
-            .map(|builder| builder(self, window, cx).small().mr_3p5());
+            .map(|builder| builder(self, window, cx).small().flex_shrink_0());
 
+        let toast_style = cx.theme().toast_style;
         let transition_status = self.transition_status;
         let closing = transition_status == ToastTransitionStatus::Ending;
         let icon = match self.type_ {
             None => self.icon.clone(),
-            Some(type_) => Some(type_.icon(cx)),
+            Some(type_) => Some(type_.icon(toast_style.as_ref(), cx)),
         };
-        let has_icon = icon.is_some();
         let placement = self.placement.unwrap_or(cx.theme().notification.placement);
+        let bg: gpui::Background = match toast_style {
+            Some(style) => match style.fill_top {
+                Some(top) => gpui::linear_gradient(
+                    180.,
+                    gpui::linear_color_stop(top, 0.),
+                    gpui::linear_color_stop(style.fill, 1.),
+                ),
+                None => style.fill.into(),
+            },
+            None => cx.theme().tokens.popover.into(),
+        };
+        let border_color = toast_style.map(|s| s.border).unwrap_or(cx.theme().border);
+        let foreground = toast_style
+            .map(|s| s.foreground)
+            .unwrap_or(cx.theme().popover_foreground);
+        let radius = toast_style.map(|s| s.radius).unwrap_or(cx.theme().radius_lg);
+        let has_shadow = toast_style.map(|s| s.shadow).unwrap_or(true);
+        let close_radius = toast_style
+            .map(|s| s.close_radius)
+            .unwrap_or(cx.theme().radius);
+        let close_hover = toast_style
+            .map(|s| s.close_hover)
+            .unwrap_or_else(|| foreground.opacity(0.08));
+        let close_active = toast_style
+            .map(|s| s.close_active)
+            .unwrap_or_else(|| foreground.opacity(0.14));
+        let padding_left = toast_style.map(|s| s.padding_left).unwrap_or(px(14.));
+        let padding_right = toast_style.map(|s| s.padding_right).unwrap_or(px(10.));
+        let padding_y = toast_style.map(|s| s.padding_y).unwrap_or(px(10.));
+        let close_focus = self
+            .close_focus_handle
+            .get_or_insert_with(|| cx.focus_handle().tab_stop(true))
+            .clone();
+        let close_focused = close_focus.is_focused(window);
 
         BaseToast::new("notification")
             .transition_status(transition_status)
             .h_flex()
+            .items_center()
             .group("")
             .occlude()
             .relative()
             .w_full()
             .border_1()
-            .border_color(cx.theme().border)
-            .bg(cx.theme().tokens.popover)
-            .rounded(cx.theme().radius_lg)
-            .shadow(toast_shadow(1.))
-            .py_3p5()
-            .px_4()
-            .gap_3()
+            .border_color(border_color)
+            .bg(bg)
+            .text_color(foreground)
+            .rounded(radius)
+            .when(has_shadow, |this| this.shadow(toast_shadow(1.)))
+            .when(!has_shadow, |this| this.shadow_none())
+            .py(padding_y)
+            .pl(padding_left)
+            .pr(padding_right)
+            .gap_2()
             .refine_style(&self.style)
-            .when(cx.theme().adwaita || cx.theme().winui, |this| {
-                this.border_color(gpui::rgb(0xffffff).opacity(0.10))
-                    .bg(gpui::rgb(0x505053))
-                    .text_color(gpui::rgb(0xffffff))
-                    .rounded(cx.theme().radius_full())
-                    .shadow_none()
-                    .py_1p5()
-                    .px_3()
-            })
             .when_some(icon, |this, icon| {
-                this.child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .bottom_0()
-                        .flex()
-                        .items_center()
-                        .left_4()
-                        .child(icon),
-                )
+                this.child(div().flex().flex_shrink_0().items_center().child(icon))
             })
             .child(
                 v_flex()
                     .flex_1()
+                    .min_w_0()
                     .overflow_hidden()
-                    .when(has_icon, |this| this.pl_6())
                     .when_some(self.title.clone(), |this, title| {
                         this.child(div().text_sm().font_semibold().child(title))
                     })
@@ -471,22 +497,32 @@ impl Render for Notification {
             )
             .when_some(action, |this, action| this.child(action))
             .child(
-                div()
-                    .absolute()
-                    .top_1()
-                    .right_1()
-                    .invisible()
-                    .group_hover("", |this| this.visible())
-                    .child(
-                        Button::new("close")
-                            .icon(IconName::Close)
-                            .ghost()
-                            .xsmall()
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                cx.stop_propagation();
-                                this.dismiss(window, cx);
-                            })),
-                    ),
+                gpui_base::Button::new("close")
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .flex_shrink_0()
+                    .size(px(24.))
+                    .rounded(close_radius)
+                    .cursor_pointer()
+                    .text_color(foreground)
+                    .track_focus(&close_focus)
+                    .tab_stop(true)
+                    .accessibility_label("Close")
+                    .opacity(if close_focused { 1.0 } else { 0.0 })
+                    .group_hover("", |this| this.opacity(1.0))
+                    .focus_visible(|this| {
+                        this.opacity(1.0)
+                            .border_1()
+                            .border_color(foreground.opacity(0.6))
+                    })
+                    .hover(|this| this.bg(close_hover))
+                    .active(|this| this.bg(close_active))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        cx.stop_propagation();
+                        this.dismiss(window, cx);
+                    }))
+                    .child(Icon::new(IconName::Close).size(px(14.)).text_color(foreground)),
             )
             .when_some(self.on_click.clone(), |this, on_click| {
                 this.on_click(cx.listener(move |view, event, window, cx| {
@@ -510,7 +546,9 @@ impl Render for Notification {
                 move |this, delta| {
                     if closing {
                         let opacity = 1. - delta;
-                        let that = this.opacity(opacity).shadow(toast_shadow(opacity.powi(3)));
+                        let that = this
+                            .opacity(opacity)
+                            .when(has_shadow, |this| this.shadow(toast_shadow(opacity.powi(3))));
                         let y_offset = match placement {
                             Anchor::TopLeft | Anchor::TopRight | Anchor::TopCenter => {
                                 -delta * NOTIFICATION_TRANSITION_OFFSET
@@ -543,7 +581,7 @@ impl Render for Notification {
                         // threshold, which popped.
                         this.top(px(0.) + y_offset)
                             .opacity(opacity)
-                            .shadow(toast_shadow(opacity.powi(3)))
+                            .when(has_shadow, |this| this.shadow(toast_shadow(opacity.powi(3))))
                     }
                 },
             )

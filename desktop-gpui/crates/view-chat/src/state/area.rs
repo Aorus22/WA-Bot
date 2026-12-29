@@ -127,6 +127,7 @@ mod tests {
             community_name: String::new(),
             is_announcement: false,
             read_only: false,
+            bot: None,
         };
         state.set_active_chat(chat);
 

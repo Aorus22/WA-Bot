@@ -11,6 +11,7 @@ import (
 	"go.mau.fi/whatsmeow"
 	waTypes "go.mau.fi/whatsmeow/types"
 
+	chatmodel "wa-bot/internal/modules/chat/model"
 	chatrepo "wa-bot/internal/modules/chat/repository"
 	groupmodel "wa-bot/internal/modules/group/model"
 	grouprepo "wa-bot/internal/modules/group/repository"
@@ -88,6 +89,7 @@ func (gh *GroupHandler) GetGroup(w http.ResponseWriter, r *http.Request) {
 	// Names follow the contact-name setting at read time, so the stored
 	// snapshot keeps the profile names.
 	gh.applyDisplayNames(cache)
+	cache.MentionBots = chatmodel.InlineMentionBots()
 	httpx.WriteJSON(w, cache)
 }
 
@@ -530,6 +532,7 @@ func (gh *GroupHandler) respondWithRefreshedGroup(w http.ResponseWriter, r *http
 		_ = gh.groups.SaveGroupCache(cache)
 		_ = gh.chatStore.UpdateChatName(groupID, cache.Name)
 	}
+	cache.MentionBots = chatmodel.InlineMentionBots()
 	gh.broadcaster.BroadcastMessage("group_updated", map[string]interface{}{
 		"chatId": groupID,
 		"group":  cache,

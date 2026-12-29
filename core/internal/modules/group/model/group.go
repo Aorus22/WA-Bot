@@ -1,5 +1,7 @@
 package model
 
+import chatmodel "wa-bot/internal/modules/chat/model"
+
 type Group struct {
 	JID          string
 	Name         string
@@ -36,7 +38,10 @@ type GroupCache struct {
 	CommunityJID     string                 `json:"communityJid,omitempty"`
 	ParticipantCount int                    `json:"participantCount"`
 	Participants     []GroupParticipantInfo `json:"participants"`
-	UpdatedAt        int64                  `json:"updatedAt"`
+	// MentionBots lists AI assistants that can be @-mentioned inline in this group.
+	// Populated dynamically at API/WS time (never persisted in group_cache).
+	MentionBots []chatmodel.MentionBot `json:"mentionBots,omitempty"`
+	UpdatedAt   int64                  `json:"updatedAt"`
 }
 
 // GroupKind says how a group relates to a community.

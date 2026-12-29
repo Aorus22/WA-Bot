@@ -68,7 +68,7 @@ export function PollBubble({ poll, isMe, onVote, myVote }: {
 	}
 
 	return (
-		<div className="flex flex-col gap-2 min-w-[220px] sm:min-w-[260px]">
+		<div className="flex flex-col gap-2 min-w-0 sm:min-w-[260px] max-w-full">
 			<p className="font-bold text-[14px] break-words">{poll.question}</p>
 			<div className="flex flex-col gap-1.5">
 				{poll.options?.map((opt) => {
@@ -113,7 +113,7 @@ export function LocationBubble({ location, getMediaUrl }: {
 	const title = location.name || location.address || (location.live ? "Live location" : "Location")
 	const mapsUrl = `https://www.google.com/maps?q=${location.latitude},${location.longitude}`
 	return (
-		<div className="flex flex-col gap-2 min-w-[220px] sm:min-w-[260px]">
+		<div className="flex flex-col gap-2 min-w-0 sm:min-w-[260px] max-w-full">
 			{location.thumbnailUrl && (
 				<div className="rounded-lg overflow-hidden">
 					<LazyMedia
@@ -176,7 +176,7 @@ export function ContactBubble({ contact }: { contact: ContactMeta }) {
 		URL.revokeObjectURL(url)
 	}
 	return (
-		<div className="flex flex-col gap-2 min-w-[220px] sm:min-w-[260px]">
+		<div className="flex flex-col gap-2 min-w-0 sm:min-w-[260px] max-w-full">
 			{contacts.map((c, i) => (
 				<div key={i} className="flex items-center gap-3">
 					<div className="w-10 h-10 rounded-full bg-primary/10 flex items-center justify-center shrink-0">
@@ -335,7 +335,7 @@ export function AlbumBubble({ album, caption, getMediaUrl, onOpenItem }: {
 	}
 
 	return (
-		<div className="flex flex-col gap-1.5 w-[260px] sm:w-[300px]">
+		<div className="flex flex-col gap-1.5 w-[260px] sm:w-[300px] max-w-full">
 			{visible.length === 1 ? (
 				<div className="rounded-lg overflow-hidden h-[200px]">
 					{renderTile(visible[0], 0, "w-full h-full")}
@@ -424,7 +424,7 @@ export function InteractiveBubble({ interactive, getMediaUrl, onQuickReply }: {
 					className="flex items-center justify-center gap-1.5 w-full py-2 px-3 rounded-lg bg-black/5 dark:bg-white/10 hover:bg-black/10 dark:hover:bg-white/15 text-[13px] font-semibold text-primary transition-colors"
 				>
 					<List className="h-3.5 w-3.5 shrink-0" />
-					<span className="truncate">{btn.text || "Pilih Menu"}</span>
+					<span className="truncate">{btn.text || "View menu"}</span>
 				</button>
 			)
 		}
@@ -445,7 +445,7 @@ export function InteractiveBubble({ interactive, getMediaUrl, onQuickReply }: {
 	}
 
 	return (
-		<div className="flex flex-col gap-2 min-w-[230px] max-w-[340px]">
+		<div className="flex flex-col gap-2 min-w-0 sm:min-w-[230px] max-w-full sm:max-w-[340px]">
 			{interactive.headerMediaUrl && (
 				<div className="rounded-lg overflow-hidden bg-black/10 max-h-[200px]">
 					{interactive.headerMediaType === "video" ? (
@@ -515,7 +515,7 @@ export function InteractiveBubble({ interactive, getMediaUrl, onQuickReply }: {
 						onClick={(e) => e.stopPropagation()}
 					>
 						<div className="flex items-center justify-between px-4 py-3 border-b border-border">
-							<p className="font-bold text-sm truncate">{listModalBtn.text || "Pilih Menu"}</p>
+							<p className="font-bold text-sm truncate">{listModalBtn.text || "View menu"}</p>
 							<button type="button" onClick={() => setListModalBtn(null)} className="p-1 rounded-lg hover:bg-muted">
 								<X className="h-4 w-4" />
 							</button>

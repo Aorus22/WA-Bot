@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"sync"
 	"syscall"
 	"time"
 
@@ -16,9 +17,21 @@ import (
 
 // MediaRuntime holds the active object storage provider, staging wrapper, and optional S3 gateway.
 type MediaRuntime struct {
-	Wrapper *objectstorage.Wrapper
-	Media   *storage.ObjectMediaStorage
-	Gateway *objectstorage.Gateway
+	Wrapper    *objectstorage.Wrapper
+	Media      *storage.ObjectMediaStorage
+	Gateway    *objectstorage.Gateway
+	shutdownMu sync.Mutex
+	onShutdown []func()
+}
+
+// OnShutdown registers a callback to run before process exit on SIGINT/SIGTERM.
+func (rt *MediaRuntime) OnShutdown(fn func()) {
+	if fn == nil {
+		return
+	}
+	rt.shutdownMu.Lock()
+	defer rt.shutdownMu.Unlock()
+	rt.onShutdown = append(rt.onShutdown, fn)
 }
 
 func SetupObjectStorage() (*MediaRuntime, error) {
@@ -70,6 +83,12 @@ func (rt *MediaRuntime) CloseOnSignal() {
 	go func() {
 		<-ch
 		fmt.Println("[STORAGE] shutting down")
+		rt.shutdownMu.Lock()
+		hooks := append([]func(){}, rt.onShutdown...)
+		rt.shutdownMu.Unlock()
+		for _, fn := range hooks {
+			fn()
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 		_ = rt.Media.WorkFlushAll(ctx)

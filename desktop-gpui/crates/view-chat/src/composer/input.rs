@@ -209,27 +209,54 @@ impl ChatView {
         }
     }
 
-    /// Members the @-list offers for the current query: (jid, label, is_admin).
-    pub(crate) fn mention_candidates(&self) -> Vec<(String, String, bool)> {
+    /// Members (and backend-provided inline bots) the @-list offers for the
+    /// current query: (jid, label, is_admin, bot_kind).
+    pub(crate) fn mention_candidates(&self) -> Vec<(String, String, bool, Option<String>)> {
         let (Some(query), Some(group)) = (self.mention_query.as_ref(), self.group_info.as_ref()) else {
             return Vec::new();
         };
         let needle = query.to_lowercase();
-        group.participants.iter()
-            .filter_map(|participant| {
-                let name = participant.name.as_deref()
-                    .filter(|name| !name.trim().is_empty())
-                    .unwrap_or_else(|| participant.jid.split('@').next().unwrap_or(&participant.jid));
-                if !needle.is_empty()
-                    && !name.to_lowercase().contains(&needle)
-                    && !participant.jid.to_lowercase().contains(&needle)
-                {
-                    return None;
-                }
-                Some((participant.jid.clone(), name.to_string(), participant.is_admin))
-            })
-            .take(8)
-            .collect()
+        let mut seen = std::collections::HashSet::new();
+        let mut out = Vec::new();
+        for participant in &group.participants {
+            if !seen.insert(participant.jid.as_str()) {
+                continue;
+            }
+            let name = participant.name.as_deref()
+                .filter(|name| !name.trim().is_empty())
+                .unwrap_or_else(|| participant.jid.split('@').next().unwrap_or(&participant.jid));
+            if !needle.is_empty()
+                && !name.to_lowercase().contains(&needle)
+                && !participant.jid.to_lowercase().contains(&needle)
+            {
+                continue;
+            }
+            out.push((participant.jid.clone(), name.to_string(), participant.is_admin, None));
+            if out.len() >= 8 {
+                return out;
+            }
+        }
+        for bot in &group.mention_bots {
+            if !seen.insert(bot.jid.as_str()) {
+                continue;
+            }
+            let name = if bot.name.trim().is_empty() {
+                bot.jid.split('@').next().unwrap_or(&bot.jid)
+            } else {
+                bot.name.as_str()
+            };
+            if !needle.is_empty()
+                && !name.to_lowercase().contains(&needle)
+                && !bot.jid.to_lowercase().contains(&needle)
+            {
+                continue;
+            }
+            out.push((bot.jid.clone(), name.to_string(), false, Some(bot.bot.clone())));
+            if out.len() >= 8 {
+                break;
+            }
+        }
+        out
     }
 
     /// Arrow keys, Tab/Enter and Escape drive the @-list while it is open.
@@ -257,17 +284,26 @@ impl ChatView {
     }
 
     pub(crate) fn insert_group_mention(&mut self, jid: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(member) = self.group_info.as_ref()
-            .and_then(|group| group.participants.iter().find(|participant| participant.jid == jid))
-            .cloned()
-        else {
+        let Some(group) = self.group_info.as_ref() else {
+            return;
+        };
+        let label = if let Some(member) = group.participants.iter().find(|participant| participant.jid == jid) {
+            member.name.as_deref()
+                .filter(|name| !name.trim().is_empty())
+                .unwrap_or_else(|| member.jid.split('@').next().unwrap_or(&member.jid))
+                .to_string()
+        } else if let Some(bot) = group.mention_bots.iter().find(|bot| bot.jid == jid) {
+            if bot.name.trim().is_empty() {
+                bot.jid.split('@').next().unwrap_or(&bot.jid).to_string()
+            } else {
+                bot.name.clone()
+            }
+        } else {
             return;
         };
         let Some(at) = self.compose_text.rfind('@') else {
             return;
         };
-        let label = member.name.filter(|name| !name.trim().is_empty())
-            .unwrap_or_else(|| member.jid.split('@').next().unwrap_or(&member.jid).to_string());
         let Some(textarea) = self.compose_textarea.clone() else { return };
         let token = gpui_component::input::InlineToken::new(jid.to_owned(), format!("@{label}"));
         let end = self.compose_text.len();
@@ -344,9 +380,9 @@ impl ChatView {
         self.update_compose_placeholder(window, cx);
         self.focus_composer(window, cx);
         if self.is_md_mode {
-            toast::info("Markdown aktif untuk pesan berikutnya", cx);
+            toast::info("Markdown enabled for the next message", cx);
         } else {
-            toast::info("Markdown nonaktif", cx);
+            toast::info("Markdown disabled", cx);
         }
         cx.notify();
     }

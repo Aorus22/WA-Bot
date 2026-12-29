@@ -8,7 +8,7 @@ const INFO_PAGE: usize = 30;
 
 impl ChatView {
     /// A tappable row of the info page: icon, label, optional detail text.
-    fn info_row(
+    pub(super) fn info_row(
         id: &'static str,
         icon: &'static [u8],
         label: String,
@@ -41,7 +41,7 @@ impl ChatView {
     }
 
     /// Segmented selector used by the notification and timer settings.
-    fn info_choice_bar(theme: &ActiveTokens) -> Div {
+    pub(super) fn info_choice_bar(theme: &ActiveTokens) -> Div {
         h_flex()
             .p_1()
             .bg(theme.muted.opacity(0.5))
@@ -54,6 +54,9 @@ impl ChatView {
     /// The Contact Info / Group Info page: profile, quick actions, a media
     /// strip, settings, members and the leave action, like WhatsApp Web.
     pub(crate) fn render_info_main(&mut self, chat: &Chat, cx: &mut Context<Self>) -> AnyElement {
+        if crate::conversation::muse_header::is_muse_chat(chat) {
+            return self.render_muse_info_main(chat, cx);
+        }
         let theme = *cx.app_theme();
         let border_color = theme.border;
         let primary_color = theme.primary;
@@ -111,17 +114,20 @@ impl ChatView {
                 )
                 .child(div().text_xs().text_color(muted_text).child(label))
         };
+        let is_bot = chat.bot.is_some();
         let actions = h_flex()
             .justify_center()
             .gap_4()
-            .child(action("info-act-voice", PHONE_SVG, "Voice").on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, _, cx| this.start_call(false, cx)),
-            ))
-            .child(action("info-act-video", VIDEO_SVG, "Video").on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, _, cx| this.start_call(true, cx)),
-            ))
+            .when(!is_bot, |row| {
+                row.child(action("info-act-voice", PHONE_SVG, "Voice").on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| this.start_call(false, cx)),
+                ))
+                .child(action("info-act-video", VIDEO_SVG, "Video").on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| this.start_call(true, cx)),
+                ))
+            })
             .children(can_add.then(|| {
                 let cid = chat.id.clone();
                 action("info-act-add", PLUS_SVG, "Add").on_mouse_down(
@@ -329,7 +335,7 @@ impl ChatView {
                     .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.toggle_starred_sheet(cx))),
             )
             .child(mute_card)
-            .child(disappearing_card)
+            .when(!is_bot, |col| col.child(disappearing_card))
             .child(
                 h_flex()
                     .items_center()
@@ -416,7 +422,7 @@ impl ChatView {
                     .items_center()
                     .gap_1p5()
                     .py_2()
-                    .child(render_avatar(&chat.id, &chat.name, &chat.avatar, chat.is_group, 96.0, &base_url, &theme))
+                    .child(crate::helpers::render_chat_avatar(chat, 96.0, &base_url, &theme))
                     .child(
                         div()
                             .text_xl()

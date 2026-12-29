@@ -2,6 +2,77 @@ use crate::*;
 use wabot_core::theme::surface::SurfaceExt;
 
 impl ChatView {
+    pub(crate) fn render_mention_popup(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let members = self.mention_candidates();
+        if members.is_empty() {
+            return None;
+        }
+        let theme = *cx.app_theme();
+        let surface = cx.surface();
+        let border_color = theme.border;
+        let primary_color = theme.primary;
+        let text_color = theme.foreground;
+        let muted_text = theme.muted_foreground;
+        let base_url = Self::compose_base_url(cx);
+        let selected = self.mention_index.min(members.len().saturating_sub(1));
+        Some(
+            wabot_ui::components::overlay::floating_surface(
+                v_flex()
+                    .id("mention-list")
+                    .mx_3()
+                    .mb_2()
+                    .max_h(px(240.0))
+                    .overflow_y_scroll()
+                    .track_scroll(&self.mention_scroll)
+                    .p_1()
+                    .rounded_xl()
+                    .bg(surface.popover)
+                    .border_1()
+                    .border_color(border_color)
+                    .shadow_xl(),
+            )
+            .children(members.into_iter().enumerate().map(|(index, (jid, name, is_admin, bot))| {
+                let key = SharedString::from(format!("mention-{jid}"));
+                with_hover_fade(
+                    h_flex().id(key.clone()).w_full().cursor_pointer().items_center().gap_3().px_3().py_2().rounded_lg(),
+                    key,
+                    theme.foreground.opacity(0.12),
+                    px(8.0),
+                    window,
+                    cx,
+                )
+                    .when(index == selected, |row| row.bg(primary_color.opacity(0.18)))
+                    .child(render_avatar(&jid, &name, "", false, 32.0, &base_url, &theme))
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .child(div().text_sm().text_color(text_color).child(name))
+                            .child(div().text_xs().text_color(muted_text).child(jid.clone())),
+                    )
+                    .children(bot.map(|_| div().text_xs().font_weight(FontWeight::MEDIUM).text_color(primary_color).child("AI")))
+                    .children(if is_admin { Some(div().text_xs().text_color(primary_color).child("admin")) } else { None })
+                    .on_mouse_down(MouseButton::Left, cx.listener({
+                        let target_jid = jid.clone();
+                        move |this, _, window, cx| {
+                            cx.stop_propagation();
+                            this.insert_group_mention(&target_jid, window, cx);
+                        }
+                    }))
+                    .into_any_element()
+            }))
+            .with_animation(
+                "mention-list-in",
+                wabot_ui::components::motion::enter(wabot_ui::components::motion::FAST_MS),
+                |el, d| el.opacity(d),
+            )
+            .into_any_element(),
+        )
+    }
+
     /// Bottom compose area: reply/edit banner, attach/emoji panels and the input row.
     pub(crate) fn render_composer(
         &mut self,
@@ -20,11 +91,6 @@ impl ChatView {
         let muted_text = theme.muted_foreground;
         let framed = !wabot_ui::popover::is_popover(cx)
             && window_material::is_framed_window(window);
-        let base_url = if cx.has_global::<AuthState>() {
-            AuthState::global(cx).base_url.clone()
-        } else {
-            "http://127.0.0.1:3000/api".to_string()
-        };
         let notice = self.composer_notice(cx);
         let read_only = self.read_only_chat(cx).is_some();
         // No bar behind the pill: it floats over the chat, as in WhatsApp Web.
@@ -158,60 +224,10 @@ impl ChatView {
                     cx,
                 )
             })
-            .children({
-                let members = self.mention_candidates();
-                let selected = self.mention_index.min(members.len().saturating_sub(1));
-                (!members.is_empty()).then(|| {
-                    wabot_ui::components::overlay::floating_surface(
-                        v_flex()
-                            .id("mention-list")
-                            .mx_3()
-                            .mb_2()
-                            .max_h(px(240.0))
-                            .overflow_y_scroll()
-                            .track_scroll(&self.mention_scroll)
-                            .p_1()
-                            .rounded_xl()
-                            .bg(surface.popover)
-                            .border_1()
-                            .border_color(border_color)
-                            .shadow_xl(),
-                    )
-                    .children(members.into_iter().enumerate().map(|(index, (jid, name, is_admin))| {
-                            let key = SharedString::from(format!("mention-{jid}"));
-                            with_hover_fade(
-                                h_flex().id(key.clone()).w_full().cursor_pointer().items_center().gap_3().px_3().py_2().rounded_lg(),
-                                key,
-                                theme.foreground.opacity(0.12),
-                                px(8.0),
-                                window,
-                                cx,
-                            )
-                                .when(index == selected, |row| row.bg(primary_color.opacity(0.18)))
-                                .child(render_avatar(&jid, &name, "", false, 32.0, &base_url, &theme))
-                                .child(
-                                    v_flex()
-                                        .flex_1()
-                                        .child(div().text_sm().text_color(text_color).child(name))
-                                        .child(div().text_xs().text_color(muted_text).child(jid.clone())),
-                                )
-                                .children(if is_admin { Some(div().text_xs().text_color(primary_color).child("admin")) } else { None })
-                                .on_mouse_down(MouseButton::Left, cx.listener({
-                                    let target_jid = jid.clone();
-                                    move |this, _, window, cx| {
-                                        cx.stop_propagation();
-                                        this.insert_group_mention(&target_jid, window, cx);
-                                    }
-                                }))
-                                .into_any_element()
-                        }))
-                        .with_animation(
-                            "mention-list-in",
-                            wabot_ui::components::motion::enter(wabot_ui::components::motion::FAST_MS),
-                            |el, d| el.opacity(d),
-                        )
-                        .into_any_element()
-                })
+            .children(if self.pending_attachments.is_empty() {
+                self.render_mention_popup(window, cx)
+            } else {
+                None
             })
             // Input row in WhatsApp Web's style: one pill holding the attach and
             // emoji buttons, the field, and mic (empty) or send (has text).

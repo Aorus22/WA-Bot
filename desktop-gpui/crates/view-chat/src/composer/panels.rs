@@ -51,7 +51,7 @@ impl ChatView {
                                 Ok(Ok((recent, favorites))) => this.sticker_picker.set_stickers(recent, favorites),
                                 _ => {
                                     this.sticker_picker.failed();
-                                    toast::error("Gagal memuat stiker", cx);
+                                    toast::error("Failed to load stickers", cx);
                                 }
                             }
                             cx.notify();

@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"go.mau.fi/whatsmeow/types/events"
+
+	chatmodel "wa-bot/internal/modules/chat/model"
 )
 
 func (h *WhatsAppEventHandler) handlePictureChange(evt *events.Picture) {
@@ -15,6 +17,10 @@ func (h *WhatsAppEventHandler) handlePictureChange(evt *events.Picture) {
 		return
 	}
 	jid := evt.JID.String()
+	// Muse's photo comes from hatch metadata / A/B prop 26190, not WhatsApp profile pictures.
+	if chatmodel.BotKind(jid) == chatmodel.BotMuse {
+		return
+	}
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
@@ -25,11 +31,15 @@ func (h *WhatsAppEventHandler) handlePictureChange(evt *events.Picture) {
 			}
 		}
 		if err := h.msgStore.UpdateChatAvatar(jid, avatar); err == nil && h.httpServer != nil {
-			h.httpServer.BroadcastMessage("chat_name_update", map[string]interface{}{
+			payload := map[string]interface{}{
 				"chatId": jid,
 				"name":   "",
 				"avatar": avatar,
-			})
+			}
+			if bot := chatmodel.BotKind(jid); bot != "" {
+				payload["bot"] = bot
+			}
+			h.httpServer.BroadcastMessage("chat_name_update", payload)
 		}
 	}()
 }
@@ -54,11 +64,15 @@ func (h *WhatsAppEventHandler) handlePushName(evt *events.PushName) {
 			continue
 		}
 		if renamed && h.httpServer != nil {
-			h.httpServer.BroadcastMessage("chat_name_update", map[string]interface{}{
+			payload := map[string]interface{}{
 				"chatId": id,
 				"name":   strings.TrimSpace(evt.NewPushName),
 				"avatar": "",
-			})
+			}
+			if bot := chatmodel.BotKind(id); bot != "" {
+				payload["bot"] = bot
+			}
+			h.httpServer.BroadcastMessage("chat_name_update", payload)
 		}
 	}
 }

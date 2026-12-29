@@ -16,7 +16,7 @@ use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 #[cfg(not(target_arch = "wasm32"))]
 use tokio_tungstenite::tungstenite::Message as TungsteniteMessage;
 
-use crate::dto::{ChatState, GroupCache, Message, ReactionEntry};
+use crate::dto::{BotApproval, ChatState, GroupCache, Message, ReactionEntry};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct WsMessage {
@@ -79,6 +79,8 @@ pub enum WsEvent {
     ChatNameUpdate {
         chat_id: String,
         name: String,
+        avatar: Option<String>,
+        bot: Option<String>,
     },
     /// Partial in-place patch of a chat row; absent fields are untouched.
     ChatUpdate {
@@ -87,6 +89,7 @@ pub enum WsEvent {
         last_msg: Option<String>,
         /// New disappearing-messages timer in seconds (0 = off).
         disappearing_secs: Option<u32>,
+        bot: Option<String>,
     },
     /// A message was starred or unstarred (here or on another device).
     MessageStarred {
@@ -107,6 +110,9 @@ pub enum WsEvent {
         chat_id: String,
     },
     ChatsChanged {
+        reason: String,
+    },
+    BotsChanged {
         reason: String,
     },
     GroupUpdated {
@@ -139,6 +145,18 @@ pub enum WsEvent {
         sender_name: Option<String>,
         composing: bool,
         audio: bool,
+    },
+    /// Muse's live `agent.status` progress line (independent of typing dots).
+    BotStatus {
+        chat_id: String,
+        sender: String,
+        status_text: String,
+        active: bool,
+    },
+    /// Muse HITL approval added, updated, settled, or removed.
+    BotApproval {
+        approval: Box<BotApproval>,
+        removed: bool,
     },
     CallEvent {
         event_type: String,
@@ -325,6 +343,17 @@ impl WsMessage {
                     .and_then(|v| v.as_str())
                     .unwrap_or_default()
                     .to_string(),
+                avatar: self
+                    .payload
+                    .get("avatar")
+                    .and_then(|v| v.as_str())
+                    .map(String::from),
+                bot: self
+                    .payload
+                    .get("bot")
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.is_empty())
+                    .map(String::from),
             },
             "chat_update" => WsEvent::ChatUpdate {
                 chat_id: self.chat_id_field(),
@@ -343,6 +372,12 @@ impl WsMessage {
                     .get("disappearingSecs")
                     .and_then(|v| v.as_u64())
                     .map(|v| v as u32),
+                bot: self
+                    .payload
+                    .get("bot")
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.is_empty())
+                    .map(String::from),
             },
             "message_revoked" => WsEvent::MessageRevoked {
                 chat_id: self.chat_id_field(),
@@ -368,6 +403,14 @@ impl WsMessage {
             "chat_deleted" => WsEvent::ChatDeleted { chat_id: self.chat_id_field() },
             "chat_cleared" => WsEvent::ChatCleared { chat_id: self.chat_id_field() },
             "chats_changed" => WsEvent::ChatsChanged {
+                reason: self
+                    .payload
+                    .get("reason")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default()
+                    .to_string(),
+            },
+            "bots_changed" => WsEvent::BotsChanged {
                 reason: self
                     .payload
                     .get("reason")
@@ -439,6 +482,45 @@ impl WsMessage {
                 composing: self.payload.get("state").and_then(|v| v.as_str()) == Some("composing"),
                 audio: self.payload.get("media").and_then(|v| v.as_str()) == Some("audio"),
             },
+            "bot_status" => WsEvent::BotStatus {
+                chat_id: self.chat_id_field(),
+                sender: self
+                    .payload
+                    .get("sender")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default()
+                    .to_string(),
+                status_text: self
+                    .payload
+                    .get("statusText")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default()
+                    .to_string(),
+                active: self
+                    .payload
+                    .get("active")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false),
+            },
+            "bot_approval" => {
+                let removed = self
+                    .payload
+                    .get("removed")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                match self
+                    .payload
+                    .get("approval")
+                    .cloned()
+                    .and_then(|v| serde_json::from_value::<BotApproval>(v).ok())
+                {
+                    Some(approval) => WsEvent::BotApproval {
+                        approval: Box::new(approval),
+                        removed,
+                    },
+                    None => WsEvent::Raw(self.clone()),
+                }
+            }
             "presence" => WsEvent::ChatPresence {
                 chat_id: self
                     .payload
@@ -763,11 +845,11 @@ mod tests {
     fn parses_targeted_chat_events() {
         assert_eq!(
             event("chat_update", serde_json::json!({"chatId": "a@s.whatsapp.net", "unread": 0})),
-            WsEvent::ChatUpdate { chat_id: "a@s.whatsapp.net".into(), unread: Some(0), last_msg: None, disappearing_secs: None }
+            WsEvent::ChatUpdate { chat_id: "a@s.whatsapp.net".into(), unread: Some(0), last_msg: None, disappearing_secs: None, bot: None }
         );
         assert_eq!(
             event("chat_update", serde_json::json!({"chatId": "a@s.whatsapp.net", "lastMsg": ""})),
-            WsEvent::ChatUpdate { chat_id: "a@s.whatsapp.net".into(), unread: None, last_msg: Some(String::new()), disappearing_secs: None }
+            WsEvent::ChatUpdate { chat_id: "a@s.whatsapp.net".into(), unread: None, last_msg: Some(String::new()), disappearing_secs: None, bot: None }
         );
         assert_eq!(
             event("chat_deleted", serde_json::json!({"chatId": "a@s.whatsapp.net"})),
@@ -804,6 +886,7 @@ mod tests {
                 unread: None,
                 last_msg: None,
                 disappearing_secs: Some(604_800),
+                bot: None,
             }
         );
     }

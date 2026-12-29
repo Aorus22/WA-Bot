@@ -3,6 +3,8 @@ package repository
 import (
 	"database/sql"
 	"time"
+
+	"wa-bot/internal/modules/chat/model"
 )
 
 func (s *MessageStore) GetChats() ([]Chat, error) {
@@ -165,6 +167,7 @@ func (s *MessageStore) GetChats() ([]Chat, error) {
 		} else if chat.MuteMode == "until" {
 			chat.MuteMode = "off"
 		}
+		chat.Bot = model.BotKind(chat.ID)
 		chats = append(chats, chat)
 	}
 

@@ -1,7 +1,18 @@
+use wabot_backend_client::dto::BotShortcut;
 use wabot_ui::components::chat_shared::{chat_row, ChatRowStyle};
 use wabot_core::theme::design_system::{DesignSystemExt, SelectionIndicator};
 use crate::*;
 use wabot_core::theme::surface::SurfaceExt;
+
+/// Returns the floating assistant shortcut buttons to show in the chat list.
+/// Buttons are hidden while chat selection mode is active or when the account
+/// has no chat for that assistant yet.
+pub(crate) fn visible_bot_shortcuts<'a>(bots: &'a [BotShortcut], select_mode: bool) -> Vec<&'a BotShortcut> {
+    if select_mode {
+        return Vec::new();
+    }
+    bots.iter().filter(|b| b.has_chat && !b.jid.is_empty()).collect()
+}
 
 impl ChatView {
     /// Archived entry shown first in the conversation list.
@@ -203,6 +214,10 @@ impl ChatView {
                                     items.push(Self::render_community_heading(jid, name, *unread, *collapsed, cx));
                                     continue;
                                 }
+                                Some(ChatListEntry::BottomSpacer) => {
+                                    items.push(div().w_full().h(px(72.0)).into_any_element());
+                                    continue;
+                                }
                                 Some(ChatListEntry::Chat { index, in_community }) => (*index, *in_community),
                                 None => continue,
                             };
@@ -221,13 +236,21 @@ impl ChatView {
                                     MessageBubbleHelper::decode_content(first_line)
                                 };
 
-                                // Someone typing replaces the preview, in WhatsApp's green.
+                                // Pending approval takes top priority, then live bot status / typing.
+                                let has_approval = cx
+                                    .has_global::<ChatStore>()
+                                    .then(|| ChatStore::global(cx).has_pending_approval_for_chat(&chat.id))
+                                    .unwrap_or(false);
                                 let typing_label = cx
                                     .has_global::<ChatStore>()
-                                    .then(|| ChatStore::global(cx).typing_label(&chat.id, chat.is_group))
+                                    .then(|| ChatStore::global(cx).status_label(&chat.id, chat.is_group))
                                     .flatten();
-                                let is_typing = typing_label.is_some();
-                                let preview = typing_label.clone().unwrap_or(last_msg_snippet);
+                                let is_typing = has_approval || typing_label.is_some();
+                                let preview = if has_approval {
+                                    "Approval needed".to_string()
+                                } else {
+                                    typing_label.clone().unwrap_or(last_msg_snippet)
+                                };
                                 let last_message_tick = if !is_typing && chat.last_message_from_me {
                                     match chat.last_message_status.as_str() {
                                         "sent" => Some(svg().data(CHECK_SVG).size(px(12.0)).text_color(muted_text).flex_shrink_0()),
@@ -330,7 +353,9 @@ impl ChatView {
                                             .children(ticked.then(|| svg().data(CHECK_SVG).size(px(12.0)).text_color(rgb(0xffffff))))
                                     }))
                                     // Contact Avatar
-                                    .child(
+                                    .child(if chat.bot.as_deref() == Some("muse") && chat.avatar.trim().is_empty() {
+                                        crate::helpers::render_bot_glyph_circle(48.0, &theme)
+                                    } else {
                                         div()
                                             .w(px(48.0))
                                             .h(px(48.0))
@@ -364,8 +389,9 @@ impl ChatView {
                                                 })
                                             } else {
                                                 None
-                                            }),
-                                    )
+                                            })
+                                            .into_any_element()
+                                    })
                                     // Chat Title & Last Message
                                     .child(
                                         v_flex()
@@ -431,7 +457,19 @@ impl ChatView {
                                                     .gap_1()
                                                     .items_center()
                                                     .text_xs()
-                                                    .text_color(if is_typing {
+                                                    .text_color(if has_approval {
+                                                        let sidebar_base = wabot_core::theme::color::blend_over(
+                                                            surface.chat_sidebar_background,
+                                                            Hsla { a: 1.0, ..surface.window_fill },
+                                                            surface.chat_sidebar_background.a,
+                                                        );
+                                                        let row_bg = if is_selected {
+                                                            wabot_core::theme::color::blend_over(selected, sidebar_base, selected.a)
+                                                        } else {
+                                                            sidebar_base
+                                                        };
+                                                        wabot_core::theme::color::ensure_min_contrast(theme.destructive, row_bg, 4.5)
+                                                    } else if is_typing {
                                                         Hsla::from(if theme.background.l < 0.5 { rgb(0x25d366) } else { rgb(0x008069) })
                                                     } else if unread > 0 {
                                                         text_color
@@ -513,6 +551,113 @@ impl ChatView {
                             .thumb_active(|th| th.bg(theme.primary.opacity(0.8)).radius(px(4.0)).width(px(8.0)))
                     }),
             )
+            .children(self.render_bot_shortcuts(cx))
+    }
+
+    /// Floating round Muse and Meta AI shortcut buttons over the bottom-right
+    /// corner of the chat list. Hidden when a chat does not exist or while
+    /// selecting multiple chats.
+    fn render_bot_shortcuts(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !cx.has_global::<ChatStore>() {
+            return None;
+        }
+        let bots = ChatStore::global(cx).bots.clone();
+        let has_pending_approval = ChatStore::global(cx).has_any_pending_approval();
+        let visible = visible_bot_shortcuts(&bots, self.chat_select_mode);
+        if visible.is_empty() {
+            return None;
+        }
+        let surface = cx.surface();
+        let theme = *cx.app_theme();
+        let base_url = if cx.has_global::<AuthState>() {
+            AuthState::global(cx).base_url.clone()
+        } else {
+            "http://127.0.0.1:3000/api".to_string()
+        };
+        let stack = v_flex()
+            .absolute()
+            .bottom_3()
+            .right_3()
+            .gap_2p5()
+            .items_center()
+            .children(visible.into_iter().map(|bot| {
+                let bot_jid = bot.jid.clone();
+                let bot_name = if bot.name.trim().is_empty() {
+                    if bot.kind == "muse" { "Muse".to_string() } else { "Meta AI".to_string() }
+                } else {
+                    bot.name.clone()
+                };
+                let tooltip_name = bot_name.clone();
+                let avatar_node: AnyElement = if bot.avatar.trim().is_empty() {
+                    crate::helpers::render_bot_glyph_circle(40.0, &theme)
+                } else {
+                    let a_url = resolve_avatar_url(&bot.avatar, &bot.jid, &base_url);
+                    let fallback_theme = theme;
+                    div()
+                        .w(px(40.0))
+                        .h(px(40.0))
+                        .rounded_full()
+                        .overflow_hidden()
+                        .relative()
+                        .child(
+                            img(a_url)
+                                .size_full()
+                                .rounded_full()
+                                .object_fit(ObjectFit::Cover)
+                                .with_fallback(move || crate::helpers::render_bot_glyph_circle(40.0, &fallback_theme))
+                                .with_loading(move || crate::helpers::render_bot_glyph_circle(40.0, &fallback_theme)),
+                        )
+                        .into_any_element()
+                };
+                div()
+                    .id(SharedString::from(format!("bot-fab-{}", bot.kind)))
+                    .relative()
+                    .w(px(44.0))
+                    .h(px(44.0))
+                    .rounded_full()
+                    .bg(surface.popover)
+                    .border_1()
+                    .border_color(surface.card_stroke)
+                    .shadow_md()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .hover(|s| s.bg(surface.chat_list_hover))
+                    .tooltip(move |window, cx| Tooltip::new(tooltip_name.clone()).build(window, cx))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _, window, cx| {
+                            cx.stop_propagation();
+                            this.chat_context_menu = None;
+                            this.select_chat(bot_jid.clone(), window, cx);
+                        }),
+                    )
+                    .child(avatar_node)
+                    .children((bot.kind == "muse" && has_pending_approval).then(|| {
+                        let sidebar_base = wabot_core::theme::color::blend_over(
+                            surface.chat_sidebar_background,
+                            Hsla { a: 1.0, ..surface.window_fill },
+                            surface.chat_sidebar_background.a,
+                        );
+                        let dot_bg = wabot_core::theme::color::ensure_min_contrast(
+                            wabot_core::theme::color::ensure_min_contrast(theme.destructive, surface.popover, 3.0),
+                            sidebar_base,
+                            3.0,
+                        );
+                        div()
+                            .absolute()
+                            .top(px(1.0))
+                            .right(px(1.0))
+                            .size(px(10.0))
+                            .rounded_full()
+                            .bg(dot_bg)
+                            .border_1()
+                            .border_color(surface.popover)
+                    }))
+                    .into_any_element()
+            }));
+        Some(stack.into_any_element())
     }
 
     /// Heading of a community in the chat list: the chevron folds its groups,
@@ -596,5 +741,22 @@ impl ChatView {
                     ),
             )
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bot_shortcuts_only_show_existing_chats_outside_select_mode() {
+        let bots = vec![
+            BotShortcut { jid: "1@bot".into(), kind: "muse".into(), name: "Muse".into(), has_chat: true, ..Default::default() },
+            BotShortcut { jid: "2@bot".into(), kind: "meta_ai".into(), name: "Meta AI".into(), has_chat: false, ..Default::default() },
+        ];
+        let shown = visible_bot_shortcuts(&bots, false);
+        assert_eq!(shown.len(), 1);
+        assert_eq!(shown[0].kind, "muse");
+        assert!(visible_bot_shortcuts(&bots, true).is_empty());
     }
 }

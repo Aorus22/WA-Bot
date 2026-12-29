@@ -98,7 +98,7 @@ func (s *MessageStore) SaveMessage(msg *Message) error {
 	}
 	_, err = tx.Exec(`
                 INSERT OR REPLACE INTO messages (id, chat_id, sender_id, receiver_id, content, timestamp, status, msg_type, media_url, is_automatic, sender_name, metadata, forwarded, reactions, extra_meta, fwd_proto, raw_message)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, (SELECT raw_message FROM messages WHERE id = ?)))
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, (SELECT fwd_proto FROM messages WHERE id = ?)), COALESCE(?, (SELECT raw_message FROM messages WHERE id = ?)))
         `, msg.ID, msg.ChatID, msg.From, msg.To, msg.Content, msg.Timestamp, msg.Status, msg.Type, msg.MediaURL, func() int {
 		if msg.IsAutomatic {
 			return 1
@@ -109,7 +109,7 @@ func (s *MessageStore) SaveMessage(msg *Message) error {
 			return 1
 		}
 		return 0
-	}(), reactionsJSON, extraJSON, msg.RawProto, msg.RawWeb, msg.ID)
+	}(), reactionsJSON, extraJSON, msg.RawProto, msg.ID, msg.RawWeb, msg.ID)
 	if err != nil {
 		return err
 	}
@@ -535,6 +535,19 @@ func (s *MessageStore) GetMessageRawProto(msgID string) ([]byte, error) {
 		return nil, fmt.Errorf("no raw proto available for message %s", msgID)
 	}
 	return proto.Marshal(webMsg.GetMessage())
+}
+
+// UpdateMessageRawProto stores the serialized waE2E.Message for a message so
+// outgoing messages can be forwarded later without reconstructing from text.
+func (s *MessageStore) UpdateMessageRawProto(msgID string, raw []byte) error {
+	if msgID == "" || len(raw) == 0 {
+		return nil
+	}
+	s.ms.Lock()
+	defer s.ms.Unlock()
+
+	_, err := s.db.Exec(`UPDATE messages SET fwd_proto = ? WHERE id = ?`, raw, msgID)
+	return err
 }
 
 // GetMessageSender returns the stored sender_id for a message without

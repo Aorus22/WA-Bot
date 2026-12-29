@@ -14,6 +14,9 @@ import (
 )
 
 func (h *WhatsAppEventHandler) processCommand(ctx context.Context, evt *events.Message, senderJID types.JID, messageText, chatID string) {
+	if isBotMessage(evt, senderJID) {
+		return
+	}
 	msgType := "text"
 	mediaURL := ""
 	fileName := ""

@@ -109,6 +109,7 @@ func (h *WhatsAppEventHandler) repairGroupStatuses() {
 	if h.msgStore == nil {
 		return
 	}
+	h.RunAIRepair()
 	h.repairLiveMediaSources()
 	fmt.Println("[RECEIPT] Checking stored ticks")
 	ids, perr := h.msgStore.RepairPrivateReadStatuses()

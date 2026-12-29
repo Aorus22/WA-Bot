@@ -7,7 +7,7 @@ import { Send, ArrowLeft, MessageSquare, X, MoreVertical, Search, FileText, Plus
 import { api, type Chat, type ChatPin, type GroupCache, type GroupParticipantInfo, type LinkPreviewMeta, type Message, type MessageReceipt, type PinDuration } from "@/lib/api"
 import { useCall } from "@/contexts/CallContext"
 import { cn } from "@/lib/utils"
-import { useTypingStore, typistsOf } from "@/stores/typingStore"
+import { useTypingStore, botStatusOf, typistsOf } from "@/stores/typingStore"
 import { renderFormattedContent, encodeMarkdown } from "./renderMd"
 import { toast } from "sonner"
 import { ChatInfoSheetModal } from "./ChatInfoSheetModal"
@@ -17,6 +17,10 @@ import { ChatStickerPickerPopover } from "./ChatStickerPickerPopover"
 import { ChatSearchSheet } from "./ChatSearchSheet"
 import { MessageInfoSheet } from "./MessageInfoSheet"
 import { ChatMessageItem } from "./ChatMessageItem"
+import { ApprovalCard } from "./ApprovalCard"
+import { MuseHeader } from "./MuseHeader"
+import { isMuseChat, museHeaderBackdrop, museHeaderLayout, parseCssAlpha } from "./museProfile"
+import { StarredSheet } from "./StarredSheet"
 import { PinnedBanner } from "./PinnedBanner"
 import { ComposerLinkPreview } from "./ComposerLinkPreview"
 import { RecordingWaveform } from "./RecordingWaveform"
@@ -45,9 +49,12 @@ const getMediaUrl = (url: string | undefined): string | undefined => {
 
 const getAvatarUrl = (target: Chat | string): string | undefined => {
     if (typeof target !== "string") {
-        const avatar = target.avatar || ""
+        const avatar = (target.avatar || "").trim()
         if (avatar.length > 0 && !avatar.startsWith("data:")) {
-            return avatar
+            return api.mediaURL(avatar)
+        }
+        if (target.bot === "muse") {
+            return undefined
         }
         return api.mediaURL(`/avatar/${encodeURIComponent(target.id)}`)
     }
@@ -114,7 +121,28 @@ const firstUrl = (text: string): string | null => {
 // Previews fetched this session; null = the server had nothing for that URL.
 const linkPreviewCache = new Map<string, LinkPreviewMeta | null>()
 
+type MentionCandidate = GroupParticipantInfo & { bot?: string }
+
 const participantLabel = (participant: GroupParticipantInfo) => participant.name?.trim() || participant.jid.split("@")[0]
+
+const mentionCandidatesOf = (group: GroupCache | null): MentionCandidate[] => {
+    if (!group) return []
+    const seen = new Set<string>()
+    const result: MentionCandidate[] = []
+    for (const member of group.participants ?? []) {
+        if (!seen.has(member.jid)) {
+            seen.add(member.jid)
+            result.push(member)
+        }
+    }
+    for (const bot of group.mentionBots ?? []) {
+        if (!seen.has(bot.jid)) {
+            seen.add(bot.jid)
+            result.push({ jid: bot.jid, name: bot.name, isAdmin: false, bot: bot.bot })
+        }
+    }
+    return result
+}
 
 const buildMentionPayload = (text: string, members: GroupParticipantInfo[]) => {
     let content = text
@@ -163,6 +191,7 @@ const buildMentionPayload = (text: string, members: GroupParticipantInfo[]) => {
     // Highlighted row of the @-list; the arrow keys move it.
     const [mentionIndex, setMentionIndex] = useState(0)
     const typingByChat = useTypingStore(s => s.typing)
+    const botStatusByChat = useTypingStore(s => s.botStatus)
     useTypingStore(s => s.tick)
     const [viewedByMessage, setViewedByMessage] = useState<Message | null>(null)
     const [viewedByReceipts, setViewedByReceipts] = useState<MessageReceipt[]>([])
@@ -186,7 +215,30 @@ const buildMentionPayload = (text: string, members: GroupParticipantInfo[]) => {
 	const gifInputRef = useRef<HTMLInputElement>(null)
 	const [headerStatus, setHeaderStatus] = useState("")
 	const [pins, setPins] = useState<ChatPin[]>([])
+	const [starredOpen, setStarredOpen] = useState(false)
+	const [paneHeight, setPaneHeight] = useState(800)
+	const [paneBgAlpha, setPaneBgAlpha] = useState(1)
+	const paneRef = useRef<HTMLDivElement | null>(null)
 	const [linkPreview, setLinkPreview] = useState<{ url: string; meta: LinkPreviewMeta | null } | null>(null)
+
+	useEffect(() => {
+		const el = paneRef.current
+		if (!el) return
+		const update = () => {
+			setPaneHeight(el.clientHeight || window.innerHeight || 800)
+			if (typeof getComputedStyle === "function") {
+				setPaneBgAlpha(parseCssAlpha(getComputedStyle(el).backgroundColor))
+			}
+		}
+		update()
+		if (typeof ResizeObserver === "undefined") {
+			window.addEventListener("resize", update)
+			return () => window.removeEventListener("resize", update)
+		}
+		const observer = new ResizeObserver(update)
+		observer.observe(el)
+		return () => observer.disconnect()
+	}, [chat?.id])
 	// Links whose preview the user closed; those go out with noLinkPreview.
 	const [dismissedLinks, setDismissedLinks] = useState<string[]>([])
 	const [recordingStream, setRecordingStream] = useState<MediaStream | null>(null)
@@ -208,7 +260,7 @@ const buildMentionPayload = (text: string, members: GroupParticipantInfo[]) => {
 			if (!chat) return
 			if (msg.type === "chat_presence" && msg.payload?.chatId === chat.id) {
 				if (msg.payload.state === "composing") {
-					setHeaderStatus(msg.payload.media === "audio" ? "merekam suara…" : "mengetik…")
+					setHeaderStatus(msg.payload.media === "audio" ? "recording audio…" : "typing…")
 					armClear(6000)
 				} else {
 					setHeaderStatus("")
@@ -226,7 +278,7 @@ const buildMentionPayload = (text: string, members: GroupParticipantInfo[]) => {
 						const d = new Date(ls)
 						const today = new Date().toDateString() === d.toDateString()
 						const time = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
-						setHeaderStatus(today ? `terakhir dilihat ${time}` : `terakhir dilihat ${d.toLocaleDateString()} ${time}`)
+						setHeaderStatus(today ? `last seen ${time}` : `last seen ${d.toLocaleDateString()} ${time}`)
 					} else {
 						setHeaderStatus("")
 					}
@@ -393,16 +445,20 @@ const buildMentionPayload = (text: string, members: GroupParticipantInfo[]) => {
         }
     }, [])
 
-    // When the list shrinks or grows (pinned banner, composer link preview,
-    // reply bar) a reader at the bottom stays at the bottom.
+    // When the list or its inner content shrinks/grows (pinned banner, streaming
+    // AI answer, composer link preview, reply bar), a reader at the bottom stays
+    // at the bottom while someone scrolled up stays put.
     const stickToBottomRef = useRef(true)
+    const scrollContentRef = useRef<HTMLDivElement>(null)
     useEffect(() => {
         const list = scrollRef.current
+        const content = scrollContentRef.current
         if (!list || typeof ResizeObserver === "undefined") return
         const observer = new ResizeObserver(() => {
             if (stickToBottomRef.current) list.scrollTop = list.scrollHeight
         })
         observer.observe(list)
+        if (content) observer.observe(content)
         return () => observer.disconnect()
     }, [chat?.id])
 
@@ -437,8 +493,10 @@ const buildMentionPayload = (text: string, members: GroupParticipantInfo[]) => {
         setMentionTrigger({ start, end: caret, query })
     }
 
-    const mentionMatches: GroupParticipantInfo[] = chat?.isGroup && mentionTrigger && !editingMessage
-        ? (groupInfo?.participants ?? []).filter(member => {
+    const mentionCandidates = useMemo(() => mentionCandidatesOf(groupInfo), [groupInfo])
+
+    const mentionMatches: MentionCandidate[] = chat?.isGroup && mentionTrigger && !editingMessage
+        ? mentionCandidates.filter(member => {
             const query = mentionTrigger.query.toLowerCase()
             return participantLabel(member).toLowerCase().includes(query) || member.jid.toLowerCase().includes(query)
         }).slice(0, 8)
@@ -469,7 +527,7 @@ const buildMentionPayload = (text: string, members: GroupParticipantInfo[]) => {
             setViewedByRecipients(info.recipients ?? [])
         } catch (error) {
             console.error("Failed to load read receipts:", error)
-            toast.error("Gagal memuat Message info")
+            toast.error("Failed to load message info")
         } finally {
             setLoadingViewedBy(false)
         }
@@ -567,7 +625,7 @@ const buildMentionPayload = (text: string, members: GroupParticipantInfo[]) => {
             }
         } catch (error) {
             console.error("Teleport failed:", error)
-            toast.error("Gagal berpindah ke pesan")
+            toast.error("Failed to jump to message")
             store.setMessageLoading(chat.id, "loading", false)
         }
     }
@@ -677,7 +735,7 @@ const buildMentionPayload = (text: string, members: GroupParticipantInfo[]) => {
     const handleSendMessage = async () => {
         if (!inputMessage.trim() || !chat || sending) return
         const raw = inputMessage.trim()
-        const mentionPayload = buildMentionPayload(raw, groupInfo?.participants ?? [])
+        const mentionPayload = buildMentionPayload(raw, mentionCandidates)
         const text = isMdMode ? encodeMarkdown(mentionPayload.content) : mentionPayload.content
         const noLinkPreview = !!draftUrl && dismissedLinks.includes(draftUrl)
         const sentPreview = noLinkPreview ? null : composerPreview
@@ -726,7 +784,7 @@ const buildMentionPayload = (text: string, members: GroupParticipantInfo[]) => {
             }
         } catch (error) {
             console.error("Failed to send message:", error)
-            toast.error("Gagal memproses pesan")
+            toast.error("Failed to process message")
             setInputMessage(text)
         } finally {
             setSending(false)
@@ -1080,9 +1138,14 @@ const handleReplyMessage = (message: Message) => {
 
     // Announcement groups still take comments, which are replies to a post.
     const locked = !!chat.readOnly && !editingMessage && !(chat.isAnnouncement && replyTo)
+    const museChat = isMuseChat(chat)
+    const museBackdrop = museHeaderBackdrop(paneBgAlpha)
+    const museLayout = museHeaderLayout(museChat, paneHeight, museBackdrop)
+    const museLiveStatus = museChat ? botStatusOf(botStatusByChat, chat.id) : null
 
     return (
         <div
+            ref={paneRef}
             className={cn("flex-1 flex flex-col bg-background relative overflow-x-hidden", className)}
             onDragOver={(e) => {
                 if (e.dataTransfer?.types?.includes("Files")) e.preventDefault()
@@ -1100,6 +1163,7 @@ const handleReplyMessage = (message: Message) => {
                 }
             }}
         >
+            {!museLayout.floating && (
             <header data-chat-header className="h-[var(--header-h)] flex items-center justify-between px-4 border-b border-border/40 bg-background/80 backdrop-blur-xl z-20 sticky top-0">
                 <div className="flex items-center gap-3">
                     {onBack && (
@@ -1116,7 +1180,11 @@ const handleReplyMessage = (message: Message) => {
                         <Avatar className="h-10 w-10 border-2 border-background shadow-sm group-hover:scale-105 transition-transform">
                             <AvatarImage src={getAvatarUrl(chat)} />
                             <AvatarFallback className="bg-primary/10 text-primary font-bold">
-                                {(chat.name || "?").charAt(0).toUpperCase()}
+                                {chat.bot === "muse" ? (
+                                    <Sparkles className="h-5 w-5 text-primary" />
+                                ) : (
+                                    (chat.name || "?").charAt(0).toUpperCase()
+                                )}
                             </AvatarFallback>
                         </Avatar>
                     </div>
@@ -1129,15 +1197,26 @@ const handleReplyMessage = (message: Message) => {
                                 </span>
                             )}
                         </h3>
-                        <p className={cn("text-[11px] font-medium truncate max-w-[180px] md:max-w-[250px]", headerStatus && chat.isGroup === false ? "text-primary" : "text-muted-foreground")}>
-                            {headerStatus || chat.communityName || chat.id}
-                        </p>
+                        {(() => {
+                            const liveBotStatus = botStatusOf(botStatusByChat, chat.id)
+                            const effectiveStatus = liveBotStatus || headerStatus
+                            const statusClass = liveBotStatus
+                                ? "text-emerald-500"
+                                : headerStatus && chat.isGroup === false
+                                    ? "text-primary"
+                                    : "text-muted-foreground"
+                            return (
+                                <p className={cn("text-[11px] font-medium truncate max-w-[180px] md:max-w-[250px]", statusClass)}>
+                                    {effectiveStatus || chat.communityName || chat.id}
+                                </p>
+                            )
+                        })()}
                     </div>
                     </div>
                 </div>
 
                 <div className="flex items-center gap-1">
-                    {chat.isGroup ? (
+                    {!chat.bot && (chat.isGroup ? (
                         <>
                             <Button 
                                 variant="ghost" 
@@ -1183,7 +1262,7 @@ const handleReplyMessage = (message: Message) => {
                                 <Video className="h-5 w-5" />
                             </Button>
                         </>
-                    )}
+                    ))}
                     <Button 
                         variant="ghost" 
                         size="icon" 
@@ -1201,15 +1280,38 @@ const handleReplyMessage = (message: Message) => {
                     </Button>
                 </div>
             </header>
+            )}
+
+            <PinnedBanner
+                pins={activePins}
+                fallbackName={chat.isGroup ? undefined : chat.name}
+                onJump={jumpToMessage}
+                onUnpin={(pin) => handlePin(pin.message!, null)}
+            />
 
             <div className="flex-1 relative min-h-0 flex flex-col">
-                <PinnedBanner
-                    pins={activePins}
-                    fallbackName={chat.isGroup ? undefined : chat.name}
-                    onJump={jumpToMessage}
-                    onUnpin={(pin) => handlePin(pin.message!, null)}
-                />
-                <div data-messages-list className="flex-1 overflow-y-auto px-2 md:px-6 pt-3 pb-6 z-10" ref={scrollRef} onScroll={handleScroll}>
+                {museLayout.floating && (
+                    <MuseHeader
+                        chat={chat}
+                        avatarUrl={getAvatarUrl(chat)}
+                        liveStatus={museLiveStatus}
+                        layout={museLayout}
+                        backdrop={museBackdrop}
+                        onBack={onBack}
+                        onOpenInfo={() => setIsMediaSheetOpen(true)}
+                        onOpenSearch={() => setIsSearchOpen(true)}
+                    />
+                )}
+                <div
+                    data-messages-list
+                    style={museLayout.floating ? { paddingTop: museLayout.listTopInset } : undefined}
+                    className={cn(
+                        "flex-1 overflow-y-auto px-2 md:px-6 pb-6 z-10",
+                        !museLayout.floating && "pt-3",
+                    )}
+                    ref={scrollRef}
+                    onScroll={handleScroll}
+                >
                     {loadingMore && (
                         <div className="flex justify-center py-4">
                             <div className="w-6 h-6 border-2 border-primary/20 border-t-primary rounded-full animate-spin" />
@@ -1221,11 +1323,17 @@ const handleReplyMessage = (message: Message) => {
                             <p className="text-sm font-medium tracking-tight">Loading secure conversation...</p>
                         </div>
                     ) : (
-                        <div className="space-y-10">
+                        <div ref={scrollContentRef} className="space-y-10">
                             {Object.entries(groupedMessages).map(([dateKey, msgs]) => (
                                 <div key={dateKey}>
-                                    <div className="flex justify-center sticky top-0 z-20 pointer-events-none py-2">
-                                        <span className="tabular-nums text-[10px] font-bold text-muted-foreground/80 bg-background/60 backdrop-blur-md px-3 py-1 rounded-full border border-border/40 uppercase tracking-widest shadow-sm">
+                                    <div
+                                        style={museLayout.floating ? { top: museLayout.stickyDateTop } : undefined}
+                                        className={cn(
+                                            "flex justify-center sticky z-20 pointer-events-none py-2",
+                                            !museLayout.floating && "top-0",
+                                        )}
+                                    >
+                                        <span className="tabular-nums text-[10px] font-bold text-muted-foreground/80 bg-background/95 backdrop-blur-md px-3 py-1 rounded-full border border-border/40 uppercase tracking-widest shadow-sm">
                                             {dateKey}
                                         </span>
                                     </div>
@@ -1308,7 +1416,7 @@ const handleReplyMessage = (message: Message) => {
                     <button
                         type="button"
                         onClick={handleScrollToBottom}
-                        title="Scroll ke paling baru"
+                        title="Scroll to newest"
                         aria-label="Scroll to newest messages"
                         className="absolute right-5 bottom-4 z-20 w-10 h-10 rounded-button bg-background/90 hover:bg-background text-muted-foreground hover:text-foreground shadow-md hover:shadow-lg border border-border/60 flex items-center justify-center transition-all duration-200 active:scale-95 cursor-pointer backdrop-blur-sm animate-in fade-in zoom-in-75"
                     >
@@ -1337,6 +1445,8 @@ const handleReplyMessage = (message: Message) => {
                 )
             })()}
 
+            {chat && <ApprovalCard chat={chat} />}
+
             <footer data-chat-composer className="p-4 bg-background/80 backdrop-blur-xl border-t border-border/40 z-10">
                 {locked ? (
                     <p className="py-2.5 text-center text-sm text-muted-foreground">
@@ -1348,7 +1458,7 @@ const handleReplyMessage = (message: Message) => {
                         {replyTo && (
                             <div className="flex items-center justify-between p-2 bg-muted/50 border-l-4 border-primary rounded-r-lg">
                                 <div className="flex-1 min-w-0">
-                                    <p className="text-xs font-bold text-primary">Membalas {replyTo.senderName || "Pesan"}</p>
+                                    <p className="text-xs font-bold text-primary">Replying to {replyTo.senderName || "message"}</p>
                                     <p className="text-sm truncate opacity-70">{replyTo.content}</p>
                                 </div>
                                 <Button size="icon" variant="ghost" className="h-7 w-7" onClick={() => setReplyTo(null)}><X className="h-4 w-4" /></Button>
@@ -1357,7 +1467,7 @@ const handleReplyMessage = (message: Message) => {
                         {editingMessage && (
                             <div className="flex items-center justify-between p-2 bg-muted/50 border-l-4 border-orange-500 rounded-r-lg">
                                 <div className="flex-1 min-w-0">
-                                    <p className="text-xs font-bold text-orange-500">Edit Pesan</p>
+                                    <p className="text-xs font-bold text-orange-500">Editing message</p>
                                     <p className="text-sm truncate opacity-70">{editingMessage.content}</p>
                                 </div>
                                 <Button size="icon" variant="ghost" className="h-7 w-7" onClick={() => { setEditingMessage(null); setInputMessage(""); }}><X className="h-4 w-4" /></Button>
@@ -1567,6 +1677,7 @@ const handleReplyMessage = (message: Message) => {
                                     >
                                         <Avatar className="h-8 w-8"><AvatarImage src={getAvatarUrl(member.jid)} /><AvatarFallback>{participantLabel(member).slice(0, 1).toUpperCase()}</AvatarFallback></Avatar>
                                         <span className="min-w-0 flex-1 truncate text-sm">{participantLabel(member)}</span>
+                                        {member.bot && <span className="text-[10px] font-medium text-primary">AI</span>}
                                         {member.isAdmin && <span className="text-[10px] text-muted-foreground">admin</span>}
                                     </button>
                                 ))}
@@ -1679,6 +1790,22 @@ const handleReplyMessage = (message: Message) => {
                 getMediaUrl={getMediaUrl}
                 formatDate={formatDate}
                 onSelectImage={setSelectedImageUrl}
+                onOpenSearch={() => setIsSearchOpen(true)}
+                onOpenStarred={() => setStarredOpen(true)}
+            />
+
+            <StarredSheet
+                open={starredOpen}
+                onClose={() => setStarredOpen(false)}
+                onSelect={(message) => {
+                    setStarredOpen(false)
+                    if (message.chatId === chat.id) {
+                        teleportToMessage(message.id)
+                    } else {
+                        useChatStore.getState().setJumpTarget({ chatId: message.chatId, messageId: message.id })
+                        toast.info("Open that chat from the sidebar to view this starred message")
+                    }
+                }}
             />
 
             <ChatImageViewerModal

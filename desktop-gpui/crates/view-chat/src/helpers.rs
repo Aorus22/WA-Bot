@@ -7,16 +7,34 @@ pub(crate) fn prepare_mention_text(text: &str, group: Option<&GroupCache>) -> (S
     let Some(group) = group else { return (text.to_string(), Vec::new()) };
     let mut content = text.to_string();
     let mut mentions = Vec::new();
-    let mut participants = group.participants.clone();
-    participants.sort_by_key(|participant| std::cmp::Reverse(participant.name.as_deref().unwrap_or("").len()));
-    for participant in participants {
-        let label = participant.name.as_deref().filter(|name| !name.trim().is_empty())
-            .unwrap_or_else(|| participant.jid.split('@').next().unwrap_or(&participant.jid));
+    let mut candidates: Vec<(String, String)> = group
+        .participants
+        .iter()
+        .map(|participant| {
+            let label = participant
+                .name
+                .as_deref()
+                .filter(|name| !name.trim().is_empty())
+                .unwrap_or_else(|| participant.jid.split('@').next().unwrap_or(&participant.jid))
+                .to_string();
+            (participant.jid.clone(), label)
+        })
+        .chain(group.mention_bots.iter().map(|bot| {
+            let label = if bot.name.trim().is_empty() {
+                bot.jid.split('@').next().unwrap_or(&bot.jid).to_string()
+            } else {
+                bot.name.clone()
+            };
+            (bot.jid.clone(), label)
+        }))
+        .collect();
+    candidates.sort_by_key(|(_, label)| std::cmp::Reverse(label.len()));
+    for (jid, label) in candidates {
         let token = format!("@{label}");
         if content.contains(&token) {
-            content = content.replace(&token, &format!("@{}", participant.jid.split('@').next().unwrap_or(&participant.jid)));
-            if !mentions.contains(&participant.jid) {
-                mentions.push(participant.jid);
+            content = content.replace(&token, &format!("@{}", jid.split('@').next().unwrap_or(&jid)));
+            if !mentions.contains(&jid) {
+                mentions.push(jid);
             }
         }
     }
@@ -250,6 +268,23 @@ pub(crate) fn resolve_media_url(media_url: &str, base_url: &str) -> String {
     }
 }
 
+#[cfg(test)]
+mod avatar_url_tests {
+    use super::*;
+
+    #[test]
+    fn muse_direct_avatar_resolves_under_api_media() {
+        assert_eq!(
+            resolve_avatar_url("/media/muse_custom_abc.png?v=2", "muse@bot", "http://127.0.0.1:3000/api"),
+            "http://127.0.0.1:3000/api/media/muse_custom_abc.png?v=2"
+        );
+        assert_eq!(
+            resolve_avatar_url("/api/media/muse_custom_abc.png?v=2", "muse@bot", "http://127.0.0.1:3000/api"),
+            "http://127.0.0.1:3000/api/media/muse_custom_abc.png?v=2"
+        );
+    }
+}
+
 #[derive(IntoElement)]
 struct SharpAvatar {
     avatar_url: String,
@@ -384,6 +419,38 @@ impl RenderOnce for SharpAvatarOverlay {
             .rounded_full()
             .object_fit(ObjectFit::Cover)
     }
+}
+
+/// Neutral glyph used when Muse (or another assistant shortcut) has no photo.
+pub(crate) const BOT_GLYPH_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/><path d="M20 3v4"/><path d="M22 5h-4"/></svg>"#;
+
+/// Renders a circular neutral glyph avatar (used for Muse when no photo exists).
+pub(crate) fn render_bot_glyph_circle(size_px: f32, theme: &ActiveTokens) -> AnyElement {
+    div()
+        .w(px(size_px))
+        .h(px(size_px))
+        .rounded_full()
+        .bg(theme.primary.opacity(0.14))
+        .flex()
+        .items_center()
+        .justify_center()
+        .flex_shrink_0()
+        .child(svg().data(BOT_GLYPH_SVG).size(px(size_px * 0.48)).text_color(theme.primary))
+        .into_any_element()
+}
+
+/// Renders a chat avatar, drawing the neutral glyph directly for Muse when it
+/// has no photo so clients never trigger a 404 request to `/api/avatar/{jid}`.
+pub(crate) fn render_chat_avatar(
+    chat: &Chat,
+    size_px: f32,
+    base_url: &str,
+    theme: &ActiveTokens,
+) -> AnyElement {
+    if chat.bot.as_deref() == Some("muse") && chat.avatar.trim().is_empty() {
+        return render_bot_glyph_circle(size_px, theme);
+    }
+    render_avatar(&chat.id, &chat.name, &chat.avatar, chat.is_group, size_px, base_url, theme)
 }
 
 pub fn render_avatar(
@@ -558,4 +625,23 @@ pub(crate) fn video_preview_with_loading(
                         .child(center_badge),
                 ),
         )
+}
+
+#[cfg(test)]
+mod mention_bot_tests {
+    use super::*;
+
+    #[test]
+    fn prepare_mention_text_resolves_backend_mention_bots() {
+        let group: GroupCache = serde_json::from_value(serde_json::json!({
+            "jid": "120363000@g.us",
+            "name": "Test",
+            "participants": [{"jid": "628111@s.whatsapp.net", "name": "Alice", "isAdmin": false}],
+            "mentionBots": [{"jid": "999000111@bot", "name": "Helper AI", "bot": "meta_ai"}]
+        }))
+        .unwrap();
+        let (text, mentions) = prepare_mention_text("hi @Helper AI and @Alice", Some(&group));
+        assert_eq!(text, "hi @999000111 and @628111");
+        assert_eq!(mentions, vec!["999000111@bot".to_string(), "628111@s.whatsapp.net".to_string()]);
+    }
 }

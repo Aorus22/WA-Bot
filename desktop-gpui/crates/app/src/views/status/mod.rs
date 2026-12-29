@@ -265,7 +265,7 @@ impl StatusView {
                             match res {
                                 Ok(Ok(_)) => {
                                     this.reply_text.clear();
-                                    toast::success("Balasan terkirim", cx);
+                                    toast::success("Reply sent", cx);
                                 }
                                 Ok(Err(e)) => toast::error(format!("Failed to reply: {e}"), cx),
                                 _ => toast::error("Failed to reply", cx),
@@ -480,7 +480,7 @@ impl Render for StatusView {
                                         .text_color(muted_text)
                                         .flex()
                                         .justify_center()
-                                        .child("Memuat…"),
+                                        .child("Loading…"),
                                 )
                             } else {
                                 None
@@ -568,7 +568,7 @@ impl Render for StatusView {
                                                     .text_sm()
                                                     .font_weight(FontWeight::BOLD)
                                                     .text_color(text_color)
-                                                    .child("Status Saya"),
+                                                    .child("My status"),
                                             )
                                             .child(
                                                 div()
@@ -577,7 +577,7 @@ impl Render for StatusView {
                                                     .child(if has_own {
                                                         format_status_time(latest_time)
                                                     } else {
-                                                        "Klik untuk tambah status".to_string()
+                                                        "Click to add status".to_string()
                                                     }),
                                             ),
                                     )
@@ -864,7 +864,7 @@ impl Render for StatusView {
                                                 .font_weight(FontWeight::MEDIUM)
                                                 .text_color(rgba(0xffffffb3))
                                                 .hover(|s| s.bg(rgba(0xffffff20)).text_color(rgb(0xffffff)))
-                                                .child("Tutup")
+                                                .child("Close")
                                                 .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
                                                     this.viewing_group = None;
                                                     this.viewing_index = 0;
@@ -1016,13 +1016,13 @@ impl Render for StatusView {
                                                 .text_3xl()
                                                 .font_weight(FontWeight::BOLD)
                                                 .text_color(text_color)
-                                                .child("Bagikan status"),
+                                                .child("Share status"),
                                         )
                                         .child(
                                             div()
                                                 .text_sm()
                                                 .text_color(muted_text)
-                                                .child("Bagikan foto, video, dan teks yang hilang setelah 24 jam."),
+                                                .child("Share photos, videos, and text that disappear after 24 hours."),
                                         ),
                                 )
                                 .into_any_element(),

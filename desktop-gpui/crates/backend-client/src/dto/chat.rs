@@ -48,6 +48,28 @@ pub struct Chat {
     /// Only admins can send here, and this account is not one.
     #[serde(default)]
     pub read_only: bool,
+    /// Bot assistant kind provided by the backend (`"muse"`, `"meta_ai"`, `"other"`),
+    /// absent for normal chats.
+    #[serde(default)]
+    pub bot: Option<String>,
+}
+
+/// Floating assistant shortcut returned by `GET /api/bots` so clients never
+/// hardcode bot JIDs or number patterns.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct BotShortcut {
+    pub jid: String,
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub avatar: String,
+    #[serde(default)]
+    pub has_chat: bool,
+    #[serde(default)]
+    pub version: i64,
 }
 
 fn default_mute_mode() -> String {
@@ -66,6 +88,8 @@ pub struct ChatState {
     pub mute_mode: String,
     #[serde(default)]
     pub muted_until: Option<i64>,
+    #[serde(default)]
+    pub bot: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

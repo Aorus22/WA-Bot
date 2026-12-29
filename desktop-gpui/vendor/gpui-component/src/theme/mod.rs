@@ -164,6 +164,42 @@ pub struct WinUiColors {
     pub control_stroke_bottom: Hsla,
 }
 
+/// Host-provided toast appearance so notification rendering follows the active
+/// design system without hard-coding design colors in this crate.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ToastStyle {
+    /// Surface fill (bottom stop when `fill_top` is present).
+    pub fill: Hsla,
+    /// Optional top gradient stop (180deg) for top-lit glass surfaces.
+    pub fill_top: Option<Hsla>,
+    /// 1px border color.
+    pub border: Hsla,
+    /// Foreground for text and the close button icon.
+    pub foreground: Hsla,
+    /// Corner radius (fixed max so multi-line toasts become rounded cards).
+    pub radius: Pixels,
+    /// Whether drop shadow is rendered at rest and during enter/exit animation.
+    pub shadow: bool,
+    /// Corner radius of the close button hover/focus highlight.
+    pub close_radius: Pixels,
+    /// Hover background of the close button.
+    pub close_hover: Hsla,
+    /// Active/pressed background of the close button.
+    pub close_active: Hsla,
+    /// Left horizontal padding inside the toast border.
+    pub padding_left: Pixels,
+    /// Right horizontal padding (equal to `padding_y` so a 24px close button
+    /// sits evenly from top, right and bottom on a single line).
+    pub padding_right: Pixels,
+    /// Vertical padding inside the toast border.
+    pub padding_y: Pixels,
+    /// Contrast-checked semantic icon colors.
+    pub info: Hsla,
+    pub success: Hsla,
+    pub warning: Hsla,
+    pub danger: Hsla,
+}
+
 /// The global theme configuration.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct Theme {
@@ -226,6 +262,12 @@ pub struct Theme {
     /// Optional scrollbar thumb width supplied by an Adwaita host application.
     #[serde(skip)]
     pub adwaita_scrollbar_width: Option<Pixels>,
+    /// Optional host-provided accent tint for markdown inline code backgrounds and borders.
+    #[serde(skip)]
+    pub inline_code_accent: Option<Hsla>,
+    /// Optional host-provided toast surface, shadow, padding, icon and close-button style.
+    #[serde(skip)]
+    pub toast_style: Option<ToastStyle>,
     /// Whether focused controls draw a ring outside their border, default true.
     ///
     /// The ring is painted outside the element, so any ancestor that clips its
@@ -830,6 +872,8 @@ impl From<&ThemeColor> for Theme {
             winui_colors: WinUiColors::default(),
             adwaita_dialog_bg: None,
             adwaita_scrollbar_width: None,
+            inline_code_accent: None,
+            toast_style: None,
             focus_ring: true,
             scrollbar_mode: ScrollbarMode::default(),
             notification: NotificationSettings::default(),

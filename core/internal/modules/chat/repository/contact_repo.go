@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"wa-bot/internal/modules/chat/model"
 )
 
 func (s *MessageStore) SaveLIDMapping(lid, pnJID string) error {
@@ -154,6 +156,9 @@ func (s *MessageStore) ApplyPushName(jid, oldName, newName string) (bool, error)
 	jid = strings.TrimSpace(jid)
 	newName = strings.TrimSpace(newName)
 	if jid == "" || newName == "" {
+		return false, nil
+	}
+	if model.BotDisplayName(jid) != "" {
 		return false, nil
 	}
 	s.ms.Lock()

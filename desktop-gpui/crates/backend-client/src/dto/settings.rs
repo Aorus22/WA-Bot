@@ -67,9 +67,37 @@ impl SettingsResponse {
     pub fn read_receipts(&self) -> bool {
         self.get("read_receipts").map(|v| v != "false").unwrap_or(true)
     }
+
+    /// Whether Muse shows its custom name and photo (default false; only exact `"true"` turns it on).
+    pub fn muse_custom_identity(&self) -> bool {
+        self.get("muse_custom_identity") == Some("true")
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct AssistantResponse {
     pub answer: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn muse_custom_identity_defaults_off() {
+        let unset = SettingsResponse {
+            has_gemini_key: None,
+            has_fish_key: None,
+            has_ai_key: None,
+            settings: HashMap::new(),
+        };
+        assert!(!unset.muse_custom_identity());
+        let mut s = HashMap::new();
+        s.insert("muse_custom_identity".into(), "1".into());
+        assert!(!SettingsResponse { settings: s.clone(), ..unset.clone() }.muse_custom_identity());
+        s.insert("muse_custom_identity".into(), "false".into());
+        assert!(!SettingsResponse { settings: s.clone(), ..unset.clone() }.muse_custom_identity());
+        s.insert("muse_custom_identity".into(), "true".into());
+        assert!(SettingsResponse { settings: s, ..unset }.muse_custom_identity());
+    }
 }

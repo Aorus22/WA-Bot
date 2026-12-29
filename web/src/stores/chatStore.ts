@@ -1,5 +1,5 @@
 import { create } from "zustand"
-import { normalizeChat, type Chat, type ChatState, type Message } from "@/lib/api"
+import { normalizeChat, type BotApproval, type BotShortcut, type Chat, type ChatState, type Message } from "@/lib/api"
 
 export interface ChatMessagesEntry {
 	messages: Message[]
@@ -13,6 +13,9 @@ export interface ChatMessagesEntry {
 
 interface ChatStore {
 	chats: Chat[]
+	bots: BotShortcut[]
+	approvals: BotApproval[]
+	activeChatId: string | null
 	chatsLoaded: boolean
 	chatsLoading: boolean
 	messagesByChat: Record<string, ChatMessagesEntry>
@@ -20,12 +23,16 @@ interface ChatStore {
 	jumpTarget: { chatId: string; messageId: string } | null
 
 	setChats: (chats: Chat[]) => void
+	setBots: (bots: BotShortcut[]) => void
+	setApprovals: (approvals: BotApproval[]) => void
+	upsertApproval: (approval: BotApproval, removed: boolean) => void
+	setActiveChatId: (chatId: string | null) => void
 	setChatsLoaded: (v: boolean) => void
 	setChatsLoading: (v: boolean) => void
 	upsertChat: (chat: Chat) => void
 	patchChatState: (state: ChatState) => void
 	/** In-place patch of a chat row (unread badge, preview); absent fields are untouched. */
-	patchChat: (chatId: string, patch: Partial<Pick<Chat, "unread" | "lastMsg" | "lastMessageId" | "lastMessageStatus" | "lastMessageFromMe" | "disappearingSecs" | "name" | "readOnly">>) => void
+	patchChat: (chatId: string, patch: Partial<Pick<Chat, "unread" | "lastMsg" | "lastMessageId" | "lastMessageStatus" | "lastMessageFromMe" | "disappearingSecs" | "name" | "readOnly" | "bot">>) => void
 	setJumpTarget: (target: { chatId: string; messageId: string } | null) => void
 	/** Chat deleted on another device: drop it and its cached messages. */
 	removeChat: (chatId: string) => void
@@ -65,6 +72,9 @@ const emptyEntry = (): ChatMessagesEntry => ({
 
 export const useChatStore = create<ChatStore>((set) => ({
 	chats: [],
+	bots: [],
+	approvals: [],
+	activeChatId: null,
 	chatsLoaded: false,
 	chatsLoading: false,
 	messagesByChat: {},
@@ -73,6 +83,29 @@ export const useChatStore = create<ChatStore>((set) => ({
 	setJumpTarget: (target) => set({ jumpTarget: target }),
 
 	setChats: (chats) => set({ chats: chats.map(normalizeChat) }),
+
+	setBots: (bots) => set({ bots }),
+
+	setApprovals: (approvals) => set({ approvals }),
+
+	upsertApproval: (approval, removed) =>
+		set((state) => {
+			if (!approval?.approvalId) return state
+			if (removed) {
+				return {
+					approvals: state.approvals.filter((a) => a.approvalId !== approval.approvalId),
+				}
+			}
+			const idx = state.approvals.findIndex((a) => a.approvalId === approval.approvalId)
+			if (idx === -1) {
+				return { approvals: [...state.approvals, approval] }
+			}
+			const next = [...state.approvals]
+			next[idx] = approval
+			return { approvals: next }
+		}),
+
+	setActiveChatId: (activeChatId) => set({ activeChatId }),
 
 	setChatsLoaded: (v) => set({ chatsLoaded: v }),
 

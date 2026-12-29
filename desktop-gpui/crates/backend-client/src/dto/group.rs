@@ -10,6 +10,16 @@ pub struct GroupParticipantInfo {
     pub is_super_admin: Option<bool>,
 }
 
+/// An AI assistant that can be invoked inline in a group chat, provided by
+/// the backend so clients do not hardcode bot JIDs.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct MentionBot {
+    pub jid: String,
+    pub name: String,
+    pub bot: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct GroupCache {
@@ -30,6 +40,8 @@ pub struct GroupCache {
     pub participant_count: usize,
     #[serde(default)]
     pub participants: Vec<GroupParticipantInfo>,
+    #[serde(default)]
+    pub mention_bots: Vec<MentionBot>,
     #[serde(default)]
     pub updated_at: i64,
     #[serde(default)]

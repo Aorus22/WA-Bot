@@ -74,7 +74,7 @@ export const ChatSearchSheet: React.FC<ChatSearchSheetProps> = ({
                     </div>
                     <div className="mt-4 relative">
                         <Input
-                            placeholder="Cari pesan..."
+                            placeholder="Search messages..."
                             value={query}
                             onChange={(e) => setQuery(e.target.value)}
                             className="pl-10 h-11 bg-muted/50 border-none focus-visible:ring-1 focus-visible:ring-primary/30 rounded-xl"

@@ -4,7 +4,7 @@ import { api } from "@/lib/api"
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { FileText, Image as ImageIcon, Link as LinkIcon, Video, File, Loader2, Hourglass } from "lucide-react"
+import { FileText, Image as ImageIcon, Link as LinkIcon, Video, File, Loader2, Hourglass, Sparkles } from "lucide-react"
 import { toast } from "sonner"
 import { cn } from "@/lib/utils"
 import { useChatStore } from "@/stores/chatStore"
@@ -12,6 +12,8 @@ import { chatTitle } from "./communityList"
 import { GroupMembersTab } from "./GroupPanels"
 import { DISAPPEARING_OPTIONS, disappearingTimerLabel } from "./disappearing"
 import { BoxedList } from "@/components/ui/boxed-list"
+import { MuseInfoSheet } from "./MuseInfoSheet"
+import { isMuseChat } from "./museProfile"
 
 interface ChatInfoSheetModalProps {
 	open: boolean
@@ -21,6 +23,8 @@ interface ChatInfoSheetModalProps {
 	getMediaUrl: (url: string | undefined) => string | undefined
 	formatDate: (timestamp: number) => string
 	onSelectImage: (url: string | null) => void
+	onOpenSearch?: () => void
+	onOpenStarred?: () => void
 }
 
 export function ChatInfoSheetModal({
@@ -31,6 +35,8 @@ export function ChatInfoSheetModal({
 	getMediaUrl,
 	formatDate,
 	onSelectImage,
+	onOpenSearch,
+	onOpenStarred,
 }: ChatInfoSheetModalProps) {
 	const [media, setMedia] = useState<Message[]>([])
 	const [docs, setDocs] = useState<Message[]>([])
@@ -175,6 +181,22 @@ export function ChatInfoSheetModal({
 		}
 	}, [hasMoreLinks, links, fetchLinks])
 
+	if (isMuseChat(chat)) {
+		return (
+			<MuseInfoSheet
+				open={open}
+				onOpenChange={onOpenChange}
+				chat={chat}
+				getAvatarUrl={getAvatarUrl}
+				getMediaUrl={getMediaUrl}
+				formatDate={formatDate}
+				onSelectImage={onSelectImage}
+				onOpenSearch={onOpenSearch}
+				onOpenStarred={onOpenStarred}
+			/>
+		)
+	}
+
 	return (
 		<Sheet open={open} onOpenChange={onOpenChange}>
 			<SheetContent side="right" className="w-full sm:max-w-md p-0 flex flex-col h-full bg-background border-l border-border/40 overflow-hidden">
@@ -185,7 +207,9 @@ export function ChatInfoSheetModal({
 				<div className="flex items-center justify-center gap-4 py-4 px-4 border-b border-border/40 bg-muted/5 shrink-0">
 					<Avatar className="h-14 w-14 border-2 border-background shadow-lg flex-shrink-0">
 						<AvatarImage src={getAvatarUrl(chat)} />
-						<AvatarFallback className="text-xl bg-primary/10 text-primary font-bold">{chatTitle(chat).charAt(0).toUpperCase()}</AvatarFallback>
+						<AvatarFallback className="text-xl bg-primary/10 text-primary font-bold">
+							{chat.bot === "muse" ? <Sparkles className="h-7 w-7 text-primary" /> : chatTitle(chat).charAt(0).toUpperCase()}
+						</AvatarFallback>
 					</Avatar>
 					<div className="flex flex-col min-w-0">
 						<h2 className="text-base font-bold leading-tight truncate">{chatTitle(chat)}</h2>
@@ -193,6 +217,7 @@ export function ChatInfoSheetModal({
 					</div>
 				</div>
 
+				{!chat.bot && (
 				<div className="px-4 py-3 border-b border-border/40 shrink-0">
 					<div className="flex items-center gap-3">
 						<Hourglass className="h-4 w-4 text-muted-foreground shrink-0" />
@@ -220,6 +245,7 @@ export function ChatInfoSheetModal({
 						))}
 					</div>
 				</div>
+				)}
 
 				<div className="flex-1 flex flex-col min-h-0 overflow-hidden">
 					<Tabs defaultValue={chat.isGroup ? "members" : "media"} className="flex-1 flex flex-col h-full">

@@ -251,16 +251,20 @@ impl ChatView {
                             .child(preview_area),
                     )
                     .child(
-                        h_flex()
+                        v_flex()
                             .w_full()
                             .flex_shrink_0()
-                            .items_center()
-                            .gap_3()
-                            .px_4()
-                            .py_3()
                             .bg(surface.composer_background)
-                            .border_t_1()
-                            .border_color(surface.border.opacity(0.45))
+                            .children(self.render_mention_popup(window, cx))
+                            .child(
+                                h_flex()
+                                    .w_full()
+                                    .items_center()
+                                    .gap_3()
+                                    .px_4()
+                                    .py_3()
+                                    .border_t_1()
+                                    .border_color(surface.border.opacity(0.45))
                             .child(
                                 h_flex()
                                     .flex_1()
@@ -307,6 +311,7 @@ impl ChatView {
                                     .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| {
                                         this.send_pending_attachments(window, cx);
                                     })),
+                                ),
                             ),
                     ),
                 ),

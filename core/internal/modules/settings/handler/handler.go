@@ -14,10 +14,16 @@ import (
 type Handler struct {
 	repo        settingsrepo.Repository
 	broadcaster ws.Broadcaster
+	onChange    func(changed map[string]string)
 }
 
 func NewHandler(repo settingsrepo.Repository, broadcaster ws.Broadcaster) *Handler {
 	return &Handler{repo: repo, broadcaster: broadcaster}
+}
+
+// SetOnChange registers a hook called after settings updates are persisted.
+func (h *Handler) SetOnChange(fn func(changed map[string]string)) {
+	h.onChange = fn
 }
 
 func (h *Handler) maskedSettings(all map[string]string) map[string]interface{} {
@@ -116,14 +122,26 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, http.StatusBadRequest, "contact_name_mode must be one of: 'profile', 'saved'")
 		return
 	}
+	if v, ok := updates[model.SettingMuseCustomIdentity]; ok && v != "true" && v != "false" {
+		httpx.WriteError(w, http.StatusBadRequest, "muse_custom_identity must be 'true' or 'false'")
+		return
+	}
 	for key, value := range updates {
 		if err := h.repo.Set(r.Context(), key, value); err != nil {
 			httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
 	}
-	if _, changed := updates[model.SettingContactNameMode]; changed && h.broadcaster != nil {
+	if h.onChange != nil {
+		h.onChange(updates)
+	}
+	_, namesChanged := updates[model.SettingContactNameMode]
+	_, museChanged := updates[model.SettingMuseCustomIdentity]
+	if (namesChanged || museChanged) && h.broadcaster != nil {
 		h.broadcaster.BroadcastMessage("chats_changed", map[string]string{"reason": "names"})
+	}
+	if museChanged && h.broadcaster != nil {
+		h.broadcaster.BroadcastMessage("bots_changed", map[string]string{"reason": "setting"})
 	}
 	all, err := h.repo.List(r.Context())
 	if err != nil {
