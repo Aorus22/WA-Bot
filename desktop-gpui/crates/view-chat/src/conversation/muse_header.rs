@@ -338,6 +338,7 @@ impl ChatView {
         let (nav_tip, is_back) = muse_nav_button(pages, self.sidebar_collapsed);
         let nav_pill = div()
             .id("btn-header-nav")
+            .block_mouse_except_scroll()
             .flex()
             .items_center()
             .justify_center()
@@ -367,6 +368,7 @@ impl ChatView {
             }));
 
         let right_pill = h_flex()
+            .block_mouse_except_scroll()
             .items_center()
             .gap_0p5()
             .px_1()
@@ -449,34 +451,37 @@ impl ChatView {
             .block_mouse_except_scroll()
             .child(wabot_ui::components::titlebar::drag_area());
         let profile_handlers = |el: Stateful<Div>| {
-            el.on_mouse_down(MouseButton::Left, cx.listener(|this, ev: &MouseDownEvent, _, _| {
-                this.header_press = Some(ev.position);
-            }))
-            .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, window, cx| {
-                let Some(start) = this.header_press else { return };
-                if ev.pressed_button != Some(MouseButton::Left) {
+            el.block_mouse_except_scroll()
+                .on_mouse_down(MouseButton::Left, cx.listener(|this, ev: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.header_press = Some(ev.position);
+                }))
+                .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, window, cx| {
+                    let Some(start) = this.header_press else { return };
+                    if ev.pressed_button != Some(MouseButton::Left) {
+                        this.header_press = None;
+                        return;
+                    }
+                    let (dx, dy) = (
+                        f32::from(ev.position.x - start.x),
+                        f32::from(ev.position.y - start.y),
+                    );
+                    if dx * dx + dy * dy > 36.0 {
+                        this.header_press = None;
+                        gpui_base::GlobalState::suppress_text_selection(cx);
+                        window.defer(cx, |window, cx| gpui_base::TextSelection::clear(window, cx));
+                        window.start_window_move();
+                    }
+                }))
+                .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                    cx.stop_propagation();
+                    if this.header_press.take().is_some() {
+                        this.toggle_info_sheet(cx);
+                    }
+                }))
+                .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, _| {
                     this.header_press = None;
-                    return;
-                }
-                let (dx, dy) = (
-                    f32::from(ev.position.x - start.x),
-                    f32::from(ev.position.y - start.y),
-                );
-                if dx * dx + dy * dy > 36.0 {
-                    this.header_press = None;
-                    gpui_base::GlobalState::suppress_text_selection(cx);
-                    window.defer(cx, |window, cx| gpui_base::TextSelection::clear(window, cx));
-                    window.start_window_move();
-                }
-            }))
-            .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, cx| {
-                if this.header_press.take().is_some() {
-                    this.toggle_info_sheet(cx);
-                }
-            }))
-            .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, _| {
-                this.header_press = None;
-            }))
+                }))
         };
 
         let wrapper = |el: Div| {
