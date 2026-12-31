@@ -81,6 +81,19 @@ func (s *BotIdentityService) MuseCustomEnabled(ctx context.Context) bool {
 	return val == "true"
 }
 
+// MuseAnimateEnabled reports whether animated Muse avatar display is on.
+// Default is false: only the exact value "true" turns it on.
+func (s *BotIdentityService) MuseAnimateEnabled(ctx context.Context) bool {
+	if s == nil || s.settingsRepo == nil {
+		return false
+	}
+	val, err := s.settingsRepo.Get(ctx, settingsmodel.SettingMuseAnimateAvatar)
+	if err != nil {
+		return false
+	}
+	return val == "true"
+}
+
 // LoadMuseIdentity returns Muse's stored identity and combined cache-bust version.
 func (s *BotIdentityService) LoadMuseIdentity() (*chatrepo.BotIdentity, int64) {
 	var id *chatrepo.BotIdentity
@@ -106,11 +119,12 @@ func (s *BotIdentityService) LoadMuseIdentity() (*chatrepo.BotIdentity, int64) {
 // (empty when clients should draw a neutral glyph), and version.
 func (s *BotIdentityService) ResolveMuseEffective(ctx context.Context, savedContactName string) (name, avatar string, version int64) {
 	customEnabled := s.MuseCustomEnabled(ctx)
+	animateEnabled := customEnabled && s.MuseAnimateEnabled(ctx)
 	id, ver := s.LoadMuseIdentity()
-	return resolveMuseFromIdentity(id, customEnabled, savedContactName, ver)
+	return resolveMuseFromIdentity(id, customEnabled, animateEnabled, savedContactName, ver)
 }
 
-func resolveMuseFromIdentity(id *chatrepo.BotIdentity, customEnabled bool, savedContactName string, version int64) (name, avatar string, outVer int64) {
+func resolveMuseFromIdentity(id *chatrepo.BotIdentity, customEnabled, animateEnabled bool, savedContactName string, version int64) (name, avatar string, outVer int64) {
 	if saved := strings.TrimSpace(savedContactName); saved != "" {
 		name = saved
 	} else if customEnabled {
@@ -126,9 +140,14 @@ func resolveMuseFromIdentity(id *chatrepo.BotIdentity, customEnabled bool, saved
 	}
 
 	rawAvatar := ""
-	if customEnabled && id != nil && strings.TrimSpace(id.CustomAvatar) != "" {
-		rawAvatar = strings.TrimSpace(id.CustomAvatar)
-	} else if id != nil && strings.TrimSpace(id.DefaultAvatar) != "" {
+	if customEnabled && id != nil {
+		if animateEnabled && strings.TrimSpace(id.CustomAvatarAnimated) != "" {
+			rawAvatar = strings.TrimSpace(id.CustomAvatarAnimated)
+		} else if strings.TrimSpace(id.CustomAvatar) != "" {
+			rawAvatar = strings.TrimSpace(id.CustomAvatar)
+		}
+	}
+	if rawAvatar == "" && id != nil && strings.TrimSpace(id.DefaultAvatar) != "" {
 		rawAvatar = strings.TrimSpace(id.DefaultAvatar)
 	}
 	if rawAvatar != "" {
@@ -197,8 +216,9 @@ func (s *BotIdentityService) ApplyChatAvatars(ctx context.Context, chats []chatr
 		return
 	}
 	customEnabled := s.MuseCustomEnabled(ctx)
+	animateEnabled := customEnabled && s.MuseAnimateEnabled(ctx)
 	id, ver := s.LoadMuseIdentity()
-	_, museAvatar, _ := resolveMuseFromIdentity(id, customEnabled, "", ver)
+	_, museAvatar, _ := resolveMuseFromIdentity(id, customEnabled, animateEnabled, "", ver)
 	for i := range chats {
 		if chats[i].Bot == chatmodel.BotMuse {
 			chats[i].Avatar = museAvatar

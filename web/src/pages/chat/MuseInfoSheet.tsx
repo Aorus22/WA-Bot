@@ -65,6 +65,7 @@ export function MuseInfoSheet({
 
 	const [libraryOpen, setLibraryOpen] = useState(false)
 	const [museCustomIdentity, setMuseCustomIdentity] = useState(false)
+	const [museAnimateAvatar, setMuseAnimateAvatar] = useState(false)
 	const [savingIdentity, setSavingIdentity] = useState(false)
 	const [loadingIdentity, setLoadingIdentity] = useState(false)
 
@@ -171,6 +172,7 @@ export function MuseInfoSheet({
 			.then((settings) => {
 				if (!cancelled) {
 					setMuseCustomIdentity(settings.muse_custom_identity === "true")
+					setMuseAnimateAvatar(settings.muse_animate_avatar === "true")
 				}
 			})
 			.catch(() => {})
@@ -193,6 +195,22 @@ export function MuseInfoSheet({
 			setMuseCustomIdentity((res.muse_custom_identity ?? (enabled ? "true" : "false")) === "true")
 		} catch (err) {
 			setMuseCustomIdentity(previous)
+			toast.error(err instanceof Error ? err.message : "Failed to save setting")
+		} finally {
+			setSavingIdentity(false)
+		}
+	}
+
+	const toggleMuseAnimateAvatar = async (enabled: boolean) => {
+		if (savingIdentity) return
+		const previous = museAnimateAvatar
+		setMuseAnimateAvatar(enabled)
+		setSavingIdentity(true)
+		try {
+			const res = await api.updateSettings({ muse_animate_avatar: enabled ? "true" : "false" })
+			setMuseAnimateAvatar((res.muse_animate_avatar ?? (enabled ? "true" : "false")) === "true")
+		} catch (err) {
+			setMuseAnimateAvatar(previous)
 			toast.error(err instanceof Error ? err.message : "Failed to save setting")
 		} finally {
 			setSavingIdentity(false)
@@ -313,6 +331,20 @@ export function MuseInfoSheet({
 											disabled={loadingIdentity || savingIdentity}
 											onCheckedChange={toggleMuseCustomIdentity}
 											aria-label="Show Muse's custom name and photo"
+										/>
+									</div>
+									<div className={`flex items-center justify-between gap-3 px-2 py-2 ${!museCustomIdentity ? "opacity-65" : ""}`}>
+										<div className="min-w-0 flex-1 space-y-0.5">
+											<p className="text-sm font-medium">Animate Muse's avatar</p>
+											<p className="text-xs text-muted-foreground">
+												Uses Muse's animated avatar when custom name and photo is enabled.
+											</p>
+										</div>
+										<Switch
+											checked={museAnimateAvatar}
+											disabled={loadingIdentity || savingIdentity}
+											onCheckedChange={toggleMuseAnimateAvatar}
+											aria-label="Animate Muse's avatar"
 										/>
 									</div>
 								)}

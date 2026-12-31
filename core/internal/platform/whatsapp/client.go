@@ -2624,17 +2624,36 @@ func (w *WhatsAppClient) SendAIMetadataOperation(
 }
 
 // DownloadEncryptedImage downloads and decrypts standard WhatsApp IMAGE media
-// (used for Muse avatar.secure_image payloads).
+// (used for Muse avatar.secure_image and Jarvis rich-response images).
 func (w *WhatsAppClient) DownloadEncryptedImage(
 	ctx context.Context,
 	directPath string,
 	encHash, fileHash, mediaKey []byte,
 ) ([]byte, error) {
+	return w.downloadEncryptedMedia(ctx, directPath, encHash, fileHash, mediaKey, whatsmeow.MediaImage)
+}
+
+// DownloadEncryptedVideo downloads and decrypts standard WhatsApp VIDEO media
+// (used for Muse avatar.secure_video_variants payloads).
+func (w *WhatsAppClient) DownloadEncryptedVideo(
+	ctx context.Context,
+	directPath string,
+	encHash, fileHash, mediaKey []byte,
+) ([]byte, error) {
+	return w.downloadEncryptedMedia(ctx, directPath, encHash, fileHash, mediaKey, whatsmeow.MediaVideo)
+}
+
+func (w *WhatsAppClient) downloadEncryptedMedia(
+	ctx context.Context,
+	directPath string,
+	encHash, fileHash, mediaKey []byte,
+	mediaType whatsmeow.MediaType,
+) ([]byte, error) {
 	cli := w.client
 	if cli == nil || !cli.IsLoggedIn() {
 		return nil, errors.New("whatsapp client is not logged in")
 	}
-	return cli.DownloadMediaWithPath(ctx, directPath, encHash, fileHash, mediaKey, whatsmeow.MediaImage, "", false)
+	return cli.DownloadMediaWithPath(ctx, directPath, encHash, fileHash, mediaKey, mediaType, "", false)
 }
 
 // FetchABPropsNode queries WhatsApp A/B props (<iq type="get" xmlns="abt"

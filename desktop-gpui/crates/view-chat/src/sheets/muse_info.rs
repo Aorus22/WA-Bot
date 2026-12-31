@@ -22,6 +22,7 @@ impl ChatView {
                         view.update(cx, |this, cx| {
                             if let Ok(Ok(settings)) = res {
                                 this.muse_custom_identity = settings.muse_custom_identity();
+                                this.muse_animate_avatar = settings.muse_animate_avatar();
                                 cx.notify();
                             }
                         });
@@ -63,6 +64,49 @@ impl ChatView {
                                 }
                                 _ => {
                                     this.muse_custom_identity = prev;
+                                    toast::error("Failed to save setting", cx);
+                                }
+                            }
+                            cx.notify();
+                        });
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub(crate) fn toggle_muse_animate_avatar_from_info(&mut self, cx: &mut Context<Self>) {
+        if self.muse_identity_saving {
+            return;
+        }
+        let prev = self.muse_animate_avatar;
+        let next = !prev;
+        self.muse_animate_avatar = next;
+        self.muse_identity_saving = true;
+        cx.notify();
+
+        let base_url = Self::compose_base_url(cx);
+        let mut data = HashMap::new();
+        data.insert(
+            "muse_animate_avatar".to_string(),
+            if next { "true" } else { "false" }.to_string(),
+        );
+        cx.spawn(move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let cx = cx.clone();
+            async move {
+                let client = HttpClient::new(&base_url);
+                let res = wabot_core::runtime::spawn(async move { client.update_settings(&data).await }).await;
+                let _ = cx.update(|cx: &mut App| {
+                    if let Some(view) = this.upgrade() {
+                        view.update(cx, |this, cx| {
+                            this.muse_identity_saving = false;
+                            match res {
+                                Ok(Ok(settings)) => {
+                                    this.muse_animate_avatar = settings.muse_animate_avatar();
+                                }
+                                _ => {
+                                    this.muse_animate_avatar = prev;
                                     toast::error("Failed to save setting", cx);
                                 }
                             }
@@ -142,59 +186,121 @@ impl ChatView {
             match section {
                 MuseInfoSection::Identity => {
                     root = root.child(
-                        h_flex()
+                        v_flex()
                             .w_full()
-                            .items_center()
-                            .justify_between()
-                            .gap_3()
-                            .px_2()
-                            .py_2()
+                            .gap_1()
                             .child(
-                                v_flex()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .gap_0p5()
+                                h_flex()
+                                    .w_full()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_3()
+                                    .px_2()
+                                    .py_2()
                                     .child(
-                                        div()
-                                            .text_sm()
-                                            .font_weight(FontWeight::MEDIUM)
-                                            .text_color(text_color)
-                                            .child("Show Muse's custom name and photo"),
+                                        v_flex()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .gap_0p5()
+                                            .child(
+                                                div()
+                                                    .text_sm()
+                                                    .font_weight(FontWeight::MEDIUM)
+                                                    .text_color(text_color)
+                                                    .child("Show Muse's custom name and photo"),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .text_color(muted_text)
+                                                    .child("When off, show the name Muse and the default photo."),
+                                            ),
                                     )
                                     .child(
                                         div()
-                                            .text_xs()
-                                            .text_color(muted_text)
-                                            .child("When off, show the name Muse and the default photo."),
+                                            .id("muse-info-toggle-custom-identity")
+                                            .w(px(38.0))
+                                            .h(px(22.0))
+                                            .flex_none()
+                                            .rounded_full()
+                                            .p_0p5()
+                                            .cursor_pointer()
+                                            .when(self.muse_identity_saving, |el| el.opacity(0.6))
+                                            .bg(if self.muse_custom_identity {
+                                                primary_color
+                                            } else {
+                                                border_color
+                                            })
+                                            .flex()
+                                            .items_center()
+                                            .child(
+                                                div()
+                                                    .size(px(18.0))
+                                                    .rounded_full()
+                                                    .bg(rgb(0xffffff))
+                                                    .ml(if self.muse_custom_identity { px(16.0) } else { px(1.0) }),
+                                            )
+                                            .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                                                this.toggle_muse_custom_identity_from_info(cx);
+                                            })),
                                     ),
                             )
                             .child(
-                                div()
-                                    .id("muse-info-toggle-custom-identity")
-                                    .w(px(38.0))
-                                    .h(px(22.0))
-                                    .flex_none()
-                                    .rounded_full()
-                                    .p_0p5()
-                                    .cursor_pointer()
-                                    .when(self.muse_identity_saving, |el| el.opacity(0.6))
-                                    .bg(if self.muse_custom_identity {
-                                        primary_color
-                                    } else {
-                                        border_color
-                                    })
-                                    .flex()
+                                h_flex()
+                                    .w_full()
                                     .items_center()
+                                    .justify_between()
+                                    .gap_3()
+                                    .px_2()
+                                    .py_2()
+                                    .when(!self.muse_custom_identity, |el| el.opacity(0.65))
+                                    .child(
+                                        v_flex()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .gap_0p5()
+                                            .child(
+                                                div()
+                                                    .text_sm()
+                                                    .font_weight(FontWeight::MEDIUM)
+                                                    .text_color(text_color)
+                                                    .child("Animate Muse's avatar"),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .text_color(muted_text)
+                                                    .child("Uses Muse's animated avatar when custom name and photo is enabled."),
+                                            ),
+                                    )
                                     .child(
                                         div()
-                                            .size(px(18.0))
+                                            .id("muse-info-toggle-animate-avatar")
+                                            .w(px(38.0))
+                                            .h(px(22.0))
+                                            .flex_none()
                                             .rounded_full()
-                                            .bg(rgb(0xffffff))
-                                            .ml(if self.muse_custom_identity { px(16.0) } else { px(1.0) }),
-                                    )
-                                    .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
-                                        this.toggle_muse_custom_identity_from_info(cx);
-                                    })),
+                                            .p_0p5()
+                                            .cursor_pointer()
+                                            .when(self.muse_identity_saving, |el| el.opacity(0.6))
+                                            .bg(if self.muse_animate_avatar {
+                                                primary_color
+                                            } else {
+                                                border_color
+                                            })
+                                            .flex()
+                                            .items_center()
+                                            .child(
+                                                div()
+                                                    .size(px(18.0))
+                                                    .rounded_full()
+                                                    .bg(rgb(0xffffff))
+                                                    .ml(if self.muse_animate_avatar { px(16.0) } else { px(1.0) }),
+                                            )
+                                            .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                                                this.toggle_muse_animate_avatar_from_info(cx);
+                                            })),
+                                    ),
                             ),
                     );
                 }

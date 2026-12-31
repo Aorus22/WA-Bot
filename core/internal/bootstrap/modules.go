@@ -138,7 +138,9 @@ func initModules(
 	systemMod.Handler.SetBotAvatarResolver(chatMod.BotIdentity.BotAvatarPath)
 	chatMod.BotIdentity.SetAvatarInvalidator(systemMod.Handler.InvalidateAvatar)
 	settingsMod.Handler.SetOnChange(func(changed map[string]string) {
-		if _, ok := changed[settingsmodel.SettingMuseCustomIdentity]; ok {
+		_, idChanged := changed[settingsmodel.SettingMuseCustomIdentity]
+		_, animChanged := changed[settingsmodel.SettingMuseAnimateAvatar]
+		if idChanged || animChanged {
 			chatMod.BotIdentity.BumpSettingEpoch()
 		}
 	})

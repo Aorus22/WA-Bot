@@ -117,6 +117,7 @@ impl SettingsView {
             read_receipts: true,
             contact_name_mode: "profile".to_string(),
             muse_custom_identity: false,
+            muse_animate_avatar: false,
             is_saving_muse_identity: false,
 
             tts_provider: String::new(),
@@ -205,6 +206,7 @@ impl SettingsView {
                                 this.read_receipts = settings_resp.read_receipts();
                                 this.contact_name_mode = settings_resp.contact_name_mode().to_string();
                                 this.muse_custom_identity = settings_resp.muse_custom_identity();
+                                this.muse_animate_avatar = settings_resp.muse_animate_avatar();
                                 this.tts_provider = settings_resp.call_tts_provider().to_string();
                                 this.tts_default_voice = settings_resp.call_tts_default_voice().to_string();
                                 this.fish_audio_model = settings_resp.call_tts_fish_audio_model().to_string();
@@ -916,6 +918,49 @@ impl SettingsView {
                                 _ => {
                                     this.muse_custom_identity = previous;
                                     toast::error("Failed to update Muse identity setting", cx);
+                                }
+                            }
+                            cx.notify();
+                        });
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub fn toggle_muse_animate_avatar(&mut self, cx: &mut Context<Self>) {
+        if self.is_saving_muse_identity {
+            return;
+        }
+        let next = !self.muse_animate_avatar;
+        let previous = self.muse_animate_avatar;
+        self.muse_animate_avatar = next;
+        self.is_saving_muse_identity = true;
+        cx.notify();
+
+        let base_url = if cx.has_global::<AuthState>() {
+            AuthState::global(cx).base_url.clone()
+        } else {
+            "http://127.0.0.1:3000/api".to_string()
+        };
+        let mut data = HashMap::new();
+        data.insert("muse_animate_avatar".to_string(), if next { "true" } else { "false" }.to_string());
+
+        cx.spawn(move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let cx_handle = cx.clone();
+            async move {
+                let client = HttpClient::new(&base_url);
+                let res = wabot_core::runtime::spawn(async move { client.update_settings(&data).await }).await;
+                let _ = cx_handle.update(|cx: &mut App| {
+                    if let Some(view) = this.upgrade() {
+                        view.update(cx, |this, cx| {
+                            this.is_saving_muse_identity = false;
+                            match res {
+                                Ok(Ok(resp)) => this.muse_animate_avatar = resp.muse_animate_avatar(),
+                                _ => {
+                                    this.muse_animate_avatar = previous;
+                                    toast::error("Failed to update Muse avatar animation setting", cx);
                                 }
                             }
                             cx.notify();

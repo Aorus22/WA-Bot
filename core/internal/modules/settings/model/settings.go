@@ -5,6 +5,7 @@ const (
 	NameModeProfile           = "profile"
 	NameModeSaved             = "saved"
 	SettingMuseCustomIdentity = "muse_custom_identity"
+	SettingMuseAnimateAvatar  = "muse_animate_avatar"
 )
 
 // ManagedKeys are the only keys the settings API may read/write.
@@ -23,6 +24,7 @@ var ManagedKeys = []string{
 	"read_receipts",
 	SettingContactNameMode,
 	SettingMuseCustomIdentity,
+	SettingMuseAnimateAvatar,
 }
 
 // SecretKeys are masked in API responses so raw secrets never leak.

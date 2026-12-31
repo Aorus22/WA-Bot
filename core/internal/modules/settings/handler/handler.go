@@ -126,6 +126,10 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, http.StatusBadRequest, "muse_custom_identity must be 'true' or 'false'")
 		return
 	}
+	if v, ok := updates[model.SettingMuseAnimateAvatar]; ok && v != "true" && v != "false" {
+		httpx.WriteError(w, http.StatusBadRequest, "muse_animate_avatar must be 'true' or 'false'")
+		return
+	}
 	for key, value := range updates {
 		if err := h.repo.Set(r.Context(), key, value); err != nil {
 			httpx.WriteError(w, http.StatusInternalServerError, err.Error())
@@ -136,7 +140,9 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 		h.onChange(updates)
 	}
 	_, namesChanged := updates[model.SettingContactNameMode]
-	_, museChanged := updates[model.SettingMuseCustomIdentity]
+	_, museIdentityChanged := updates[model.SettingMuseCustomIdentity]
+	_, museAnimChanged := updates[model.SettingMuseAnimateAvatar]
+	museChanged := museIdentityChanged || museAnimChanged
 	if (namesChanged || museChanged) && h.broadcaster != nil {
 		h.broadcaster.BroadcastMessage("chats_changed", map[string]string{"reason": "names"})
 	}

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -18,13 +19,26 @@ import (
 // no readable text, image, source, or status payload.
 const AIResponsePlaceholder = "[AI response]"
 
-// ParsedAIImageDownload describes an expiring remote image URL extracted from
+// EncryptedAIImage holds WhatsApp MMG encrypted media fields extracted from
+// Muse's XMSGGenAIJarvisPayload (jarvis_envelope.file_metadata).
+type EncryptedAIImage struct {
+	DirectPath       string
+	MediaKeyB64      string
+	FileEncSHA256B64 string
+	FileSHA256B64    string
+	FileLength       uint64
+	MediaType        string
+	MimeType         string
+}
+
+// ParsedAIImageDownload describes a remote or encrypted image extracted from
 // a rich response so callers can download it asynchronously without storing
-// remote URLs in extra.ai.
+// remote URLs or encryption keys in extra.ai.
 type ParsedAIImageDownload struct {
 	BlockIndex  int
 	ImageIndex  int
 	RemoteURL   string
+	Encrypted   *EncryptedAIImage
 	MimeType    string
 	ExpiresAt   int64
 	ContentHash string
@@ -196,8 +210,12 @@ func ParseRichResponseData(data []byte, assistant string, editType waTypes.BotEd
 
 	if len(data) > 0 {
 		var root struct {
-			ResponseID string            `json:"response_id"`
-			Sections   []json.RawMessage `json:"sections"`
+			ResponseID         string            `json:"response_id"`
+			Sections           []json.RawMessage `json:"sections"`
+			PassthroughPayload struct {
+				TypeName       string `json:"__typename"`
+				JarvisEnvelope string `json:"jarvis_envelope"`
+			} `json:"passthrough_payload"`
 		}
 		if err := json.Unmarshal(data, &root); err == nil {
 			meta.ResponseID = root.ResponseID
@@ -224,6 +242,13 @@ func ParseRichResponseData(data []byte, assistant string, editType waTypes.BotEd
 					prims = append(prims, vm.Primitives...)
 				}
 				parseSectionPrimitives(prims, &meta.Blocks, &downloads, &hasInProgress)
+			}
+
+			if strings.TrimSpace(root.PassthroughPayload.JarvisEnvelope) != "" &&
+				!hasAIImageBlock(meta.Blocks) {
+				if jImages, jDLs := parseJarvisEnvelopeImages(root.PassthroughPayload.JarvisEnvelope); len(jImages) > 0 {
+					meta.Blocks, downloads = injectJarvisImages(meta.Blocks, downloads, jImages, jDLs)
+				}
 			}
 		}
 	}
@@ -592,6 +617,166 @@ func parseImaginePrimitive(raw json.RawMessage) (*chatmodel.AIImage, *ParsedAIIm
 		img.Failed = true
 	}
 	return img, dl, generating
+}
+
+var jarvisMarkdownImageRe = regexp.MustCompile(`!\[[^\]]*\]\((sandbox://[^)\s]+)\)`)
+
+func hasAIImageBlock(blocks []chatmodel.AIBlock) bool {
+	for _, b := range blocks {
+		if b.Type == "images" && len(b.Images) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func stripBidiIsolates(s string) string {
+	return strings.NewReplacer("\u2066", "", "\u2067", "", "\u2068", "", "\u2069", "").Replace(s)
+}
+
+func isJarvisUnsupportedMediaBoilerplate(text string) bool {
+	clean := strings.ToLower(strings.TrimSpace(stripBidiIsolates(text)))
+	return strings.HasPrefix(clean, "media in this message can be viewed in whatsapp")
+}
+
+func isJarvisPhotoPlaceholder(text string) bool {
+	clean := strings.TrimSpace(stripBidiIsolates(text))
+	return strings.HasPrefix(clean, "Photo:") || strings.HasPrefix(clean, "Foto:")
+}
+
+func parseJarvisEnvelopeImages(rawEnvelope string) ([]chatmodel.AIImage, []ParsedAIImageDownload) {
+	var env struct {
+		FileMetadata map[string]struct {
+			ContentHash    string `json:"content_hash"`
+			Filename       string `json:"filename"`
+			MimeType       string `json:"mime_type"`
+			SizeBytes      uint64 `json:"size_bytes"`
+			EncryptedMedia *struct {
+				DirectPath       string `json:"direct_path"`
+				MediaKeyB64      string `json:"media_key_b64"`
+				FileEncSHA256B64 string `json:"file_enc_sha256_b64"`
+				FileSHA256B64    string `json:"file_sha256_b64"`
+				FileLength       uint64 `json:"file_length"`
+				MediaType        string `json:"media_type"`
+				MimeType         string `json:"mime_type"`
+			} `json:"encrypted_media"`
+		} `json:"file_metadata"`
+		StreamEventRow struct {
+			DisplayText string `json:"display_text"`
+		} `json:"stream_event_row"`
+	}
+	if err := json.Unmarshal([]byte(rawEnvelope), &env); err != nil || len(env.FileMetadata) == 0 {
+		return nil, nil
+	}
+
+	// Preserve image order from stream_event_row.display_text, then append any
+	// remaining keys in deterministic sorted order.
+	seen := make(map[string]bool, len(env.FileMetadata))
+	var orderedKeys []string
+	for _, m := range jarvisMarkdownImageRe.FindAllStringSubmatch(env.StreamEventRow.DisplayText, -1) {
+		key := m[1]
+		if _, ok := env.FileMetadata[key]; ok && !seen[key] {
+			seen[key] = true
+			orderedKeys = append(orderedKeys, key)
+		}
+	}
+	var rest []string
+	for key := range env.FileMetadata {
+		if !seen[key] {
+			rest = append(rest, key)
+		}
+	}
+	sort.Strings(rest)
+	orderedKeys = append(orderedKeys, rest...)
+
+	var images []chatmodel.AIImage
+	var downloads []ParsedAIImageDownload
+	for _, key := range orderedKeys {
+		entry := env.FileMetadata[key]
+		em := entry.EncryptedMedia
+		if em == nil {
+			continue
+		}
+		mediaType := strings.ToLower(strings.TrimSpace(em.MediaType))
+		mimeType := strings.ToLower(strings.TrimSpace(em.MimeType))
+		if mimeType == "" {
+			mimeType = strings.ToLower(strings.TrimSpace(entry.MimeType))
+		}
+		isImage := mediaType == "image" || (mediaType == "" && strings.HasPrefix(mimeType, "image/"))
+		if !isImage {
+			continue
+		}
+		if strings.TrimSpace(em.DirectPath) == "" ||
+			strings.TrimSpace(em.MediaKeyB64) == "" ||
+			strings.TrimSpace(em.FileEncSHA256B64) == "" ||
+			strings.TrimSpace(em.FileSHA256B64) == "" {
+			continue
+		}
+		contentHash := strings.TrimSpace(entry.ContentHash)
+		if contentHash == "" {
+			contentHash = strings.TrimSpace(em.FileSHA256B64)
+		}
+		fileLen := em.FileLength
+		if fileLen == 0 {
+			fileLen = entry.SizeBytes
+		}
+		imgIdx := len(images)
+		images = append(images, chatmodel.AIImage{
+			MimeType:    mimeType,
+			ContentHash: contentHash,
+			Status:      "READY",
+		})
+		downloads = append(downloads, ParsedAIImageDownload{
+			ImageIndex: imgIdx,
+			MimeType:   mimeType,
+			ContentHash: contentHash,
+			Encrypted: &EncryptedAIImage{
+				DirectPath:       strings.TrimSpace(em.DirectPath),
+				MediaKeyB64:      strings.TrimSpace(em.MediaKeyB64),
+				FileEncSHA256B64: strings.TrimSpace(em.FileEncSHA256B64),
+				FileSHA256B64:    strings.TrimSpace(em.FileSHA256B64),
+				FileLength:       fileLen,
+				MediaType:        mediaType,
+				MimeType:         mimeType,
+			},
+		})
+	}
+	return images, downloads
+}
+
+func injectJarvisImages(
+	blocks []chatmodel.AIBlock,
+	existingDLs []ParsedAIImageDownload,
+	images []chatmodel.AIImage,
+	newDLs []ParsedAIImageDownload,
+) ([]chatmodel.AIBlock, []ParsedAIImageDownload) {
+	out := make([]chatmodel.AIBlock, 0, len(blocks)+1)
+	imgBlockIdx := -1
+	inserted := false
+	for _, b := range blocks {
+		if b.Type == "markdown" {
+			if isJarvisUnsupportedMediaBoilerplate(b.Text) {
+				continue
+			}
+			if isJarvisPhotoPlaceholder(b.Text) {
+				if !inserted {
+					imgBlockIdx = len(out)
+					out = append(out, chatmodel.AIBlock{Type: "images", Images: images})
+					inserted = true
+				}
+				continue
+			}
+		}
+		out = append(out, b)
+	}
+	if !inserted {
+		imgBlockIdx = len(out)
+		out = append(out, chatmodel.AIBlock{Type: "images", Images: images})
+	}
+	for i := range newDLs {
+		newDLs[i].BlockIndex = imgBlockIdx
+	}
+	return out, append(existingDLs, newDLs...)
 }
 
 func buildAIPlainText(blocks []chatmodel.AIBlock) string {

@@ -137,6 +137,7 @@ pub struct SettingsView {
     pub read_receipts: bool,
     pub contact_name_mode: String,
     pub muse_custom_identity: bool,
+    pub muse_animate_avatar: bool,
     pub is_saving_muse_identity: bool,
 
     // TTS settings

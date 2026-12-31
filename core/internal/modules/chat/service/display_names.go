@@ -50,6 +50,7 @@ type NameResolver struct {
 	svc             *NameService
 	mode            string
 	museCustom      bool
+	museAnimate     bool
 	museIdentity    *chatrepo.BotIdentity
 	museIdentityVer int64
 	own             map[string]bool
@@ -70,14 +71,19 @@ func (s *NameService) Resolver(bulk bool) *NameResolver {
 		}
 	}
 	museCustom := false
+	museAnimate := false
 	var museIdentity *chatrepo.BotIdentity
 	var museVer int64 = 1
 	if s.botIdentity != nil {
 		museCustom = s.botIdentity.MuseCustomEnabled(context.Background())
+		museAnimate = museCustom && s.botIdentity.MuseAnimateEnabled(context.Background())
 		museIdentity, museVer = s.botIdentity.LoadMuseIdentity()
 	} else if s.settingsRepo != nil {
 		if value, err := s.settingsRepo.Get(context.Background(), settingsmodel.SettingMuseCustomIdentity); err == nil && value == "true" {
 			museCustom = true
+			if anim, err := s.settingsRepo.Get(context.Background(), settingsmodel.SettingMuseAnimateAvatar); err == nil && anim == "true" {
+				museAnimate = true
+			}
 		}
 	}
 	own := make(map[string]bool)
@@ -100,6 +106,7 @@ func (s *NameService) Resolver(bulk bool) *NameResolver {
 		svc:             s,
 		mode:            mode,
 		museCustom:      museCustom,
+		museAnimate:     museAnimate,
 		museIdentity:    museIdentity,
 		museIdentityVer: museVer,
 		own:             own,
@@ -115,7 +122,7 @@ func (r *NameResolver) Resolve(jid, stored string) string {
 	if botName := chatmodel.BotDisplayName(jid); botName != "" {
 		saved := r.savedContactName(jid)
 		if chatmodel.BotKind(jid) == chatmodel.BotMuse {
-			name, _, _ := resolveMuseFromIdentity(r.museIdentity, r.museCustom, saved, r.museIdentityVer)
+			name, _, _ := resolveMuseFromIdentity(r.museIdentity, r.museCustom, false, saved, r.museIdentityVer)
 			return name
 		}
 		if saved != "" {
@@ -239,7 +246,7 @@ func (s *NameService) ApplyChatNames(chats []chatrepo.Chat) {
 }
 
 func (r *NameResolver) ApplyChatNames(chats []chatrepo.Chat) {
-	_, museAvatar, _ := resolveMuseFromIdentity(r.museIdentity, r.museCustom, "", r.museIdentityVer)
+	_, museAvatar, _ := resolveMuseFromIdentity(r.museIdentity, r.museCustom, r.museAnimate, "", r.museIdentityVer)
 	for i := range chats {
 		if !chats[i].IsGroup {
 			if name := r.Resolve(chats[i].ID, chats[i].Name); name != "" {

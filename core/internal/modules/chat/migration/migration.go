@@ -127,6 +127,7 @@ func Up(db *sql.DB) error {
 			bot_jid TEXT PRIMARY KEY,
 			custom_name TEXT NOT NULL DEFAULT '',
 			custom_avatar TEXT NOT NULL DEFAULT '',
+			custom_avatar_animated TEXT NOT NULL DEFAULT '',
 			default_name TEXT NOT NULL DEFAULT '',
 			default_avatar TEXT NOT NULL DEFAULT '',
 			version INTEGER NOT NULL DEFAULT 1,
@@ -243,6 +244,7 @@ func Up(db *sql.DB) error {
 	_, _ = db.Exec("ALTER TABLE chats ADD COLUMN deleted_at INTEGER")
 	_, _ = db.Exec("ALTER TABLE contacts ADD COLUMN about TEXT")
 	_, _ = db.Exec("ALTER TABLE chats ADD COLUMN ephemeral_secs INTEGER DEFAULT 0")
+	_, _ = db.Exec("ALTER TABLE bot_identities ADD COLUMN custom_avatar_animated TEXT NOT NULL DEFAULT ''")
 	// Partial indexes rely on migrated columns (deleted_at, raw_message, fwd_proto).
 	_, _ = db.Exec(`CREATE INDEX IF NOT EXISTS idx_messages_live_media_repair
 		ON messages(id)

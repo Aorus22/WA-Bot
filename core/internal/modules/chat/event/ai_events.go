@@ -23,8 +23,9 @@ import (
 )
 
 const (
-	aiHistoryRepairName = "ai_history_repair_v1"
-	maxAIImageBytes     = 15 << 20
+	aiHistoryRepairName     = "ai_history_repair_v1"
+	aiJarvisMediaRepairName = "ai_jarvis_media_repair_v1"
+	maxAIImageBytes         = 15 << 20
 )
 
 // AIHistoryRepairStats summarizes a run of RepairAIHistory.
@@ -322,42 +323,77 @@ func (h *WhatsAppEventHandler) downloadAIImages(targetID, chatID string, downloa
 	results := make([]imageResult, 0, len(downloads))
 
 	for _, dl := range downloads {
-		if dl.ExpiresAt > 0 && nowMs > dl.ExpiresAt {
-			results = append(results, imageResult{dl: dl, failed: true})
-			continue
-		}
-		if !whatsapp.IsPublicHTTPURL(dl.RemoteURL) {
-			results = append(results, imageResult{dl: dl, failed: true})
-			continue
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, dl.RemoteURL, nil)
-		if err != nil {
+		var data []byte
+		var ct string
+		if dl.Encrypted != nil {
+			if dl.Encrypted.FileLength > maxAIImageBytes {
+				results = append(results, imageResult{dl: dl, failed: true})
+				continue
+			}
+			mediaKey, kErr := decodeHatchBase64(dl.Encrypted.MediaKeyB64)
+			encHash, eErr := decodeHatchBase64(dl.Encrypted.FileEncSHA256B64)
+			fileHash, fErr := decodeHatchBase64(dl.Encrypted.FileSHA256B64)
+			if kErr != nil || eErr != nil || fErr != nil || len(mediaKey) == 0 || dl.Encrypted.DirectPath == "" {
+				results = append(results, imageResult{dl: dl, failed: true})
+				continue
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			var err error
+			if h.aiEncryptedDownloader != nil {
+				data, err = h.aiEncryptedDownloader(ctx, dl.Encrypted.DirectPath, encHash, fileHash, mediaKey)
+			} else if h.waClient != nil {
+				data, err = h.waClient.DownloadEncryptedImage(ctx, dl.Encrypted.DirectPath, encHash, fileHash, mediaKey)
+			} else {
+				err = fmt.Errorf("whatsapp client unavailable")
+			}
 			cancel()
-			results = append(results, imageResult{dl: dl, failed: true})
-			continue
-		}
-		resp, err := client.Do(req)
-		if err != nil {
-			cancel()
-			results = append(results, imageResult{dl: dl, failed: true})
-			continue
-		}
-		ct := strings.ToLower(strings.TrimSpace(resp.Header.Get("Content-Type")))
-		if resp.StatusCode < 200 || resp.StatusCode >= 300 || (ct != "" && !strings.HasPrefix(ct, "image/")) {
+			if err != nil || len(data) == 0 || len(data) > maxAIImageBytes {
+				results = append(results, imageResult{dl: dl, failed: true})
+				continue
+			}
+			ct = strings.ToLower(strings.TrimSpace(dl.Encrypted.MimeType))
+		} else {
+			if dl.ExpiresAt > 0 && nowMs > dl.ExpiresAt {
+				results = append(results, imageResult{dl: dl, failed: true})
+				continue
+			}
+			if !whatsapp.IsPublicHTTPURL(dl.RemoteURL) {
+				results = append(results, imageResult{dl: dl, failed: true})
+				continue
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, dl.RemoteURL, nil)
+			if err != nil {
+				cancel()
+				results = append(results, imageResult{dl: dl, failed: true})
+				continue
+			}
+			resp, err := client.Do(req)
+			if err != nil {
+				cancel()
+				results = append(results, imageResult{dl: dl, failed: true})
+				continue
+			}
+			ct = strings.ToLower(strings.TrimSpace(resp.Header.Get("Content-Type")))
+			if resp.StatusCode < 200 || resp.StatusCode >= 300 || (ct != "" && !strings.HasPrefix(ct, "image/")) {
+				resp.Body.Close()
+				cancel()
+				results = append(results, imageResult{dl: dl, failed: true})
+				continue
+			}
+			data, err = io.ReadAll(io.LimitReader(resp.Body, maxAIImageBytes+1))
 			resp.Body.Close()
 			cancel()
+			if err != nil || len(data) == 0 || len(data) > maxAIImageBytes {
+				results = append(results, imageResult{dl: dl, failed: true})
+				continue
+			}
+		}
+		ext, ok := aiSafeImageExt(data, ct, dl.MimeType)
+		if !ok {
 			results = append(results, imageResult{dl: dl, failed: true})
 			continue
 		}
-		data, err := io.ReadAll(io.LimitReader(resp.Body, maxAIImageBytes+1))
-		resp.Body.Close()
-		cancel()
-		if err != nil || len(data) == 0 || len(data) > maxAIImageBytes {
-			results = append(results, imageResult{dl: dl, failed: true})
-			continue
-		}
-		ext := aiImageExt(ct, dl.MimeType)
 		filename := fmt.Sprintf("ai_img_%s_%d_%d%s", safeID, dl.BlockIndex, dl.ImageIndex, ext)
 		saveCtx, saveCancel := context.WithTimeout(context.Background(), 15*time.Second)
 		_, saveErr := h.storage.Save(saveCtx, filename, bytes.NewReader(data))
@@ -437,6 +473,30 @@ func (h *WhatsAppEventHandler) downloadAIImages(targetID, chatID string, downloa
 	}
 }
 
+func aiSafeImageExt(data []byte, contentType, fallbackMime string) (string, bool) {
+	if len(data) == 0 || len(data) > maxAIImageBytes {
+		return "", false
+	}
+	sniff := strings.ToLower(http.DetectContentType(data))
+	if strings.Contains(sniff, "svg") || strings.Contains(sniff, "html") || strings.Contains(sniff, "xml") {
+		return "", false
+	}
+	switch {
+	case bytes.HasPrefix(data, []byte("\xff\xd8\xff")):
+		return ".jpg", true
+	case bytes.HasPrefix(data, []byte{0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a}):
+		return ".png", true
+	case len(data) >= 12 && bytes.HasPrefix(data, []byte("RIFF")) && bytes.Equal(data[8:12], []byte("WEBP")):
+		return ".webp", true
+	case bytes.HasPrefix(data, []byte("GIF87a")) || bytes.HasPrefix(data, []byte("GIF89a")):
+		return ".gif", true
+	}
+	if strings.HasPrefix(sniff, "image/") {
+		return aiImageExt(contentType, fallbackMime), true
+	}
+	return "", false
+}
+
 func aiImageExt(contentType, fallbackMime string) string {
 	mime := contentType
 	if mime == "" {
@@ -469,28 +529,119 @@ func (h *WhatsAppEventHandler) RunAIRepair() {
 		}
 	}
 
-	if h.msgStore.HasRepairRun(aiHistoryRepairName) {
+	if !h.msgStore.HasRepairRun(aiHistoryRepairName) {
+		parseFn := func(chat types.JID, webMsg *waWeb.WebMessageInfo) (*events.Message, error) {
+			if h.waClient != nil && h.waClient.CoreClient() != nil {
+				return h.waClient.CoreClient().ParseWebMessage(chat, webMsg)
+			}
+			return parseWebMessageFallback(chat, webMsg), nil
+		}
+		stats, err := RepairAIHistory(h.msgStore, parseFn, h.customSavedContactName)
+		if err != nil {
+			fmt.Printf("[AI] History repair failed: %v\n", err)
+		} else {
+			_ = h.msgStore.MarkRepairRun(aiHistoryRepairName)
+			if stats.RecoveredVisible > 0 || stats.RecoveredHidden > 0 || stats.AlbumItemsAdded > 0 {
+				fmt.Printf("[AI] History repair recovered visible=%d hidden=%d albums=%d albumItems=%d (scanned=%d errors=%d)\n",
+					stats.RecoveredVisible, stats.RecoveredHidden, stats.AlbumsCreated, stats.AlbumItemsAdded, stats.CandidatesScanned, stats.Errors)
+				if stats.RecoveredVisible > 0 && h.httpServer != nil {
+					h.httpServer.BroadcastMessage("chats_changed", map[string]interface{}{"reason": "ai_repair"})
+				}
+			}
+		}
+	}
+
+	if !h.msgStore.HasRepairRun(aiJarvisMediaRepairName) {
+		h.runJarvisMediaRepair()
+	}
+}
+
+type pendingJarvisDownload struct {
+	msgID     string
+	chatID    string
+	downloads []chatsvc.ParsedAIImageDownload
+}
+
+// runJarvisMediaRepair re-parses existing Muse rich-response messages that
+// carry XMSGGenAIJarvisPayload encrypted images so older chats display them too.
+func (h *WhatsAppEventHandler) runJarvisMediaRepair() {
+	if h.msgStore == nil || h.storage == nil {
 		return
 	}
-	parseFn := func(chat types.JID, webMsg *waWeb.WebMessageInfo) (*events.Message, error) {
-		if h.waClient != nil && h.waClient.CoreClient() != nil {
-			return h.waClient.CoreClient().ParseWebMessage(chat, webMsg)
-		}
-		return parseWebMessageFallback(chat, webMsg), nil
+	if h.waClient != nil && !h.waClient.IsConnected() {
+		return
 	}
-	stats, err := RepairAIHistory(h.msgStore, parseFn, h.customSavedContactName)
+	repaired, pending, err := RepairJarvisMediaRows(h.msgStore)
 	if err != nil {
-		fmt.Printf("[AI] History repair failed: %v\n", err)
+		fmt.Printf("[AI] Jarvis media repair failed: %v\n", err)
 		return
 	}
-	_ = h.msgStore.MarkRepairRun(aiHistoryRepairName)
-	if stats.RecoveredVisible > 0 || stats.RecoveredHidden > 0 || stats.AlbumItemsAdded > 0 {
-		fmt.Printf("[AI] History repair recovered visible=%d hidden=%d albums=%d albumItems=%d (scanned=%d errors=%d)\n",
-			stats.RecoveredVisible, stats.RecoveredHidden, stats.AlbumsCreated, stats.AlbumItemsAdded, stats.CandidatesScanned, stats.Errors)
-		if stats.RecoveredVisible > 0 && h.httpServer != nil {
-			h.httpServer.BroadcastMessage("chats_changed", map[string]interface{}{"reason": "ai_repair"})
-		}
+	if repaired > 0 {
+		fmt.Printf("[AI] Jarvis media repair updated %d message(s)\n", repaired)
+		_ = h.msgStore.MarkRepairRun(aiJarvisMediaRepairName)
+		go func() {
+			for _, job := range pending {
+				h.downloadAIImages(job.msgID, job.chatID, job.downloads)
+			}
+		}()
+		return
 	}
+	_ = h.msgStore.MarkRepairRun(aiJarvisMediaRepairName)
+}
+
+// RepairJarvisMediaRows updates stored AI messages whose raw protobuf contains
+// jarvis_envelope encrypted image metadata, returning pending downloads.
+func RepairJarvisMediaRows(store *chatrepo.MessageStore) (int, []pendingJarvisDownload, error) {
+	candidates, err := store.ListJarvisRepairCandidates()
+	if err != nil {
+		return 0, nil, err
+	}
+	repaired := 0
+	var pending []pendingJarvisDownload
+	for _, cand := range candidates {
+		var protoMsg waProto.Message
+		if err := proto.Unmarshal(cand.Raw, &protoMsg); err != nil {
+			continue
+		}
+		extraction := chatsvc.ExtractRichResponse(&protoMsg)
+		if extraction == nil || extraction.Response == nil {
+			continue
+		}
+		assistant := chatmodel.BotKind(cand.ChatID)
+		var prevVersion int64
+		forceComplete := true
+		if cand.Extra != nil && cand.Extra.AI != nil {
+			if cand.Extra.AI.Assistant != "" {
+				assistant = cand.Extra.AI.Assistant
+			}
+			prevVersion = cand.Extra.AI.VersionTS
+			forceComplete = cand.Extra.AI.Final || !cand.Extra.AI.Streaming
+		}
+		parsed := chatsvc.ParseRichResponse(extraction.Response, chatsvc.ParseRichResponseOptions{
+			Assistant:     assistant,
+			VersionTS:     prevVersion,
+			ForceComplete: forceComplete,
+		})
+		if len(parsed.Downloads) == 0 {
+			continue
+		}
+		extra := cand.Extra
+		if extra == nil {
+			extra = &chatrepo.MessageExtra{}
+		}
+		extra.AI = parsed.Meta
+		if err := store.UpdateMessageContentAndExtra(cand.ID, parsed.Content, extra); err != nil {
+			continue
+		}
+		repaired++
+		resolvedChatID := store.ResolveChatID(cand.ChatID)
+		pending = append(pending, pendingJarvisDownload{
+			msgID:     cand.ID,
+			chatID:    resolvedChatID,
+			downloads: parsed.Downloads,
+		})
+	}
+	return repaired, pending, nil
 }
 
 // RepairAIHistory re-projects staged rows already marked imported that have no

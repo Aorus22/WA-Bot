@@ -109,8 +109,9 @@ pub struct ChatView {
     pub(crate) approval_guard_since: Option<wabot_core::runtime::Instant>,
     pub(crate) approval_guard_gen: u64,
     pub(crate) approval_scroll: ScrollHandle,
-    /// Cached `muse_custom_identity` toggle state for the Muse info screen.
+    /// Cached `muse_custom_identity` and `muse_animate_avatar` toggle states for the Muse info screen.
     pub(crate) muse_custom_identity: bool,
+    pub(crate) muse_animate_avatar: bool,
     pub(crate) muse_identity_saving: bool,
     /// Last Muse header inset baked into row 0 so resizes across 420 px re-measure it.
     pub(crate) measured_list_top_inset: f32,
@@ -365,6 +366,7 @@ impl ChatView {
             approval_guard_gen: 0,
             approval_scroll: ScrollHandle::new(),
             muse_custom_identity: false,
+            muse_animate_avatar: false,
             muse_identity_saving: false,
             measured_list_top_inset: 0.0,
 
