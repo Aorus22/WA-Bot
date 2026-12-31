@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"time"
 
 	"github.com/gorilla/mux"
 )
@@ -12,6 +13,13 @@ import (
 type MultipartFileHeader struct {
 	Filename string
 	Size     int64
+}
+
+// AllowSlowTransfer lifts the server's write timeout for this response. Media needs it:
+// a video player reads only as fast as it plays, and stops reading while paused. The
+// timeout applies again to the connection's next request.
+func AllowSlowTransfer(w http.ResponseWriter) {
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
 }
 
 func WriteJSON(w http.ResponseWriter, data interface{}) {

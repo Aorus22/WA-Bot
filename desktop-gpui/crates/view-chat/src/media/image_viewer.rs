@@ -307,9 +307,18 @@ impl ChatView {
                     cx.stop_propagation();
                 }))
                 .on_scroll_wheel(cx.listener(|this, ev: &ScrollWheelEvent, _, cx| {
+                    // Zoom stops with the fingers instead of coasting on touchpad momentum.
+                    match ev.touch_phase {
+                        TouchPhase::Started => this.preview_scroll_released = false,
+                        TouchPhase::Ended | TouchPhase::Cancelled => {
+                            this.preview_scroll_released = true
+                        }
+                        TouchPhase::Moved => {}
+                    }
+                    let momentum = this.preview_scroll_released && ev.delta.precise();
                     // Wheel up gives a positive delta: zoom in.
                     let dy = f32::from(ev.delta.pixel_delta(px(20.0)).y);
-                    if dy != 0.0 {
+                    if dy != 0.0 && !momentum {
                         let b = this.preview_bounds.get();
                         let anchor = (
                             f32::from(ev.position.x - b.origin.x),

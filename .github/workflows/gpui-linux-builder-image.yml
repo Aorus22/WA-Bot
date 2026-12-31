@@ -1,7 +1,7 @@
 name: GPUI Linux Builder Image
 
 # Manual only. Rebuild and push the pre-cooked cargo-chef builder image to GHCR
-# when Cargo.lock, vendor/gpui-component, go.mod, or the Rust toolchain changes.
+# when Cargo.lock, vendor/, go.mod, or the Rust toolchain changes.
 #   gh workflow run "GPUI Linux Builder Image" --ref main
 
 on:

@@ -266,6 +266,8 @@ pub struct ChatView {
     pub preview_pan: (f32, f32),
     /// Pointer-drag pan in progress: (mouse x, mouse y, pan x, pan y) at the start.
     pub preview_drag: Option<(f32, f32, f32, f32)>,
+    /// The fingers left the touchpad, so further scrolling is momentum.
+    pub preview_scroll_released: bool,
     pub preview_focus: FocusHandle,
     /// Full-screen video player, while one is open.
     pub(crate) video_view: Option<super::media::VideoView>,
@@ -457,6 +459,7 @@ impl ChatView {
             preview_zoom: 1.0,
             preview_pan: (0.0, 0.0),
             preview_drag: None,
+            preview_scroll_released: false,
             preview_focus: cx.focus_handle(),
             video_view: None,
             video_focus: cx.focus_handle(),

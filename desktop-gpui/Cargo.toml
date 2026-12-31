@@ -15,7 +15,7 @@ members = [
 ]
 
 [workspace.package]
-version = "1.1.0"
+version = "1.2.1"
 edition = "2021"
 license = "MIT"
 authors = ["WA Bot contributors"]
@@ -84,6 +84,7 @@ arboard = { version = "=3.6.1", features = ["image-data", "wayland-data-control"
 
 [patch.crates-io]
 gpui-component = { path = "vendor/gpui-component" }
+gpui_platform_linux = { path = "vendor/gpui_platform_linux" }
 
 [profile.dev.package."*"]
 opt-level = 2
