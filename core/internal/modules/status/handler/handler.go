@@ -218,6 +218,7 @@ func (sh *StatusHandler) Viewed(w http.ResponseWriter, r *http.Request) {
 // Media serves (and caches) a status' media, downloading it from WhatsApp on
 // first request.
 func (sh *StatusHandler) Media(w http.ResponseWriter, r *http.Request) {
+	httpx.AllowSlowTransfer(w)
 	id := mux.Vars(r)["id"]
 	if sh.store == nil {
 		httpx.WriteError(w, http.StatusInternalServerError, "Message repository not configured")

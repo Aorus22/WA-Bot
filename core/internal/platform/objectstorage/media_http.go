@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"path"
 	"strings"
+
+	"wa-bot/internal/platform/httpx"
 )
 
 // ServeObject answers a GET/HEAD for one object: Content-Type, ETag,
@@ -28,6 +30,7 @@ func ServeObject(w http.ResponseWriter, r *http.Request, store Store, ref Object
 		w.Header().Set("ETag", `"`+info.ETag+`"`)
 	}
 	w.Header().Set("Accept-Ranges", "bytes")
+	httpx.AllowSlowTransfer(w)
 	rs := NewReadSeeker(r.Context(), store, ref, info)
 	defer rs.Close()
 	http.ServeContent(w, r, "", info.LastModified, rs)

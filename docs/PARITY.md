@@ -160,6 +160,10 @@ off means opening a chat does not clear unread) must stay the same as the other 
 - Announcement groups have no invite link, permission switches, "Add members" or leave action;
   those belong to the community.
 - Progress bars show only while something runs; afterwards one summary line.
+- Touchpad scrolling coasts after the fingers lift. On web the browser does this; in gpui on
+  Wayland it comes from `desktop-gpui/vendor/gpui_platform_linux` (see its `PATCHES.md`),
+  because GPUI has no touchpad momentum on Linux. X11 still stops at once. In gpui, zoom in
+  the image viewer ignores momentum.
 - Inline code in markdown and formatted messages uses `bg-primary/10`, a `1px` `border-primary/20` border, `4px` corner radius, and inherited text color (so it stays legible across all dark and light presets and both incoming and outgoing bubbles; `primary` / `primary-foreground` failed contrast on most presets). gpui binds the bundled `JetBrains Mono` as `mono_font_family` so inline code boxes match real cap height. The documentation page keeps its borderless transparent inline code look.
 
 ## Shape and surface tokens (GTK style)

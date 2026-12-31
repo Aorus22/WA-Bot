@@ -19,6 +19,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	chatrepo "wa-bot/internal/modules/chat/repository"
+	"wa-bot/internal/platform/httpx"
 	whatsappInfra "wa-bot/internal/platform/whatsapp"
 )
 
@@ -219,6 +220,7 @@ func (ch *ChatHandler) GetHistoricalMedia(w http.ResponseWriter, r *http.Request
 }
 
 func (ch *ChatHandler) ServeHistoricalMedia(w http.ResponseWriter, r *http.Request, chatID, messageID string) {
+	httpx.AllowSlowTransfer(w)
 	raw, cachedURL, err := ch.handler.msgRepo.GetRawMessage(messageID)
 	if err != nil {
 		// Folded album child items live in history_staged_messages instead of messages.
@@ -296,6 +298,7 @@ func (ch *ChatHandler) ServeHistoricalMedia(w http.ResponseWriter, r *http.Reque
 }
 
 func (ch *ChatHandler) GetHistoricalStickerAudio(w http.ResponseWriter, r *http.Request) {
+	httpx.AllowSlowTransfer(w)
 	messageID := mux.Vars(r)["messageId"]
 	chatID := mux.Vars(r)["id"]
 	raw, _, extraJSON, err := ch.handler.msgRepo.GetRawAndExtraForStickerAudio(messageID)
