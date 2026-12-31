@@ -62,69 +62,31 @@ jobs:
     defaults:
       run:
         shell: bash
-    container:
-      image: ghcr.io/aorus22/wa-bot-gpui-builder:latest
-      credentials:
-        username: ${{ github.actor }}
-        password: ${{ secrets.GITHUB_TOKEN }}
     env:
-      GH_TOKEN: ${{ github.token }}
-      BUILD_ROOT: /opt/wabot-build
-      CGO_ENABLED: "1"
-      CC: clang
+      MODE: ${{ inputs.mode }}
+      TAG: ${{ inputs.tag }}
     steps:
       - name: Validate inputs
-        id: ch
         run: |
-          set -euo pipefail
-          MODE="${{ inputs.mode }}"
-          REF="${{ github.ref_name }}"
           if [[ "$MODE" == "stable" ]]; then
-            [[ "$REF" == "main" ]] || { echo "::error::stable must be dispatched from main (got '$REF')."; exit 1; }
-            [[ -n "${{ inputs.tag }}" ]] || { echo "::error::stable needs tag=vX.Y.Z."; exit 1; }
-          elif [[ "$MODE" == "beta" ]]; then
-            [[ "$REF" == "develop" ]] || echo "::warning::beta dispatched from '$REF', not develop."
+            [[ "$GITHUB_REF" == refs/heads/main ]] || { echo "::error::stable requires main."; exit 1; }
+            [[ -n "$TAG" ]] || { echo "::error::stable needs tag=vX.Y.Z."; exit 1; }
+          elif [[ "$MODE" == "beta" && "$GITHUB_REF" != refs/heads/develop ]]; then
+            echo "::warning::beta dispatched outside develop."
           fi
-          echo "mode=${MODE}" >> "$GITHUB_OUTPUT"
-          echo "tag=${{ inputs.tag }}" >> "$GITHUB_OUTPUT"
 
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.ref }}
-
-      - name: Sync workspace into pre-cooked builder
-        run: |
-          set -euo pipefail
-          rsync -a --delete \
-            --exclude='.git' \
-            --exclude='desktop-gpui/target' \
-            --exclude='desktop-gpui/.cargo' \
-            --exclude='desktop-gpui/Cargo.toml' \
-            --exclude='desktop-gpui/Cargo.lock' \
-            --exclude='desktop-gpui/vendor' \
-            "$GITHUB_WORKSPACE/" "$BUILD_ROOT/"
-          # --no-times: a newer mtime alone makes cargo rebuild the vendored gpui-component.
-          rsync -a --no-times --checksum "$GITHUB_WORKSPACE/desktop-gpui/.cargo/" "$BUILD_ROOT/desktop-gpui/.cargo/"
-          rsync -a --no-times --checksum "$GITHUB_WORKSPACE/desktop-gpui/Cargo.toml" "$BUILD_ROOT/desktop-gpui/Cargo.toml"
-          rsync -a --no-times --checksum "$GITHUB_WORKSPACE/desktop-gpui/Cargo.lock" "$BUILD_ROOT/desktop-gpui/Cargo.lock"
-          rsync -a --no-times --checksum "$GITHUB_WORKSPACE/desktop-gpui/vendor/" "$BUILD_ROOT/desktop-gpui/vendor/"
-
-      - name: Build (CI mode)
-        if: steps.ch.outputs.mode == 'ci'
-        working-directory: /opt/wabot-build/desktop-gpui
-        # The builder image only holds release dependencies; a dev build would compile them all.
-        run: cargo build --workspace --release --locked
+          persist-credentials: false
 
       - name: Check version and stamp beta (release mode)
-        if: steps.ch.outputs.mode != 'ci'
+        if: inputs.mode != 'ci'
         id: ver
-        working-directory: /opt/wabot-build
         run: |
           set -euo pipefail
           BASE="$(awk -F'"' '/^version/ {print $2; exit}' desktop-gpui/Cargo.toml)"
-          if [[ "${{ steps.ch.outputs.mode }}" == "stable" ]]; then
-            TAG="${{ steps.ch.outputs.tag }}"
+          if [[ "$MODE" == "stable" ]]; then
             [[ "$TAG" == "v$BASE" ]] || { echo "tag $TAG does not match Cargo.toml version $BASE" >&2; exit 1; }
             VERSION="$BASE"
           else
@@ -133,27 +95,41 @@ jobs:
           fi
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
 
-      - name: Build AppImage (release mode)
-        if: steps.ch.outputs.mode != 'ci'
-        working-directory: /opt/wabot-build
-        run: ./desktop-gpui/scripts/build-appimage.sh
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Checksums (release mode)
-        if: steps.ch.outputs.mode != 'ci'
-        working-directory: /opt/wabot-build/desktop-gpui/dist
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build desktop with Dockerfile
         run: |
-          set -euo pipefail
-          sha256sum wa-bot_*_x86_64.AppImage > SHA256SUMS.txt
-          cat SHA256SUMS.txt
+          if [[ "$MODE" == "ci" ]]; then
+            target=ci
+            output=type=cacheonly
+          else
+            target=export
+            output=type=local,dest=dist
+          fi
+          docker buildx build --file desktop-gpui/Dockerfile \
+            --target "$target" --output "$output" .
+
+      - name: Verify exported AppImage
+        if: inputs.mode != 'ci'
+        working-directory: dist
+        run: sha256sum -c SHA256SUMS.txt
 
       - name: Upload release assets (release mode)
-        if: steps.ch.outputs.mode != 'ci'
+        if: inputs.mode != 'ci'
         uses: actions/upload-artifact@v4
         with:
           name: wa-bot-appimage
+          if-no-files-found: error
           path: |
-            /opt/wabot-build/desktop-gpui/dist/wa-bot_*_x86_64.AppImage
-            /opt/wabot-build/desktop-gpui/dist/SHA256SUMS.txt
+            dist/wa-bot_*_x86_64.AppImage
+            dist/SHA256SUMS.txt
 
   publish:
     name: Publish release (${{ inputs.mode }})
