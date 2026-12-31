@@ -13,6 +13,9 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -34,6 +37,7 @@ import (
 const (
 	hatchVersion               = 1
 	maxMuseAvatarBytes         = 5 << 20
+	maxMuseAvatarVideoBytes    = 15 << 20
 	museBootstrapCooldown      = 5 * time.Minute
 	museBootstrapPendingExpiry = 5 * time.Minute
 	museABPropCode             = "26190"
@@ -298,6 +302,11 @@ type hatchStatusPayload struct {
 type hatchIdentityPayload struct {
 	Name   *string              `json:"name"`
 	Avatar *hatchIdentityAvatar `json:"avatar"`
+}
+
+type hatchVideoVariant struct {
+	Variant string      `json:"variant"`
+	Media   *hatchMedia `json:"media"`
 }
 
 type hatchIdentityAvatar struct {
@@ -979,6 +988,8 @@ type museMediaJob struct {
 	epoch    uint64
 	ctx      context.Context
 	isABProp bool
+	isVideo  bool
+	variant  string
 	media    *hatchMedia
 	abThumb  string
 }
@@ -1006,7 +1017,7 @@ func (h *WhatsAppEventHandler) enqueueMuseMediaJob(job museMediaJob) {
 	// identity updates processes arrival-ordered without wasting downloads.
 	kept := h.museJobQueue[:0]
 	for _, existing := range h.museJobQueue {
-		if existing.epoch == job.epoch && existing.isABProp == job.isABProp {
+		if existing.epoch == job.epoch && existing.isABProp == job.isABProp && existing.isVideo == job.isVideo {
 			continue
 		}
 		kept = append(kept, existing)
@@ -1043,6 +1054,9 @@ func (h *WhatsAppEventHandler) runMuseMediaWorker() {
 		}
 		if job.isABProp {
 			h.downloadAndPersistMuseABAvatar(job.ctx, job.epoch, job.abThumb)
+		} else if job.isVideo {
+			outcome := h.downloadAndPersistMuseAnimatedAvatar(job.ctx, job.epoch, job.variant, job.media)
+			fmt.Printf("[MUSE_META] event=identity.updated code=video variant=%s outcome=%s\n", sanitizeLogToken(job.variant), outcome)
 		} else {
 			outcome := h.downloadAndPersistMuseCustomAvatar(job.ctx, job.epoch, job.media)
 			fmt.Printf("[MUSE_META] event=identity.updated code=- outcome=%s\n", outcome)
@@ -1313,6 +1327,10 @@ func (h *WhatsAppEventHandler) handleMuseIdentityUpdated(botJID string, raw json
 		}
 	}
 
+	imageQueued := false
+	videoQueued := false
+	selectedVariant := ""
+	videoCount := 0
 	if p.Avatar != nil && p.Avatar.SecureImage != nil {
 		mediaCopy := *p.Avatar.SecureImage
 		h.museMetaMu.Lock()
@@ -1324,6 +1342,31 @@ func (h *WhatsAppEventHandler) handleMuseIdentityUpdated(botJID string, raw json
 			isABProp: false,
 			media:    &mediaCopy,
 		})
+		imageQueued = true
+	}
+	if p.Avatar != nil && len(p.Avatar.SecureVideoVariants) > 0 {
+		videoCount = len(p.Avatar.SecureVideoVariants)
+		variant, vidMedia := selectMuseVideoVariant(p.Avatar.SecureVideoVariants)
+		selectedVariant = variant
+		if vidMedia != nil {
+			mediaCopy := *vidMedia
+			h.museMetaMu.Lock()
+			epoch, epochCtx := h.ensureMuseEpochLocked()
+			h.museMetaMu.Unlock()
+			h.enqueueMuseMediaJob(museMediaJob{
+				epoch:   epoch,
+				ctx:     epochCtx,
+				isVideo: true,
+				variant: variant,
+				media:   &mediaCopy,
+			})
+			videoQueued = true
+		}
+	}
+	if videoCount > 0 {
+		fmt.Printf("[MUSE_META] event=identity.updated video_variants=%d selected_variant=%s queued=%t\n", videoCount, sanitizeLogToken(selectedVariant), videoQueued)
+	}
+	if imageQueued || videoQueued {
 		if nameOutcome == "updated" {
 			return "updated_avatar_queued"
 		}
@@ -1461,6 +1504,269 @@ func (h *WhatsAppEventHandler) downloadEncryptedMuseImage(ctx context.Context, d
 		return nil, errors.New("whatsapp client unavailable")
 	}
 	return h.waClient.DownloadEncryptedImage(ctx, directPath, encHash, fileHash, mediaKey)
+}
+
+func (h *WhatsAppEventHandler) downloadEncryptedMuseVideo(ctx context.Context, directPath string, encHash, fileHash, mediaKey []byte, mediaType string) ([]byte, error) {
+	if h.museEncryptedVideoDownloader != nil {
+		return h.museEncryptedVideoDownloader(ctx, directPath, encHash, fileHash, mediaKey)
+	}
+	if h.waClient == nil {
+		return nil, errors.New("whatsapp client unavailable")
+	}
+	if strings.EqualFold(mediaType, "image") {
+		return h.waClient.DownloadEncryptedImage(ctx, directPath, encHash, fileHash, mediaKey)
+	}
+	return h.waClient.DownloadEncryptedVideo(ctx, directPath, encHash, fileHash, mediaKey)
+}
+
+// selectMuseVideoVariant picks the best animated avatar variant from
+// avatar.secure_video_variants (preferring idle/default/loop/still/avatar/neutral).
+func selectMuseVideoVariant(raws []json.RawMessage) (string, *hatchMedia) {
+	type candidate struct {
+		variant string
+		media   hatchMedia
+		score   int
+	}
+	var best *candidate
+	scoreVariant := func(name string, m *hatchMedia) int {
+		lower := strings.ToLower(strings.TrimSpace(name))
+		score := 0
+		switch {
+		case strings.Contains(lower, "idle"):
+			score += 100
+		case strings.Contains(lower, "default"):
+			score += 90
+		case strings.Contains(lower, "loop"):
+			score += 80
+		case strings.Contains(lower, "still"):
+			score += 70
+		case strings.Contains(lower, "avatar"):
+			score += 60
+		case strings.Contains(lower, "neutral"):
+			score += 50
+		}
+		mime := strings.ToLower(strings.TrimSpace(m.MimeType))
+		switch {
+		case strings.Contains(mime, "webp"):
+			score += 15
+		case strings.Contains(mime, "mp4"):
+			score += 12
+		case strings.Contains(mime, "webm"):
+			score += 10
+		case strings.Contains(mime, "gif"):
+			score += 8
+		}
+		return score
+	}
+	for _, raw := range raws {
+		if len(raw) == 0 {
+			continue
+		}
+		var v hatchVideoVariant
+		variantName := ""
+		var media *hatchMedia
+		if json.Unmarshal(raw, &v) == nil && v.Media != nil {
+			variantName = strings.TrimSpace(v.Variant)
+			media = v.Media
+		} else {
+			var direct hatchMedia
+			if json.Unmarshal(raw, &direct) == nil && (direct.DirectPath != "" || direct.URL != "") {
+				media = &direct
+			}
+		}
+		if media == nil {
+			continue
+		}
+		if strings.TrimSpace(media.DirectPath) == "" && strings.TrimSpace(media.URL) == "" {
+			continue
+		}
+		if media.URL != "" && !isAllowedWhatsAppURL(media.URL) {
+			continue
+		}
+		if media.FileLength > maxMuseAvatarVideoBytes {
+			continue
+		}
+		sc := scoreVariant(variantName, media)
+		if best == nil || sc > best.score {
+			best = &candidate{variant: variantName, media: *media, score: sc}
+		}
+	}
+	if best == nil {
+		return "", nil
+	}
+	return best.variant, &best.media
+}
+
+// isSafeAvatarVideo detects supported animated avatar containers:
+// "webp", "gif", "mp4", or "webm".
+func isSafeAvatarVideo(contentType string, data []byte) (kind string, ok bool) {
+	if len(data) < 12 || len(data) > maxMuseAvatarVideoBytes {
+		return "", false
+	}
+	ct := strings.ToLower(strings.TrimSpace(strings.Split(contentType, ";")[0]))
+	if strings.Contains(ct, "svg") || strings.Contains(ct, "html") || strings.Contains(ct, "xml") {
+		return "", false
+	}
+	switch {
+	case bytes.HasPrefix(data, []byte("RIFF")) && bytes.Equal(data[8:12], []byte("WEBP")):
+		return "webp", true
+	case bytes.HasPrefix(data, []byte("GIF87a")) || bytes.HasPrefix(data, []byte("GIF89a")):
+		return "gif", true
+	case bytes.Equal(data[4:8], []byte("ftyp")):
+		return "mp4", true
+	case len(data) >= 4 && data[0] == 0x1a && data[1] == 0x45 && data[2] == 0xdf && data[3] == 0xa3:
+		return "webm", true
+	default:
+		return "", false
+	}
+}
+
+func (h *WhatsAppEventHandler) convertVideoToAnimatedWebP(ctx context.Context, src []byte, srcExt string) ([]byte, error) {
+	ffmpegPath, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		return nil, errors.New("ffmpeg unavailable")
+	}
+	if h.storage == nil {
+		return nil, errors.New("storage unavailable")
+	}
+	dir, cleanup, err := h.storage.WorkTemp("muse-anim-")
+	if err != nil {
+		return nil, err
+	}
+	defer cleanup()
+
+	inPath := filepath.Join(dir, "in"+srcExt)
+	outPath := filepath.Join(dir, "out.webp")
+	if err := os.WriteFile(inPath, src, 0600); err != nil {
+		return nil, err
+	}
+	cmdCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(cmdCtx, ffmpegPath,
+		"-y", "-loglevel", "error",
+		"-t", "10",
+		"-i", inPath,
+		"-vf", "scale=256:256:force_original_aspect_ratio=increase,crop=256:256,fps=15",
+		"-vcodec", "libwebp_anim",
+		"-loop", "0",
+		"-preset", "default",
+		"-q:v", "72",
+		"-an",
+		outPath,
+	)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return nil, fmt.Errorf("ffmpeg webp failed: %w (%s)", err, strings.TrimSpace(string(out)))
+	}
+	data, err := os.ReadFile(outPath)
+	if err != nil {
+		return nil, err
+	}
+	if len(data) == 0 || len(data) > maxMuseAvatarBytes {
+		return nil, errors.New("animated webp exceeds size limit")
+	}
+	return data, nil
+}
+
+func (h *WhatsAppEventHandler) downloadAndPersistMuseAnimatedAvatar(ctx context.Context, epoch uint64, _ string, media *hatchMedia) string {
+	if media == nil {
+		return "empty"
+	}
+	if media.MediaType != "" && !strings.EqualFold(media.MediaType, "video") && !strings.EqualFold(media.MediaType, "image") {
+		return "unsupported_media_type"
+	}
+	if media.FileLength > maxMuseAvatarVideoBytes {
+		return "too_large"
+	}
+	if media.URL != "" && !isAllowedWhatsAppURL(media.URL) {
+		return "disallowed_host"
+	}
+
+	mediaKey, err := decodeHatchBase64(media.MediaKeyB64)
+	if err != nil {
+		return "bad_media_key"
+	}
+	encHash, err := decodeHatchBase64(media.FileEncSHA256B64)
+	if err != nil {
+		return "bad_enc_hash"
+	}
+	fileHash, err := decodeHatchBase64(media.FileSHA256B64)
+	if err != nil {
+		return "bad_file_hash"
+	}
+	directPath := strings.TrimSpace(media.DirectPath)
+	if directPath == "" && len(mediaKey) > 0 && media.URL != "" && isAllowedWhatsAppURL(media.URL) {
+		if u, parseErr := url.Parse(media.URL); parseErr == nil {
+			directPath = u.RequestURI()
+		}
+	}
+	var src []byte
+	if directPath != "" && len(mediaKey) > 0 {
+		dlCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		src, err = h.downloadEncryptedMuseVideo(dlCtx, directPath, encHash, fileHash, mediaKey, media.MediaType)
+		cancel()
+		if err != nil {
+			if epoch != h.currentMuseEpoch() || ctx.Err() != nil {
+				return "stale_account"
+			}
+			return "download_failed"
+		}
+	} else {
+		return "missing_encrypted_fields"
+	}
+
+	kind, ok := isSafeAvatarVideo(media.MimeType, src)
+	if !ok {
+		return "invalid_video"
+	}
+	if h.storage == nil || h.msgStore == nil {
+		return "storage_unavailable"
+	}
+
+	sum := sha256.Sum256(src)
+	outExt := ".webp"
+	if kind == "gif" {
+		outExt = ".gif"
+	}
+	filename := fmt.Sprintf("muse_custom_anim_%s%s", hex.EncodeToString(sum[:6]), outExt)
+	if !h.storage.Exists(filename) {
+		outBytes := src
+		if kind == "mp4" || kind == "webm" {
+			conv, convErr := h.convertVideoToAnimatedWebP(ctx, src, "."+kind)
+			if convErr != nil {
+				return "convert_failed"
+			}
+			outBytes = conv
+		}
+		h.museMetaMu.Lock()
+		if epoch != h.museEpoch || ctx.Err() != nil {
+			h.museMetaMu.Unlock()
+			return "stale_account"
+		}
+		saveCtx, saveCancel := context.WithTimeout(ctx, 15*time.Second)
+		_, err = h.storage.Save(saveCtx, filename, bytes.NewReader(outBytes))
+		saveCancel()
+		h.museMetaMu.Unlock()
+		if err != nil {
+			return "save_failed"
+		}
+	}
+
+	localURL := "/media/" + filename
+	h.museMetaMu.Lock()
+	if epoch != h.museEpoch || ctx.Err() != nil {
+		h.museMetaMu.Unlock()
+		return "stale_account"
+	}
+	_, changed, err := h.msgStore.UpsertBotIdentity(waTypes.MuseJID.String(), chatrepo.BotIdentityPatch{CustomAvatarAnimated: &localURL})
+	h.museMetaMu.Unlock()
+	if err != nil {
+		return "store_error"
+	}
+	if changed {
+		h.notifyMuseIdentityChanged("identity")
+		return "video_avatar_updated"
+	}
+	return "unchanged"
 }
 
 func downloadWhatsAppHTTPSImage(ctx context.Context, rawURL string) ([]byte, error) {

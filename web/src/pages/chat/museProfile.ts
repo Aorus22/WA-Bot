@@ -98,7 +98,7 @@ export const MUSE_INFO_ACTIONS: readonly MuseInfoAction[] = ["search", "starred"
 
 export function infoRowIds(chat: Pick<Chat, "bot" | "isGroup" | "isAnnouncement">): string[] {
 	if (isMuseChat(chat)) {
-		return ["muse_custom_identity", "library", "search", "starred", "mute", "pin", "archive"]
+		return ["muse_custom_identity", "muse_animate_avatar", "library", "search", "starred", "mute", "pin", "archive"]
 	}
 	if (chat.bot) {
 		return ["search", "media_links_docs", "starred", "mute", "encryption"]

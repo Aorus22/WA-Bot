@@ -683,6 +683,75 @@ func (s *MessageStore) UpdateAlbumItemMediaURL(msgID, mediaURL string) error {
 	return nil
 }
 
+// JarvisRepairCandidate holds an existing AI rich-response message row whose
+// stored protobuf may contain downloadable jarvis_envelope image metadata.
+type JarvisRepairCandidate struct {
+	ID      string
+	ChatID  string
+	Content string
+	Extra   *MessageExtra
+	Raw     []byte
+}
+
+// ListJarvisRepairCandidates returns non-deleted AI message rows that have a
+// stored protobuf (raw_message or fwd_proto) but no images block yet.
+func (s *MessageStore) ListJarvisRepairCandidates() ([]JarvisRepairCandidate, error) {
+	s.ms.RLock()
+	defer s.ms.RUnlock()
+
+	rows, err := s.db.Query(`
+		SELECT id, chat_id, COALESCE(content, ''), COALESCE(extra_meta, ''), COALESCE(raw_message, fwd_proto)
+		FROM messages
+		WHERE deleted_at IS NULL
+		  AND (raw_message IS NOT NULL OR fwd_proto IS NOT NULL)
+		  AND extra_meta IS NOT NULL
+		  AND extra_meta LIKE '%"ai":%'
+		  AND extra_meta NOT LIKE '%"type":"images"%'
+		ORDER BY timestamp DESC
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []JarvisRepairCandidate
+	for rows.Next() {
+		var c JarvisRepairCandidate
+		var extraJSON string
+		if err := rows.Scan(&c.ID, &c.ChatID, &c.Content, &extraJSON, &c.Raw); err != nil {
+			continue
+		}
+		if len(c.Raw) == 0 {
+			continue
+		}
+		if extraJSON != "" {
+			var extra MessageExtra
+			if err := json.Unmarshal([]byte(extraJSON), &extra); err == nil {
+				c.Extra = &extra
+			}
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+// UpdateMessageContentAndExtra updates content and extra_meta for an existing
+// message without touching unread counts or timestamps.
+func (s *MessageStore) UpdateMessageContentAndExtra(msgID, content string, extra *MessageExtra) error {
+	var extraJSON interface{}
+	if extra != nil {
+		b, err := json.Marshal(extra)
+		if err != nil {
+			return err
+		}
+		extraJSON = string(b)
+	}
+	s.ms.Lock()
+	defer s.ms.Unlock()
+	_, err := s.db.Exec(`UPDATE messages SET content = ?, extra_meta = ? WHERE id = ?`, content, extraJSON, msgID)
+	return err
+}
+
 // RepairBotNames corrects stored chat and contact names for Muse and Meta AI
 // when the user has not set a custom address-book name.
 func (s *MessageStore) RepairBotNames(customName func(jid string) string) (int, error) {

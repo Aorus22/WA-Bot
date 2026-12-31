@@ -72,6 +72,12 @@ impl SettingsResponse {
     pub fn muse_custom_identity(&self) -> bool {
         self.get("muse_custom_identity") == Some("true")
     }
+
+    /// Whether Muse animates its custom avatar when a video variant is available
+    /// (default false; only exact `"true"` turns it on).
+    pub fn muse_animate_avatar(&self) -> bool {
+        self.get("muse_animate_avatar") == Some("true")
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -99,5 +105,23 @@ mod tests {
         assert!(!SettingsResponse { settings: s.clone(), ..unset.clone() }.muse_custom_identity());
         s.insert("muse_custom_identity".into(), "true".into());
         assert!(SettingsResponse { settings: s, ..unset }.muse_custom_identity());
+    }
+
+    #[test]
+    fn muse_animate_avatar_defaults_off() {
+        let unset = SettingsResponse {
+            has_gemini_key: None,
+            has_fish_key: None,
+            has_ai_key: None,
+            settings: HashMap::new(),
+        };
+        assert!(!unset.muse_animate_avatar());
+        let mut s = HashMap::new();
+        s.insert("muse_animate_avatar".into(), "1".into());
+        assert!(!SettingsResponse { settings: s.clone(), ..unset.clone() }.muse_animate_avatar());
+        s.insert("muse_animate_avatar".into(), "false".into());
+        assert!(!SettingsResponse { settings: s.clone(), ..unset.clone() }.muse_animate_avatar());
+        s.insert("muse_animate_avatar".into(), "true".into());
+        assert!(SettingsResponse { settings: s, ..unset }.muse_animate_avatar());
     }
 }

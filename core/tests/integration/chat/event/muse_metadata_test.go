@@ -326,6 +326,62 @@ func TestMuseIdentityUpdatesAndSettingSwitch(t *testing.T) {
 	}
 }
 
+func TestMuseAnimateAvatarSettingMatrix(t *testing.T) {
+	store := makeMuseTestStore(t)
+	settings := newMemSettingsRepo(map[string]string{})
+	botID := chatsvc.NewBotIdentityService(nil, store, settings)
+	if botID.MuseAnimateEnabled(context.Background()) {
+		t.Fatal("unset muse_animate_avatar must default to false")
+	}
+	_ = settings.Set(context.Background(), settingsmodel.SettingMuseAnimateAvatar, "1")
+	if botID.MuseAnimateEnabled(context.Background()) {
+		t.Fatal("only exact 'true' must enable muse_animate_avatar")
+	}
+
+	_, _, err := store.UpsertBotIdentity(waTypes.MuseJID.String(), chatrepo.BotIdentityPatch{
+		CustomName:           ptrStr("Chisato"),
+		CustomAvatar:         ptrStr("/media/muse_custom_static.webp"),
+		CustomAvatarAnimated: ptrStr("/media/muse_custom_anim_loop.webp"),
+		DefaultAvatar:        ptrStr("/media/muse_default_abc.png"),
+	})
+	if err != nil {
+		t.Fatalf("seed identity: %v", err)
+	}
+
+	// Custom OFF + Animate ON => still default name & default avatar.
+	_ = settings.Set(context.Background(), settingsmodel.SettingMuseCustomIdentity, "false")
+	_ = settings.Set(context.Background(), settingsmodel.SettingMuseAnimateAvatar, "true")
+	name, av, _ := botID.ResolveMuseEffective(context.Background(), "")
+	if name != "Muse" || !strings.HasPrefix(av, "/media/muse_default_abc.png") {
+		t.Fatalf("custom off + animate on got (%q, %q)", name, av)
+	}
+
+	// Custom ON + Animate OFF => static custom avatar.
+	_ = settings.Set(context.Background(), settingsmodel.SettingMuseCustomIdentity, "true")
+	_ = settings.Set(context.Background(), settingsmodel.SettingMuseAnimateAvatar, "false")
+	name, av, _ = botID.ResolveMuseEffective(context.Background(), "")
+	if name != "Chisato" || !strings.HasPrefix(av, "/media/muse_custom_static.webp") {
+		t.Fatalf("custom on + animate off got (%q, %q)", name, av)
+	}
+
+	// Custom ON + Animate ON => animated custom avatar.
+	_ = settings.Set(context.Background(), settingsmodel.SettingMuseAnimateAvatar, "true")
+	name, av, _ = botID.ResolveMuseEffective(context.Background(), "")
+	if name != "Chisato" || !strings.HasPrefix(av, "/media/muse_custom_anim_loop.webp") {
+		t.Fatalf("custom on + animate on got (%q, %q)", name, av)
+	}
+
+	// Custom ON + Animate ON + no animated asset => fall back to static custom avatar.
+	empty := ""
+	_, _, _ = store.UpsertBotIdentity(waTypes.MuseJID.String(), chatrepo.BotIdentityPatch{
+		CustomAvatarAnimated: &empty,
+	})
+	_, av, _ = botID.ResolveMuseEffective(context.Background(), "")
+	if !strings.HasPrefix(av, "/media/muse_custom_static.webp") {
+		t.Fatalf("missing animated fallback got %q", av)
+	}
+}
+
 func ptrStr(s string) *string { return &s }
 
 func TestMuseIdentityDownloadDoesNotBlockAndDropsAfterAccountSwitch(t *testing.T) {

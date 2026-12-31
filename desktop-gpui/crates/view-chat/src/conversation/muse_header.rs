@@ -248,6 +248,7 @@ pub(crate) fn info_row_ids(chat: &Chat) -> Vec<&'static str> {
     if is_muse_chat(chat) {
         vec![
             "muse_custom_identity",
+            "muse_animate_avatar",
             "library",
             "search",
             "starred",
@@ -803,6 +804,7 @@ mod tests {
             muse,
             vec![
                 "muse_custom_identity",
+                "muse_animate_avatar",
                 "library",
                 "search",
                 "starred",

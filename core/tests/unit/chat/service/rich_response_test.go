@@ -1,6 +1,7 @@
 package service_test
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -153,6 +154,121 @@ func TestParseRichResponseMalformedAndEmptyFallback(t *testing.T) {
 	empty := chatsvc.ParseRichResponseData([]byte(`{"response_id":"r","sections":[{"view_model":{"__typename":"GenAISingleLayoutViewModel","primitive":{"__typename":"GenAIUnknownOnly"}}}]}`), "", "", 0, true)
 	if empty.Content != chatsvc.AIResponsePlaceholder || empty.Meta.Assistant != chatmodel.BotOther {
 		t.Fatalf("empty content/assistant = %q / %q, want placeholder / other", empty.Content, empty.Meta.Assistant)
+	}
+}
+
+func TestParseRichResponseJarvisEnvelopeImages(t *testing.T) {
+	envelope := `{
+		"envelope_version": 1,
+		"file_metadata": {
+			"sandbox://workspace/b.jpg": {
+				"content_hash": "hash-b",
+				"mime_type": "image/jpeg",
+				"encrypted_media": {
+					"direct_path": "/o1/b",
+					"media_key_b64": "a2V5LWI=",
+					"file_enc_sha256_b64": "ZW5jLWI=",
+					"file_sha256_b64": "ZmlsZS1i",
+					"file_length": 1234,
+					"media_type": "image",
+					"mime_type": "image/jpeg"
+				}
+			},
+			"sandbox://workspace/a.png": {
+				"content_hash": "hash-a",
+				"mime_type": "image/png",
+				"encrypted_media": {
+					"direct_path": "/o1/a",
+					"media_key_b64": "a2V5LWE=",
+					"file_enc_sha256_b64": "ZW5jLWE=",
+					"file_sha256_b64": "ZmlsZS1h",
+					"file_length": 5678,
+					"media_type": "image",
+					"mime_type": "image/png"
+				}
+			},
+			"sandbox://workspace/doc.pdf": {
+				"content_hash": "hash-doc",
+				"mime_type": "application/pdf",
+				"encrypted_media": {
+					"direct_path": "/o1/doc",
+					"media_key_b64": "a2V5LWRvYw==",
+					"file_enc_sha256_b64": "ZW5jLWRvYw==",
+					"file_sha256_b64": "ZmlsZS1kb2M=",
+					"media_type": "document",
+					"mime_type": "application/pdf"
+				}
+			}
+		},
+		"stream_event_row": {
+			"display_text": "Here you go:\n\n![First](sandbox://workspace/a.png)\n\n![Second](sandbox://workspace/b.jpg)"
+		}
+	}`
+	payloadBytes, _ := json.Marshal(map[string]interface{}{
+		"response_id": "jarvis-1",
+		"sections": []interface{}{
+			map[string]interface{}{
+				"view_model": map[string]interface{}{
+					"__typename": "GenAISingleLayoutViewModel",
+					"primitive": map[string]interface{}{
+						"__typename": "GenAIMarkdownTextUXPrimitive",
+						"text":       "Here you go:",
+					},
+				},
+			},
+			map[string]interface{}{
+				"view_model": map[string]interface{}{
+					"__typename": "GenAISingleLayoutViewModel",
+					"primitive": map[string]interface{}{
+						"__typename": "GenAIMarkdownTextUXPrimitive",
+						"text":       "Photo: \u2068Wallpaper\u2069",
+					},
+				},
+			},
+			map[string]interface{}{
+				"view_model": map[string]interface{}{
+					"__typename": "GenAISingleLayoutViewModel",
+					"primitive": map[string]interface{}{
+						"__typename": "GenAIMarkdownTextUXPrimitive",
+						"text":       "Done!",
+					},
+				},
+			},
+			map[string]interface{}{
+				"view_model": map[string]interface{}{
+					"__typename": "GenAISingleLayoutViewModel",
+					"primitive": map[string]interface{}{
+						"__typename": "GenAIMarkdownTextUXPrimitive",
+						"text":       "Media in this message can be viewed in \u2068WhatsApp\u2069 on a device that supports it.",
+					},
+				},
+			},
+		},
+		"passthrough_payload": map[string]interface{}{
+			"__typename":              "XMSGGenAIJarvisPayload",
+			"envelope_schema_version": "1",
+			"jarvis_envelope":         envelope,
+		},
+	})
+
+	parsed := chatsvc.ParseRichResponseData(payloadBytes, "muse", waTypes.EditTypeLast, 1000, false)
+	if len(parsed.Meta.Blocks) != 3 {
+		t.Fatalf("expected 3 blocks (markdown, images, markdown), got %d: %+v", len(parsed.Meta.Blocks), parsed.Meta.Blocks)
+	}
+	if parsed.Meta.Blocks[0].Type != "markdown" || parsed.Meta.Blocks[1].Type != "images" || parsed.Meta.Blocks[2].Type != "markdown" {
+		t.Fatalf("unexpected block order: %+v", parsed.Meta.Blocks)
+	}
+	if len(parsed.Downloads) != 2 {
+		t.Fatalf("expected 2 image downloads, got %d", len(parsed.Downloads))
+	}
+	if parsed.Downloads[0].Encrypted == nil || parsed.Downloads[0].Encrypted.DirectPath != "/o1/a" || parsed.Downloads[1].Encrypted.DirectPath != "/o1/b" {
+		t.Fatalf("expected display_text order (a then b), got %+v", parsed.Downloads)
+	}
+	if parsed.Downloads[0].BlockIndex != 1 || parsed.Downloads[1].BlockIndex != 1 {
+		t.Fatalf("expected downloads pointing at block 1, got %+v", parsed.Downloads)
+	}
+	if strings.Contains(parsed.Content, "Media in this message") || strings.Contains(parsed.Content, "a2V5LWE=") {
+		t.Fatalf("boilerplate or key leaked into content: %q", parsed.Content)
 	}
 }
 

@@ -98,6 +98,7 @@ export function SettingsPage() {
 	const [contactNameMode, setContactNameMode] = useState<'profile' | 'saved'>('profile')
 	const [savingNames, setSavingNames] = useState(false)
 	const [museCustomIdentity, setMuseCustomIdentity] = useState(false)
+	const [museAnimateAvatar, setMuseAnimateAvatar] = useState(false)
 	const [savingMuseIdentity, setSavingMuseIdentity] = useState(false)
 
 	const [ttsProvider, setTtsProvider] = useState('')
@@ -197,6 +198,7 @@ export function SettingsPage() {
 				setReadReceipts((res.read_receipts ?? 'true') !== 'false')
 				setContactNameMode(res.contact_name_mode === 'saved' ? 'saved' : 'profile')
 				setMuseCustomIdentity(res.muse_custom_identity === 'true')
+				setMuseAnimateAvatar(res.muse_animate_avatar === 'true')
 			})
 			.catch(() => {
 				if (!cancelled) toast.error('Failed to load settings')
@@ -265,6 +267,21 @@ export function SettingsPage() {
 			setMuseCustomIdentity((res.muse_custom_identity ?? (enabled ? 'true' : 'false')) === 'true')
 		} catch (err) {
 			setMuseCustomIdentity(previous)
+			toast.error(err instanceof Error ? err.message : 'Failed to save setting')
+		} finally {
+			setSavingMuseIdentity(false)
+		}
+	}
+
+	const toggleMuseAnimateAvatar = async (enabled: boolean) => {
+		const previous = museAnimateAvatar
+		setMuseAnimateAvatar(enabled)
+		setSavingMuseIdentity(true)
+		try {
+			const res = await api.updateSettings({ muse_animate_avatar: enabled ? 'true' : 'false' })
+			setMuseAnimateAvatar((res.muse_animate_avatar ?? (enabled ? 'true' : 'false')) === 'true')
+		} catch (err) {
+			setMuseAnimateAvatar(previous)
 			toast.error(err instanceof Error ? err.message : 'Failed to save setting')
 		} finally {
 			setSavingMuseIdentity(false)
@@ -704,6 +721,17 @@ export function SettingsPage() {
 								<Switch
 									checked={museCustomIdentity}
 									onCheckedChange={(v) => toggleMuseCustomIdentity(Boolean(v))}
+									disabled={savingMuseIdentity}
+								/>
+							</div>
+							<div className={`flex items-center justify-between gap-3 border-t border-border/40 pt-3 ${!museCustomIdentity ? 'opacity-65' : ''}`}>
+								<div className="flex flex-col flex-1 min-w-0">
+									<span className="text-sm font-medium">Animate Muse's avatar</span>
+									<span className="text-xs text-muted-foreground">Uses Muse's animated avatar when custom name and photo is enabled.</span>
+								</div>
+								<Switch
+									checked={museAnimateAvatar}
+									onCheckedChange={(v) => toggleMuseAnimateAvatar(Boolean(v))}
 									disabled={savingMuseIdentity}
 								/>
 							</div>

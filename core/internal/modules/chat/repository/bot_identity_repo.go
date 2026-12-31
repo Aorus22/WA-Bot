@@ -9,21 +9,23 @@ import (
 // BotIdentity stores per-account identity metadata for a WhatsApp AI assistant
 // (currently Muse via hatch metadata sync and A/B prop 26190).
 type BotIdentity struct {
-	BotJID        string
-	CustomName    string
-	CustomAvatar  string
-	DefaultName   string
-	DefaultAvatar string
-	Version       int64
-	UpdatedAt     int64
+	BotJID               string
+	CustomName           string
+	CustomAvatar         string
+	CustomAvatarAnimated string
+	DefaultName          string
+	DefaultAvatar        string
+	Version              int64
+	UpdatedAt            int64
 }
 
 // BotIdentityPatch updates only non-nil fields on BotIdentity.
 type BotIdentityPatch struct {
-	CustomName    *string
-	CustomAvatar  *string
-	DefaultName   *string
-	DefaultAvatar *string
+	CustomName           *string
+	CustomAvatar         *string
+	CustomAvatarAnimated *string
+	DefaultName          *string
+	DefaultAvatar        *string
 }
 
 // GetBotIdentity loads the stored identity row for botJID, returning a zero
@@ -38,13 +40,14 @@ func (s *MessageStore) GetBotIdentity(botJID string) (*BotIdentity, error) {
 
 	var id BotIdentity
 	err := s.db.QueryRow(`
-		SELECT bot_jid, custom_name, custom_avatar, default_name, default_avatar, version, updated_at
+		SELECT bot_jid, custom_name, custom_avatar, custom_avatar_animated, default_name, default_avatar, version, updated_at
 		FROM bot_identities
 		WHERE bot_jid = ?
 	`, botJID).Scan(
 		&id.BotJID,
 		&id.CustomName,
 		&id.CustomAvatar,
+		&id.CustomAvatarAnimated,
 		&id.DefaultName,
 		&id.DefaultAvatar,
 		&id.Version,
@@ -78,13 +81,14 @@ func (s *MessageStore) UpsertBotIdentity(botJID string, patch BotIdentityPatch) 
 	var cur BotIdentity
 	exists := true
 	err = tx.QueryRow(`
-		SELECT bot_jid, custom_name, custom_avatar, default_name, default_avatar, version, updated_at
+		SELECT bot_jid, custom_name, custom_avatar, custom_avatar_animated, default_name, default_avatar, version, updated_at
 		FROM bot_identities
 		WHERE bot_jid = ?
 	`, botJID).Scan(
 		&cur.BotJID,
 		&cur.CustomName,
 		&cur.CustomAvatar,
+		&cur.CustomAvatarAnimated,
 		&cur.DefaultName,
 		&cur.DefaultAvatar,
 		&cur.Version,
@@ -104,6 +108,9 @@ func (s *MessageStore) UpsertBotIdentity(botJID string, patch BotIdentityPatch) 
 	if patch.CustomAvatar != nil {
 		next.CustomAvatar = strings.TrimSpace(*patch.CustomAvatar)
 	}
+	if patch.CustomAvatarAnimated != nil {
+		next.CustomAvatarAnimated = strings.TrimSpace(*patch.CustomAvatarAnimated)
+	}
 	if patch.DefaultName != nil {
 		next.DefaultName = strings.TrimSpace(*patch.DefaultName)
 	}
@@ -114,6 +121,7 @@ func (s *MessageStore) UpsertBotIdentity(botJID string, patch BotIdentityPatch) 
 	changed := !exists ||
 		next.CustomName != cur.CustomName ||
 		next.CustomAvatar != cur.CustomAvatar ||
+		next.CustomAvatarAnimated != cur.CustomAvatarAnimated ||
 		next.DefaultName != cur.DefaultName ||
 		next.DefaultAvatar != cur.DefaultAvatar
 
@@ -129,16 +137,17 @@ func (s *MessageStore) UpsertBotIdentity(botJID string, patch BotIdentityPatch) 
 	next.UpdatedAt = time.Now().UnixMilli()
 
 	if _, err := tx.Exec(`
-		INSERT INTO bot_identities (bot_jid, custom_name, custom_avatar, default_name, default_avatar, version, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO bot_identities (bot_jid, custom_name, custom_avatar, custom_avatar_animated, default_name, default_avatar, version, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(bot_jid) DO UPDATE SET
 			custom_name = excluded.custom_name,
 			custom_avatar = excluded.custom_avatar,
+			custom_avatar_animated = excluded.custom_avatar_animated,
 			default_name = excluded.default_name,
 			default_avatar = excluded.default_avatar,
 			version = excluded.version,
 			updated_at = excluded.updated_at
-	`, next.BotJID, next.CustomName, next.CustomAvatar, next.DefaultName, next.DefaultAvatar, next.Version, next.UpdatedAt); err != nil {
+	`, next.BotJID, next.CustomName, next.CustomAvatar, next.CustomAvatarAnimated, next.DefaultName, next.DefaultAvatar, next.Version, next.UpdatedAt); err != nil {
 		return nil, false, err
 	}
 	if err := tx.Commit(); err != nil {

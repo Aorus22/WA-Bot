@@ -285,6 +285,13 @@ mod avatar_url_tests {
     }
 }
 
+/// Animated Muse avatars are served as `/media/muse_custom_anim_*.webp|.gif`.
+/// Skip the static Lanczos3 thumbnail cache and attach a stable element ID so
+/// GPUI advances animation frames smoothly.
+pub(crate) fn is_animated_avatar_url(url: &str) -> bool {
+    url.contains("/media/muse_custom_anim_")
+}
+
 #[derive(IntoElement)]
 struct SharpAvatar {
     avatar_url: String,
@@ -297,15 +304,18 @@ struct SharpAvatar {
 
 impl RenderOnce for SharpAvatar {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        if let Some(picture) =
-            crate::media::thumbnail::avatar_picture(&self.avatar_url, self.size_px, window, cx)
-        {
-            return img(ImageSource::Render(picture))
-                .w(px(self.size_px))
-                .h(px(self.size_px))
-                .rounded_full()
-                .flex_shrink_0()
-                .object_fit(ObjectFit::Cover);
+        if !is_animated_avatar_url(&self.avatar_url) {
+            if let Some(picture) =
+                crate::media::thumbnail::avatar_picture(&self.avatar_url, self.size_px, window, cx)
+            {
+                return img(ImageSource::Render(picture))
+                    .w(px(self.size_px))
+                    .h(px(self.size_px))
+                    .rounded_full()
+                    .flex_shrink_0()
+                    .object_fit(ObjectFit::Cover)
+                    .into_any_element();
+            }
         }
 
         let fallback_init = self.initial.clone();
@@ -382,14 +392,21 @@ impl RenderOnce for SharpAvatar {
             }
         };
 
-        img(self.avatar_url)
+        let is_anim = is_animated_avatar_url(&self.avatar_url);
+        let base_id = SharedString::from(format!("avatar-anim-{}-{}", self.size_px as u32, self.avatar_url));
+        let el = img(self.avatar_url)
             .w(px(self.size_px))
             .h(px(self.size_px))
             .rounded_full()
             .flex_shrink_0()
             .object_fit(ObjectFit::Cover)
             .with_fallback(make_fallback)
-            .with_loading(make_loading)
+            .with_loading(make_loading);
+        if is_anim {
+            el.id(base_id).into_any_element()
+        } else {
+            el.into_any_element()
+        }
     }
 }
 
@@ -403,21 +420,27 @@ pub(crate) struct SharpAvatarOverlay {
 
 impl RenderOnce for SharpAvatarOverlay {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let source = match crate::media::thumbnail::avatar_picture(
-            &self.url,
-            self.size_px,
-            window,
-            cx,
-        ) {
-            Some(picture) => ImageSource::Render(picture),
-            None => ImageSource::from(self.url),
+        let is_anim = is_animated_avatar_url(&self.url);
+        let id = SharedString::from(format!("avatar-ov-anim-{}-{}", self.size_px as u32, self.url));
+        let source = if is_anim {
+            ImageSource::from(self.url)
+        } else {
+            match crate::media::thumbnail::avatar_picture(&self.url, self.size_px, window, cx) {
+                Some(picture) => ImageSource::Render(picture),
+                None => ImageSource::from(self.url),
+            }
         };
-        img(source)
+        let el = img(source)
             .absolute()
             .inset_0()
             .size_full()
             .rounded_full()
-            .object_fit(ObjectFit::Cover)
+            .object_fit(ObjectFit::Cover);
+        if is_anim {
+            el.id(id).into_any_element()
+        } else {
+            el.into_any_element()
+        }
     }
 }
 
@@ -528,6 +551,14 @@ mod image_message_tests {
     #[test]
     fn a_video_without_a_caption_is_not_a_picture() {
         assert!(!is_image_message(&message("video", "", true)));
+    }
+
+    #[test]
+    fn detects_animated_muse_avatar_url() {
+        assert!(is_animated_avatar_url("http://127.0.0.1:3000/media/muse_custom_anim_1a2b3c.webp?v=5"));
+        assert!(is_animated_avatar_url("/media/muse_custom_anim_abcdef.gif"));
+        assert!(!is_animated_avatar_url("/media/muse_custom_b82361710cd7.webp?v=4"));
+        assert!(!is_animated_avatar_url("/media/muse_default_9ddffc4f50e9.png?v=4"));
     }
 
     #[test]

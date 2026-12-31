@@ -1121,63 +1121,124 @@ impl Render for SettingsView {
                                     })),
                             )
                             .child(
-                                settings_group().child(
-                                    div()
-                                        .flex()
-                                        .flex_row()
-                                        .items_center()
-                                        .justify_between()
-                                        .gap_3()
-                                        .px_4()
-                                        .py_3p5()
-                                        .child(
-                                            div()
-                                                .flex()
-                                                .flex_col()
-                                                .flex_1()
-                                                .min_w_0()
-                                                .child(
-                                                    div()
-                                                        .text_sm()
-                                                        .font_weight(FontWeight::MEDIUM)
-                                                        .text_color(text_color)
-                                                        .child("Show Muse's custom name and photo"),
-                                                )
-                                                .child(
-                                                    div()
-                                                        .text_xs()
-                                                        .text_color(muted_text)
-                                                        .child("When off, the chat uses the name Muse and the default photo."),
-                                                ),
-                                        )
-                                        .child(
-                                            div()
-                                                .id("toggle-muse-custom-identity")
-                                                .w(px(38.0))
-                                                .h(px(22.0))
-                                                .flex_none()
-                                                .rounded_full()
-                                                .p_0p5()
-                                                .cursor_pointer()
-                                                .bg(if self.muse_custom_identity {
-                                                    primary_color
-                                                } else {
-                                                    border_color
-                                                })
-                                                .flex()
-                                                .items_center()
-                                                .child(
-                                                    div()
-                                                        .size(px(18.0))
-                                                        .rounded_full()
-                                                        .bg(rgb(0xffffff))
-                                                        .ml(if self.muse_custom_identity { px(16.0) } else { px(1.0) }),
-                                                )
-                                                .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
-                                                    this.toggle_muse_custom_identity(cx);
-                                                })),
-                                        ),
-                                ),
+                                settings_group()
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .flex_row()
+                                            .items_center()
+                                            .justify_between()
+                                            .gap_3()
+                                            .px_4()
+                                            .py_3p5()
+                                            .child(
+                                                div()
+                                                    .flex()
+                                                    .flex_col()
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .child(
+                                                        div()
+                                                            .text_sm()
+                                                            .font_weight(FontWeight::MEDIUM)
+                                                            .text_color(text_color)
+                                                            .child("Show Muse's custom name and photo"),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .text_xs()
+                                                            .text_color(muted_text)
+                                                            .child("When off, the chat uses the name Muse and the default photo."),
+                                                    ),
+                                            )
+                                            .child(
+                                                div()
+                                                    .id("toggle-muse-custom-identity")
+                                                    .w(px(38.0))
+                                                    .h(px(22.0))
+                                                    .flex_none()
+                                                    .rounded_full()
+                                                    .p_0p5()
+                                                    .cursor_pointer()
+                                                    .bg(if self.muse_custom_identity {
+                                                        primary_color
+                                                    } else {
+                                                        border_color
+                                                    })
+                                                    .flex()
+                                                    .items_center()
+                                                    .child(
+                                                        div()
+                                                            .size(px(18.0))
+                                                            .rounded_full()
+                                                            .bg(rgb(0xffffff))
+                                                            .ml(if self.muse_custom_identity { px(16.0) } else { px(1.0) }),
+                                                    )
+                                                    .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                                                        this.toggle_muse_custom_identity(cx);
+                                                    })),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .flex_row()
+                                            .items_center()
+                                            .justify_between()
+                                            .gap_3()
+                                            .px_4()
+                                            .py_3p5()
+                                            .border_t_1()
+                                            .border_color(border_color.opacity(0.4))
+                                            .when(!self.muse_custom_identity, |el| el.opacity(0.65))
+                                            .child(
+                                                div()
+                                                    .flex()
+                                                    .flex_col()
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .child(
+                                                        div()
+                                                            .text_sm()
+                                                            .font_weight(FontWeight::MEDIUM)
+                                                            .text_color(text_color)
+                                                            .child("Animate Muse's avatar"),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .text_xs()
+                                                            .text_color(muted_text)
+                                                            .child("Uses Muse's animated avatar when custom name and photo is enabled."),
+                                                    ),
+                                            )
+                                            .child(
+                                                div()
+                                                    .id("toggle-muse-animate-avatar")
+                                                    .w(px(38.0))
+                                                    .h(px(22.0))
+                                                    .flex_none()
+                                                    .rounded_full()
+                                                    .p_0p5()
+                                                    .cursor_pointer()
+                                                    .bg(if self.muse_animate_avatar {
+                                                        primary_color
+                                                    } else {
+                                                        border_color
+                                                    })
+                                                    .flex()
+                                                    .items_center()
+                                                    .child(
+                                                        div()
+                                                            .size(px(18.0))
+                                                            .rounded_full()
+                                                            .bg(rgb(0xffffff))
+                                                            .ml(if self.muse_animate_avatar { px(16.0) } else { px(1.0) }),
+                                                    )
+                                                    .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                                                        this.toggle_muse_animate_avatar(cx);
+                                                    })),
+                                            ),
+                                    ),
                             ),
                     )
                     // ====================================================

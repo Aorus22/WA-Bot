@@ -137,3 +137,31 @@ func TestIsEmptyHatchIdentity(t *testing.T) {
 		t.Fatal("blank name with secure_image must NOT be empty")
 	}
 }
+
+func TestSelectMuseVideoVariantAndSafety(t *testing.T) {
+	raws := []json.RawMessage{
+		json.RawMessage(`{"variant":"thinking","media":{"media_type":"video","direct_path":"/v/thinking","media_key_b64":"a2V5","mime_type":"video/mp4"}}`),
+		json.RawMessage(`{"variant":"bad_host","media":{"media_type":"video","url":"https://evil.example/v.mp4","mime_type":"video/mp4"}}`),
+		json.RawMessage(`{"variant":"idle_loop","media":{"media_type":"video","direct_path":"/v/idle","media_key_b64":"a2V5","mime_type":"video/mp4"}}`),
+	}
+	variant, media := selectMuseVideoVariant(raws)
+	if variant != "idle_loop" || media == nil || media.DirectPath != "/v/idle" {
+		t.Fatalf("expected idle_loop variant, got variant=%q media=%+v", variant, media)
+	}
+
+	mp4 := []byte{0x00, 0x00, 0x00, 0x18, 'f', 't', 'y', 'p', 'm', 'p', '4', '2', 0x00, 0x00}
+	if kind, ok := isSafeAvatarVideo("video/mp4", mp4); !ok || kind != "mp4" {
+		t.Fatalf("expected mp4, got kind=%q ok=%v", kind, ok)
+	}
+	webp := []byte{'R', 'I', 'F', 'F', 0x10, 0x00, 0x00, 0x00, 'W', 'E', 'B', 'P', 'V', 'P'}
+	if kind, ok := isSafeAvatarVideo("image/webp", webp); !ok || kind != "webp" {
+		t.Fatalf("expected webp, got kind=%q ok=%v", kind, ok)
+	}
+	gif := []byte("GIF89a\x01\x00\x01\x00\x80\x00\x00")
+	if kind, ok := isSafeAvatarVideo("image/gif", gif); !ok || kind != "gif" {
+		t.Fatalf("expected gif, got kind=%q ok=%v", kind, ok)
+	}
+	if _, ok := isSafeAvatarVideo("video/mp4", []byte("<html>not a video</html>")); ok {
+		t.Fatal("html disguised as video must be rejected")
+	}
+}

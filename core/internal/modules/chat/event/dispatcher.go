@@ -66,7 +66,9 @@ type WhatsAppEventHandler struct {
 	museJobQueue            []museMediaJob
 	museWorkerRunning       bool
 	museWorkerDone          chan struct{}
-	museEncryptedDownloader func(ctx context.Context, directPath string, encHash, fileHash, mediaKey []byte) ([]byte, error)
+	museEncryptedDownloader      func(ctx context.Context, directPath string, encHash, fileHash, mediaKey []byte) ([]byte, error)
+	museEncryptedVideoDownloader func(ctx context.Context, directPath string, encHash, fileHash, mediaKey []byte) ([]byte, error)
+	aiEncryptedDownloader        func(ctx context.Context, directPath string, encHash, fileHash, mediaKey []byte) ([]byte, error)
 }
 
 type LuaService interface {
