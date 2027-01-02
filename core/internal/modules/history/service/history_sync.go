@@ -712,6 +712,7 @@ func projectHistoricalItem(evt *events.Message, chatID string) *chatrepo.History
 		chatJID, _ := waTypes.ParseJID(chatID)
 		assistant := chatmodel.BotKindFromJIDs(evt.Info.Sender, chatJID)
 		parsed := chatsvc.ParseRichResponse(extraction.Response, chatsvc.ParseRichResponseOptions{
+			AudioURL:      OnDemandMediaURL(chatID, msgID),
 			Assistant:     assistant,
 			VersionTS:     versionTS,
 			ForceComplete: true,

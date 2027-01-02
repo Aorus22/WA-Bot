@@ -223,7 +223,7 @@ const URL_SPLIT = /(\n|https?:\/\/[^\s]+)/g
 
 const renderInline = (content: string, formatting: boolean): React.ReactNode[] => {
     const parts = formatting ? content.split(FORMAT_SPLIT) : content.split(URL_SPLIT)
-    return parts.flatMap((part, index) => {
+    return parts.flatMap<React.ReactNode>((part, index) => {
         if (formatting && index % 2 === 1 && part.length > 2) {
             const inner = part.slice(1, -1)
             if (part.startsWith("*") && part.endsWith("*")) return [<strong key={index}>{renderInline(inner, true)}</strong>]

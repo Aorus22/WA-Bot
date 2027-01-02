@@ -88,7 +88,8 @@ impl ChatView {
             let is_image = is_image_message(&r_msg.msg);
             let is_sticker = msg_type == "sticker" || (r_msg.msg.media_url.is_some() && content == "[Sticker]");
             let is_video = msg_type == "video" || (r_msg.msg.media_url.is_some() && content == "[Video]");
-            let is_audio = matches!(msg_type, "audio" | "ptt" | "voice")
+            let ai_audio = r_msg.msg.extra.as_ref().and_then(|e| e.ai.as_ref()).and_then(|ai| ai.audio_url.as_ref());
+            let is_audio = ai_audio.is_some() || matches!(msg_type, "audio" | "ptt" | "voice")
                 || (r_msg.msg.media_url.is_some() && matches!(content.as_str(), "[Voice Message]" | "[Audio]"));
             // Documents keep their file name as content, so the type
             // (or a file extension) is the only reliable signal.
@@ -679,7 +680,7 @@ impl ChatView {
                         )
                     } else if is_audio {
                         let is_voice_note = msg_type == "ptt" || msg_type == "voice" || content == "[Voice Message]";
-                        let audio_url = r_msg.msg.media_url.as_ref().map(|u| resolve_media_url(u, &base_url));
+                        let audio_url = ai_audio.or(r_msg.msg.media_url.as_ref()).map(|u| resolve_media_url(u, &base_url));
                         let progress = crate::media::sticker_audio::playback_progress(&r_msg.msg.id);
                         let is_playing = progress.is_some();
                         let label = if is_voice_note { "Voice message" } else { "Audio" };

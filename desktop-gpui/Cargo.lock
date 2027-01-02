@@ -7435,7 +7435,7 @@ dependencies = [
 
 [[package]]
 name = "wabot"
-version = "1.2.1"
+version = "1.2.2"
 dependencies = [
  "anyhow",
  "futures-util",
@@ -7461,7 +7461,7 @@ dependencies = [
 
 [[package]]
 name = "wabot-backend-client"
-version = "1.2.1"
+version = "1.2.2"
 dependencies = [
  "flume",
  "futures-util",
@@ -7481,7 +7481,7 @@ dependencies = [
 
 [[package]]
 name = "wabot-core"
-version = "1.2.1"
+version = "1.2.2"
 dependencies = [
  "chrono",
  "flume",
@@ -7501,7 +7501,7 @@ dependencies = [
 
 [[package]]
 name = "wabot-platform"
-version = "1.2.1"
+version = "1.2.2"
 dependencies = [
  "chrono",
  "flume",
@@ -7528,7 +7528,7 @@ dependencies = [
 
 [[package]]
 name = "wabot-settings"
-version = "1.2.1"
+version = "1.2.2"
 dependencies = [
  "dirs",
  "serde",
@@ -7540,7 +7540,7 @@ dependencies = [
 
 [[package]]
 name = "wabot-state"
-version = "1.2.1"
+version = "1.2.2"
 dependencies = [
  "gpui",
  "serde_json",
@@ -7550,7 +7550,7 @@ dependencies = [
 
 [[package]]
 name = "wabot-supervisor"
-version = "1.2.1"
+version = "1.2.2"
 dependencies = [
  "libc",
  "parking_lot",
@@ -7564,7 +7564,7 @@ dependencies = [
 
 [[package]]
 name = "wabot-ui"
-version = "1.2.1"
+version = "1.2.2"
 dependencies = [
  "flume",
  "gpui",
@@ -7578,7 +7578,7 @@ dependencies = [
 
 [[package]]
 name = "wabot-view-bot"
-version = "1.2.1"
+version = "1.2.2"
 dependencies = [
  "chrono",
  "gpui",
@@ -7592,7 +7592,7 @@ dependencies = [
 
 [[package]]
 name = "wabot-view-chat"
-version = "1.2.1"
+version = "1.2.2"
 dependencies = [
  "arboard",
  "chrono",
@@ -7613,7 +7613,7 @@ dependencies = [
 
 [[package]]
 name = "wabot-view-settings"
-version = "1.2.1"
+version = "1.2.2"
 dependencies = [
  "chrono",
  "gpui",

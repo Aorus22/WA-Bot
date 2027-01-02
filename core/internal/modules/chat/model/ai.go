@@ -115,6 +115,7 @@ func IsBotJID(jidStr string) bool {
 // AIResponseMeta describes a structured response from Meta's AI assistants
 // (Muse, Meta AI) parsed from waE2E.Message.RichResponseMessage.
 type AIResponseMeta struct {
+	AudioURL string `json:"audioUrl,omitempty"`
 	// Assistant identifies the assistant: "muse", "meta_ai", or "other".
 	Assistant string `json:"assistant"`
 	// ResponseID is the unified response_id when present.

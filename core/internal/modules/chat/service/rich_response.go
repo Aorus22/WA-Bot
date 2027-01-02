@@ -1,6 +1,7 @@
 package service
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/url"
@@ -11,6 +12,7 @@ import (
 
 	waE2E "go.mau.fi/whatsmeow/proto/waE2E"
 	waTypes "go.mau.fi/whatsmeow/types"
+	"google.golang.org/protobuf/proto"
 
 	chatmodel "wa-bot/internal/modules/chat/model"
 )
@@ -47,6 +49,7 @@ type ParsedAIImageDownload struct {
 // ParsedRichResponse holds the parsed plain text, structured extra.ai payload,
 // and any remote image URLs that should be fetched into local storage.
 type ParsedRichResponse struct {
+	Audio     *waE2E.AudioMessage `json:"-"`
 	Content   string
 	Meta      *chatmodel.AIResponseMeta
 	Downloads []ParsedAIImageDownload
@@ -163,6 +166,7 @@ type ParseRichResponseOptions struct {
 	Assistant     string
 	EditType      waTypes.BotEditType
 	VersionTS     int64
+	AudioURL      string
 	ForceComplete bool
 }
 
@@ -176,6 +180,9 @@ func ParseRichResponse(r *waE2E.AIRichResponseMessage, opts ParseRichResponseOpt
 	data := r.GetUnifiedResponse().GetData()
 	parsed := ParseRichResponseData(data, assistant, opts.EditType, opts.VersionTS, opts.ForceComplete)
 
+	if parsed.Audio != nil {
+		parsed.Meta.AudioURL = opts.AudioURL
+	}
 	// Older rich responses may carry text in submessages instead of unified_response.
 	if len(parsed.Meta.Blocks) == 0 && r != nil && len(r.GetSubmessages()) > 0 {
 		var texts []string
@@ -205,6 +212,7 @@ func ParseRichResponseData(data []byte, assistant string, editType waTypes.BotEd
 		VersionTS: versionTS,
 		Blocks:    []chatmodel.AIBlock{},
 	}
+	var audio *waE2E.AudioMessage
 	var downloads []ParsedAIImageDownload
 	hasInProgress := false
 
@@ -246,7 +254,18 @@ func ParseRichResponseData(data []byte, assistant string, editType waTypes.BotEd
 
 			if strings.TrimSpace(root.PassthroughPayload.JarvisEnvelope) != "" &&
 				!hasAIImageBlock(meta.Blocks) {
-				if jImages, jDLs := parseJarvisEnvelopeImages(root.PassthroughPayload.JarvisEnvelope); len(jImages) > 0 {
+				jImages, jDLs, track := parseJarvisEnvelope(root.PassthroughPayload.JarvisEnvelope)
+				audio = track
+				if audio != nil {
+					keep := meta.Blocks[:0]
+					for _, b := range meta.Blocks {
+						if b.Type != "markdown" || !isJarvisUnsupportedMediaBoilerplate(b.Text) {
+							keep = append(keep, b)
+						}
+					}
+					meta.Blocks = keep
+				}
+				if len(jImages) > 0 {
 					meta.Blocks, downloads = injectJarvisImages(meta.Blocks, downloads, jImages, jDLs)
 				}
 			}
@@ -267,6 +286,7 @@ func ParseRichResponseData(data []byte, assistant string, editType waTypes.BotEd
 	}
 
 	return &ParsedRichResponse{
+		Audio:     audio,
 		Content:   buildAIPlainText(meta.Blocks),
 		Meta:      meta,
 		Downloads: downloads,
@@ -644,7 +664,8 @@ func isJarvisPhotoPlaceholder(text string) bool {
 	return strings.HasPrefix(clean, "Photo:") || strings.HasPrefix(clean, "Foto:")
 }
 
-func parseJarvisEnvelopeImages(rawEnvelope string) ([]chatmodel.AIImage, []ParsedAIImageDownload) {
+func parseJarvisEnvelope(rawEnvelope string) ([]chatmodel.AIImage, []ParsedAIImageDownload, *waE2E.AudioMessage) {
+	var audio *waE2E.AudioMessage
 	var env struct {
 		FileMetadata map[string]struct {
 			ContentHash    string `json:"content_hash"`
@@ -666,7 +687,7 @@ func parseJarvisEnvelopeImages(rawEnvelope string) ([]chatmodel.AIImage, []Parse
 		} `json:"stream_event_row"`
 	}
 	if err := json.Unmarshal([]byte(rawEnvelope), &env); err != nil || len(env.FileMetadata) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 
 	// Preserve image order from stream_event_row.display_text, then append any
@@ -702,6 +723,21 @@ func parseJarvisEnvelopeImages(rawEnvelope string) ([]chatmodel.AIImage, []Parse
 		if mimeType == "" {
 			mimeType = strings.ToLower(strings.TrimSpace(entry.MimeType))
 		}
+		if mediaType == "audio" && strings.HasPrefix(mimeType, "audio/") && audio == nil {
+			mediaKey, kerr := base64.StdEncoding.DecodeString(em.MediaKeyB64)
+			enc, eerr := base64.StdEncoding.DecodeString(em.FileEncSHA256B64)
+			hash, herr := base64.StdEncoding.DecodeString(em.FileSHA256B64)
+			if kerr == nil && eerr == nil && herr == nil && len(mediaKey) == 32 && len(enc) == 32 && len(hash) == 32 && strings.HasPrefix(em.DirectPath, "/v/") {
+				audio = &waE2E.AudioMessage{
+					DirectPath:    proto.String(em.DirectPath),
+					MediaKey:      mediaKey,
+					FileEncSHA256: enc,
+					FileSHA256:    hash,
+					FileLength:    proto.Uint64(em.FileLength),
+					Mimetype:      proto.String(mimeType),
+				}
+			}
+		}
 		isImage := mediaType == "image" || (mediaType == "" && strings.HasPrefix(mimeType, "image/"))
 		if !isImage {
 			continue
@@ -727,8 +763,8 @@ func parseJarvisEnvelopeImages(rawEnvelope string) ([]chatmodel.AIImage, []Parse
 			Status:      "READY",
 		})
 		downloads = append(downloads, ParsedAIImageDownload{
-			ImageIndex: imgIdx,
-			MimeType:   mimeType,
+			ImageIndex:  imgIdx,
+			MimeType:    mimeType,
 			ContentHash: contentHash,
 			Encrypted: &EncryptedAIImage{
 				DirectPath:       strings.TrimSpace(em.DirectPath),
@@ -741,7 +777,7 @@ func parseJarvisEnvelopeImages(rawEnvelope string) ([]chatmodel.AIImage, []Parse
 			},
 		})
 	}
-	return images, downloads
+	return images, downloads, audio
 }
 
 func injectJarvisImages(

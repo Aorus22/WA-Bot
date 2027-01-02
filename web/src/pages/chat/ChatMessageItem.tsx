@@ -196,7 +196,8 @@ export const ChatMessageItem = memo(({
 	// Only plain text can be edited; a link preview's thumbnail does not make it media.
 	const canEdit = isMe && !isRevoked && (!message.type || message.type === "text")
 	const isDocument = message.type === "document"
-	const isAudio = message.type === "audio" || message.type === "ptt" || message.type === "voice"
+	const audioUrl = message.extra?.ai?.audioUrl || message.mediaUrl
+	const isAudio = !!message.extra?.ai?.audioUrl || message.type === "audio" || message.type === "ptt" || message.type === "voice"
 	const isPoll = message.type === "poll"
 	const isLocation = message.type === "location"
 	const isContact = message.type === "contact"
@@ -474,7 +475,7 @@ export const ChatMessageItem = memo(({
 									)}
 								</div>
 							)}
-							{isAudio && isMedia && (
+							{isAudio && audioUrl && (
 								isPending ? (
 									<div className={cn(
 										"flex items-center gap-2 py-1.5 pl-2.5 pr-3 -mx-[14px] -mt-2 rounded-full w-fit",
@@ -485,7 +486,7 @@ export const ChatMessageItem = memo(({
 									</div>
 								) : (
 									<WAAudioPlayer
-										src={getMediaUrl(message.mediaUrl)!}
+										src={getMediaUrl(audioUrl)!}
 										isMe={isMe}
 										type={message.type}
 										messageId={message.id}
@@ -493,7 +494,7 @@ export const ChatMessageItem = memo(({
 									/>
 								)
 							)}
-							{isAudio && !isMedia && (
+							{isAudio && !audioUrl && (
 								<div className={cn(
 									"flex items-center gap-2 py-1.5 pl-2 pr-3 -mx-[14px] -mt-2 rounded-full w-fit",
 									isMe ? "bg-primary/10 text-primary" : "bg-black/5 dark:bg-white/5 text-muted-foreground"

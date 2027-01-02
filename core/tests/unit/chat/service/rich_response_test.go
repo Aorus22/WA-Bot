@@ -361,3 +361,37 @@ func TestBotDisplayName(t *testing.T) {
 		t.Fatalf("unexpected InlineMentionBots: %+v", bots)
 	}
 }
+
+func TestJarvisAudioEdit(t *testing.T) {
+	for _, valid := range []bool{true, false} {
+		key := strings.Repeat("A", 43) + "="
+		if !valid {
+			key = "bad"
+		}
+		envelope, _ := json.Marshal(map[string]any{"file_metadata": map[string]any{"sandbox://workspace/test.mp3": map[string]any{"encrypted_media": map[string]any{
+			"media_type": "audio", "mime_type": "audio/mpeg", "direct_path": "/v/test", "file_length": 123,
+			"media_key_b64": key, "file_enc_sha256_b64": key, "file_sha256_b64": key,
+		}}}})
+		section := func(text string) any {
+			return map[string]any{"view_model": map[string]any{"primitive": map[string]string{"__typename": "GenAIMarkdownTextUXPrimitive", "text": text}}}
+		}
+		fallback := "Media in this message can be viewed in WhatsApp on a device that supports it."
+		data, _ := json.Marshal(map[string]any{"sections": []any{section("Hello"), section("Audio: Test"), section(fallback)}, "passthrough_payload": map[string]string{"jarvis_envelope": string(envelope)}})
+		msg := &waE2E.Message{ProtocolMessage: &waE2E.ProtocolMessage{Type: waE2E.ProtocolMessage_MESSAGE_EDIT.Enum(), EditedMessage: &waE2E.Message{RichResponseMessage: &waE2E.AIRichResponseMessage{UnifiedResponse: &waAICommon.AIRichResponseUnifiedResponse{Data: data}}}}}
+		rich := chatsvc.ExtractRichResponse(msg)
+		parsed := chatsvc.ParseRichResponse(rich.Response, chatsvc.ParseRichResponseOptions{AudioURL: "/chats/test/messages/id/media"})
+		if !valid {
+			if parsed.Audio != nil || parsed.Meta.AudioURL != "" || !strings.Contains(parsed.Content, fallback) {
+				t.Fatal("invalid audio must retain fallback")
+			}
+			continue
+		}
+		if parsed.Audio.GetFileLength() != 123 || parsed.Audio.GetMimetype() != "audio/mpeg" || parsed.Meta.AudioURL == "" || !strings.Contains(parsed.Content, "Hello") || !strings.Contains(parsed.Content, "Audio: Test") || strings.Contains(parsed.Content, fallback) {
+			t.Fatalf("unexpected audio response: %q", parsed.Content)
+		}
+		encoded, _ := json.Marshal(parsed.Meta)
+		if strings.Contains(string(encoded), key) {
+			t.Fatal("media key exposed in metadata")
+		}
+	}
+}

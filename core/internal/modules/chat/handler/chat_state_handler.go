@@ -14,11 +14,13 @@ import (
 
 	"github.com/gorilla/mux"
 	waCommon "go.mau.fi/whatsmeow/proto/waCommon"
+	waE2E "go.mau.fi/whatsmeow/proto/waE2E"
 	waWeb "go.mau.fi/whatsmeow/proto/waWeb"
 	waTypes "go.mau.fi/whatsmeow/types"
 	"google.golang.org/protobuf/proto"
 
 	chatrepo "wa-bot/internal/modules/chat/repository"
+	chatsvc "wa-bot/internal/modules/chat/service"
 	"wa-bot/internal/platform/httpx"
 	whatsappInfra "wa-bot/internal/platform/whatsapp"
 )
@@ -242,13 +244,17 @@ func (ch *ChatHandler) ServeHistoricalMedia(w http.ResponseWriter, r *http.Reque
 			return
 		}
 	}
-	if len(raw) == 0 {
-		ch.handler.sendError(w, http.StatusGone, "historical media is no longer available")
-		return
-	}
-
 	var webMsg waWeb.WebMessageInfo
-	if err := proto.Unmarshal(raw, &webMsg); err != nil {
+	if len(raw) == 0 {
+		// Live AI responses retain the original message in fwd_proto.
+		original, err := ch.handler.msgRepo.GetMessageRawProto(messageID)
+		var msg waE2E.Message
+		if err != nil || proto.Unmarshal(original, &msg) != nil || chatsvc.ExtractRichResponse(&msg) == nil {
+			ch.handler.sendError(w, http.StatusGone, "historical media is no longer available")
+			return
+		}
+		webMsg.Message = &msg
+	} else if err := proto.Unmarshal(raw, &webMsg); err != nil {
 		ch.handler.sendError(w, http.StatusGone, "historical media descriptor is invalid")
 		return
 	}
@@ -257,15 +263,25 @@ func (ch *ChatHandler) ServeHistoricalMedia(w http.ResponseWriter, r *http.Reque
 		ch.handler.sendError(w, http.StatusBadRequest, "invalid chat JID")
 		return
 	}
-	evt, err := ch.handler.client.CoreClient().ParseWebMessage(jid, &webMsg)
-	if err != nil || evt == nil {
-		ch.handler.sendError(w, http.StatusGone, "historical media descriptor is invalid")
-		return
-	}
+	var media whatsappInfra.HistoricalMedia
+	var ok bool
+	if rich := chatsvc.ExtractRichResponse(webMsg.GetMessage()); rich != nil {
+		parsed := chatsvc.ParseRichResponse(rich.Response, chatsvc.ParseRichResponseOptions{})
+		if a := parsed.Audio; a != nil {
+			media = whatsappInfra.HistoricalMedia{Message: a, Mime: a.GetMimetype()}
+			ok = true
+		}
+	} else {
+		evt, err := ch.handler.client.CoreClient().ParseWebMessage(jid, &webMsg)
+		if err != nil || evt == nil {
+			ch.handler.sendError(w, http.StatusGone, "historical media descriptor is invalid")
+			return
+		}
 
+		media, ok = whatsappInfra.ResolveHistoricalMedia(evt.Message)
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
 	defer cancel()
-	media, ok := whatsappInfra.ResolveHistoricalMedia(evt.Message)
 	if !ok {
 		ch.handler.sendError(w, http.StatusGone, "historical media is no longer available")
 		return

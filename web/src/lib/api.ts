@@ -170,6 +170,7 @@ export type AIBlock = {
 }
 
 export type AIResponseMeta = {
+	audioUrl?: string
 	assistant: string
 	responseId?: string
 	streaming?: boolean

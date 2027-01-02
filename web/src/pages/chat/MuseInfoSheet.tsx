@@ -317,6 +317,7 @@ export function MuseInfoSheet({
 						{MUSE_INFO_SECTIONS.map((section) => (
 							<div key={section} className="flex flex-col gap-3 border-t border-border/30 pt-3">
 								{section === "identity" && (
+									<>
 									<div className="flex items-center justify-between gap-3 px-2 py-1">
 										<div className="min-w-0 flex-1">
 											<p className="text-sm font-medium text-foreground">
@@ -347,6 +348,7 @@ export function MuseInfoSheet({
 											aria-label="Animate Muse's avatar"
 										/>
 									</div>
+									</>
 								)}
 
 								{section === "library" && (

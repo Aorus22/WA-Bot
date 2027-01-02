@@ -24,7 +24,7 @@ import (
 
 const (
 	aiHistoryRepairName     = "ai_history_repair_v1"
-	aiJarvisMediaRepairName = "ai_jarvis_media_repair_v1"
+	aiJarvisMediaRepairName = "ai_jarvis_media_repair_v2"
 	maxAIImageBytes         = 15 << 20
 )
 
@@ -127,6 +127,7 @@ func (h *WhatsAppEventHandler) handleRichResponse(evt *events.Message, extractio
 
 	assistant := chatmodel.BotKindFromJIDs(senderJID, evt.Info.Chat)
 	parsed := chatsvc.ParseRichResponse(extraction.Response, chatsvc.ParseRichResponseOptions{
+		AudioURL:  histservice.OnDemandMediaURL(chatID, targetID),
 		Assistant: assistant,
 		EditType:  evt.Info.MsgBotInfo.EditType,
 		VersionTS: versionTS,
@@ -563,7 +564,7 @@ type pendingJarvisDownload struct {
 }
 
 // runJarvisMediaRepair re-parses existing Muse rich-response messages that
-// carry XMSGGenAIJarvisPayload encrypted images so older chats display them too.
+// carry XMSGGenAIJarvisPayload encrypted media so older chats display them too.
 func (h *WhatsAppEventHandler) runJarvisMediaRepair() {
 	if h.msgStore == nil || h.storage == nil {
 		return
@@ -579,6 +580,9 @@ func (h *WhatsAppEventHandler) runJarvisMediaRepair() {
 	if repaired > 0 {
 		fmt.Printf("[AI] Jarvis media repair updated %d message(s)\n", repaired)
 		_ = h.msgStore.MarkRepairRun(aiJarvisMediaRepairName)
+		if h.httpServer != nil {
+			h.httpServer.BroadcastMessage("chats_changed", map[string]interface{}{"reason": "ai_media_repair"})
+		}
 		go func() {
 			for _, job := range pending {
 				h.downloadAIImages(job.msgID, job.chatID, job.downloads)
@@ -590,7 +594,7 @@ func (h *WhatsAppEventHandler) runJarvisMediaRepair() {
 }
 
 // RepairJarvisMediaRows updates stored AI messages whose raw protobuf contains
-// jarvis_envelope encrypted image metadata, returning pending downloads.
+// jarvis_envelope encrypted media metadata, returning pending image downloads.
 func RepairJarvisMediaRows(store *chatrepo.MessageStore) (int, []pendingJarvisDownload, error) {
 	candidates, err := store.ListJarvisRepairCandidates()
 	if err != nil {
@@ -600,10 +604,16 @@ func RepairJarvisMediaRows(store *chatrepo.MessageStore) (int, []pendingJarvisDo
 	var pending []pendingJarvisDownload
 	for _, cand := range candidates {
 		var protoMsg waProto.Message
-		if err := proto.Unmarshal(cand.Raw, &protoMsg); err != nil {
-			continue
+		var extraction *chatsvc.RichResponseExtraction
+		if proto.Unmarshal(cand.Raw, &protoMsg) == nil {
+			extraction = chatsvc.ExtractRichResponse(&protoMsg)
 		}
-		extraction := chatsvc.ExtractRichResponse(&protoMsg)
+		if extraction == nil {
+			var web waWeb.WebMessageInfo
+			if proto.Unmarshal(cand.Raw, &web) == nil {
+				extraction = chatsvc.ExtractRichResponse(web.GetMessage())
+			}
+		}
 		if extraction == nil || extraction.Response == nil {
 			continue
 		}
@@ -619,10 +629,11 @@ func RepairJarvisMediaRows(store *chatrepo.MessageStore) (int, []pendingJarvisDo
 		}
 		parsed := chatsvc.ParseRichResponse(extraction.Response, chatsvc.ParseRichResponseOptions{
 			Assistant:     assistant,
+			AudioURL:      histservice.OnDemandMediaURL(cand.ChatID, cand.ID),
 			VersionTS:     prevVersion,
 			ForceComplete: forceComplete,
 		})
-		if len(parsed.Downloads) == 0 {
+		if len(parsed.Downloads) == 0 && parsed.Audio == nil {
 			continue
 		}
 		extra := cand.Extra
@@ -634,6 +645,9 @@ func RepairJarvisMediaRows(store *chatrepo.MessageStore) (int, []pendingJarvisDo
 			continue
 		}
 		repaired++
+		if len(parsed.Downloads) == 0 {
+			continue
+		}
 		resolvedChatID := store.ResolveChatID(cand.ChatID)
 		pending = append(pending, pendingJarvisDownload{
 			msgID:     cand.ID,

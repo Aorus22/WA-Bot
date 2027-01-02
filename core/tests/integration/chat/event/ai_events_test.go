@@ -2,6 +2,7 @@ package event_test
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -628,5 +629,49 @@ func TestAIResponseOwnershipAndLatePreviewGuards(t *testing.T) {
 	}
 	if !foundMuse {
 		t.Fatal("expected Muse chat in GetChats")
+	}
+}
+
+func TestMuseAudioLiveHistoryAndRepair(t *testing.T) {
+	store, err := chatrepo.NewMessageStore(filepath.Join(t.TempDir(), "audio.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	h := chatevent.NewWhatsAppEventHandler(nil, nil, nil)
+	h.SetMessageStore(store)
+	const hash = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+	envelope, _ := json.Marshal(map[string]any{"file_metadata": map[string]any{"sandbox://workspace/audio.mp3": map[string]any{"encrypted_media": map[string]any{
+		"media_type": "audio", "mime_type": "audio/mpeg", "direct_path": "/v/sample", "file_length": 123, "media_key_b64": hash, "file_enc_sha256_b64": hash, "file_sha256_b64": hash,
+	}}}})
+	msg := richProto("Audio: Test")
+	var root map[string]any
+	if err := json.Unmarshal(msg.RichResponseMessage.UnifiedResponse.Data, &root); err != nil {
+		t.Fatal(err)
+	}
+	root["passthrough_payload"] = map[string]string{"jarvis_envelope": string(envelope)}
+	msg.RichResponseMessage.UnifiedResponse.Data, _ = json.Marshal(root)
+	evt := &events.Message{Info: waTypes.MessageInfo{ID: "stream", Timestamp: time.Now(), MessageSource: waTypes.MessageSource{Chat: waTypes.MuseJID, Sender: waTypes.MuseJID}}, Message: &waE2E.Message{ProtocolMessage: &waE2E.ProtocolMessage{Type: waE2E.ProtocolMessage_MESSAGE_EDIT.Enum(), Key: &waCommon.MessageKey{ID: proto.String("target")}, EditedMessage: msg}}}
+	want := histservice.OnDemandMediaURL(waTypes.MuseJID.String(), "target")
+	item, err := histservice.ProjectHistoricalItem(evt, waTypes.MuseJID.String())
+	if err != nil || item == nil || item.Message.Extra.AI.AudioURL != want {
+		t.Fatal("missing history audio", err)
+	}
+	h.HandleEvent(evt)
+	stored, err := store.GetMessageByID("target")
+	if err != nil || stored.Extra.AI.AudioURL != want {
+		t.Fatal("missing live audio", err)
+	}
+	stored.Extra.AI.AudioURL = ""
+	if err := store.UpdateMessageContentAndExtra("target", "old fallback", stored.Extra); err != nil {
+		t.Fatal(err)
+	}
+	n, jobs, err := chatevent.RepairJarvisMediaRows(store)
+	if err != nil || n != 1 || len(jobs) != 0 {
+		t.Fatalf("repair count=%d jobs=%d err=%v", n, len(jobs), err)
+	}
+	stored, err = store.GetMessageByID("target")
+	if err != nil || stored.Extra.AI.AudioURL != want || stored.Content != "Audio: Test" {
+		t.Fatal("missing repaired audio", err)
 	}
 }

@@ -174,6 +174,8 @@ pub fn is_safe_http_url(raw: &str) -> bool {
 #[serde(rename_all = "camelCase")]
 pub struct AIResponseMeta {
     #[serde(default)]
+    pub audio_url: Option<String>,
+    #[serde(default)]
     pub assistant: String,
     #[serde(default)]
     pub response_id: Option<String>,
